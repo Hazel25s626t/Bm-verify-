@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bm-verify"
+version = "1.0.0"
+description = "Local MSME/Udyam Certificate PDF Extractor, Manual Business Profile Editor, and Meta Verification Companion"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "flask>=3.0.0",
+    "pymupdf>=1.24.0",
+    "pdfplumber>=0.11.0",
+    "pypdf>=4.0.0",
+]
+
+[project.scripts]
+bm-verify = "bm_verify.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bm_verify*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
