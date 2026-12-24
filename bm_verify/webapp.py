@@ -23,6 +23,9 @@ from .profile_store import ProfileStore
 from .validator import validate_profile
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+EXTENSION_DIR = REPO_ROOT / "chrome_extension"
+DOWNLOADS_DIR = REPO_ROOT / "downloads"
 MAX_PDF_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
@@ -69,7 +72,44 @@ def create_app(data_dir: str | Path | None = None) -> Flask:
 
     @app.route("/")
     def index():
+        # Serve the Chrome Extension standalone UI directly when present so users
+        # can test the exact Manifest V3 extension and download the .zip in 1 click.
+        if (EXTENSION_DIR / "index.html").exists():
+            return send_from_directory(str(EXTENSION_DIR), "index.html")
         return send_from_directory(str(STATIC_DIR), "index.html")
+
+    @app.route("/server-mode")
+    def server_mode():
+        return send_from_directory(str(STATIC_DIR), "index.html")
+
+    @app.route("/extension/")
+    @app.route("/extension/<path:filename>")
+    def serve_extension_ui(filename: str = "index.html"):
+        return send_from_directory(str(EXTENSION_DIR), filename)
+
+    @app.route("/css/<path:filename>")
+    def serve_ext_css(filename: str):
+        return send_from_directory(str(EXTENSION_DIR / "css"), filename)
+
+    @app.route("/js/<path:filename>")
+    def serve_ext_js(filename: str):
+        return send_from_directory(str(EXTENSION_DIR / "js"), filename)
+
+    @app.route("/vendor/<path:filename>")
+    def serve_ext_vendor(filename: str):
+        return send_from_directory(str(EXTENSION_DIR / "vendor"), filename)
+
+    @app.route("/icons/<path:filename>")
+    def serve_ext_icons(filename: str):
+        return send_from_directory(str(EXTENSION_DIR / "icons"), filename)
+
+    @app.route("/downloads/<path:filename>")
+    def serve_download(filename: str):
+        dl_dir = DOWNLOADS_DIR.resolve()
+        target = (dl_dir / filename).resolve()
+        if not str(target).startswith(str(dl_dir)) or not target.exists() or not target.is_file():
+            return jsonify({"error": "Download file not found."}), 404
+        return send_file(target, as_attachment=True, download_name=target.name)
 
     @app.route("/api/health")
     def health():

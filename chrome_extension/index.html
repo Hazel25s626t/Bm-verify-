@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Udyam PDF Extractor &amp; Meta Verification Companion (Chrome Extension)</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Extension icon" />
+        <div>
+          <h1>Udyam PDF Extractor &amp; Meta Verification Companion</h1>
+          <p class="subtitle">Chrome Extension (Manifest V3) · Local PDF Extractor · Manual Add/Edit · India · Sole Proprietorship</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-open-sidepanel" class="btn btn-ghost hidden" type="button">Open Side Panel</button>
+        <button id="btn-start-blank" class="btn btn-ghost" type="button">Blank / Manual Entry</button>
+        <button id="btn-load-demo" class="btn btn-ghost" type="button">Load Demo Preview</button>
+        <button id="btn-export-json" class="btn btn-outline" type="button">Export JSON</button>
+        <button id="btn-export-md" class="btn btn-primary" type="button">Export Checklist (.md)</button>
+      </div>
+    </div>
+    <div class="safety-strip">
+      <div class="safety-inner">
+        <span class="pill pill-safe">100% Local Inside Extension</span>
+        <span class="pill pill-safe">Zero Access to facebook.com</span>
+        <span class="pill pill-safe">Original PDF Unmodified (SHA-256)</span>
+        <span class="pill pill-warn">Never Fabricate · Never Bypass OTP/CAPTCHA · Manual Submit Only</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Shown ONLY when previewing outside chrome-extension:// (e.g. Arena Live Preview) -->
+    <div id="preview-download-banner" class="banner banner-dl hidden">
+      <div>
+        <strong>Chrome Extension Ready to Install!</strong>
+        <span> You are previewing the exact Manifest V3 Chrome Extension UI. Download the <code>.zip</code>, unzip it, open <code>chrome://extensions</code> (or <code>brave://extensions</code>), turn ON <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>. <a href="/server-mode">Switch to Python Server Mode</a></span>
+      </div>
+      <a href="/downloads/bm-verify-chrome-extension.zip" class="btn btn-primary" download>Download Chrome Extension (.zip)</a>
+    </div>
+
+    <div id="demo-banner" class="banner banner-warn hidden">
+      <div>
+        <strong>FICTIONAL DEMO DATA ACTIVE — DO NOT SUBMIT TO META.</strong>
+        <span> Sample preview data loaded. Upload your genuine original Udyam/MSME certificate PDF or clear demo mode to begin.</span>
+      </div>
+      <button id="btn-clear-demo" class="btn btn-sm btn-danger" type="button">Clear Demo &amp; Start Fresh</button>
+    </div>
+
+    <section id="audit-banner" class="audit-banner">
+      <div class="audit-left">
+        <span id="audit-status-badge" class="status-badge status-neutral">Loading…</span>
+        <div>
+          <p id="audit-headline" class="audit-headline">Loading profile…</p>
+          <p id="audit-subline" class="audit-subline"></p>
+        </div>
+      </div>
+      <div id="missing-chips" class="missing-chips"></div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="extract" role="tab" aria-selected="true" type="button"><span class="tab-num">1</span> PDF Extract &amp; Manual Edit</button>
+      <button class="tab" data-tab="audit" role="tab" aria-selected="false" type="button"><span class="tab-num">2</span> Audit <span id="tab-audit-badge" class="tab-badge hidden"></span></button>
+      <button class="tab" data-tab="mapping" role="tab" aria-selected="false" type="button"><span class="tab-num">3</span> Meta Steps 2–5</button>
+      <button class="tab" data-tab="gate" role="tab" aria-selected="false" type="button"><span class="tab-num">4</span> Step 6 Gate</button>
+    </nav>
+
+    <!-- TAB 1: EXTRACT & MANUAL EDIT -->
+    <section id="panel-extract" class="tab-panel active">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Step 1A — Extract Original MSME / Udyam Certificate PDF</h2>
+            <p class="muted">100% local inside your browser using bundled PDF.js. Original PDF is never modified and stays on your device.</p>
+          </div>
+          <span class="tag tag-info">Local PDF.js</span>
+        </div>
+
+        <div id="dropzone" class="dropzone">
+          <p class="dropzone-title">Drop your original MSME/Udyam certificate PDF here</p>
+          <p class="muted">or select your original <code>.pdf</code> certificate (max 15 MB — screenshots like .jpg/.png are rejected)</p>
+          <label class="btn btn-primary" style="margin-top:10px">
+            Choose Udyam PDF
+            <input id="pdf-file-input" type="file" accept="application/pdf,.pdf" hidden />
+          </label>
+          <label class="checkbox-inline">
+            <input id="preserve-manual-toggle" type="checkbox" checked />
+            Keep previously added manual fields (website, custom fields) when uploading
+          </label>
+        </div>
+
+        <div id="pdf-meta-card" class="pdf-meta-card hidden">
+          <div class="pdf-meta-grid">
+            <div><span class="meta-label">Original File</span><strong id="pdf-meta-filename">—</strong></div>
+            <div><span class="meta-label">Pages / Size</span><strong id="pdf-meta-pagesize">—</strong></div>
+            <div><span class="meta-label">Engine</span><strong id="pdf-meta-engine">—</strong></div>
+            <div><span class="meta-label">SHA-256 Fingerprint</span><strong id="pdf-meta-hash">—</strong><code id="pdf-meta-sha" class="sha-code"></code></div>
+          </div>
+          <div class="toolbar" style="margin-top:10px">
+            <button id="btn-reverify-pdf" class="btn btn-sm btn-secondary" type="button">Re-verify Stored PDF Integrity &amp; Match</button>
+            <button id="btn-toggle-rawtext" class="btn btn-sm btn-ghost" type="button">Show Raw Extracted Text</button>
+          </div>
+          <pre id="raw-text-box" class="raw-text-box hidden"></pre>
+        </div>
+
+        <div id="extraction-notes-box" class="notes-box hidden"></div>
+      </div>
+
+      <div class="card" id="profile-editor-card">
+        <div class="card-header">
+          <div>
+            <h2>Step 1B — Review, Manually Add &amp; Edit Details</h2>
+            <p class="muted">Edit any extracted field or add missing genuine details (HTTPS website, business phone, custom fields). Stored locally in this extension.</p>
+          </div>
+          <div class="toolbar">
+            <button id="btn-save-all" class="btn btn-primary btn-sm" type="button">Save All Edits</button>
+            <button id="btn-reset-all" class="btn btn-outline btn-sm" type="button">Reset All to PDF</button>
+            <button id="btn-sync-whatsapp" class="btn btn-secondary btn-sm" type="button">Sync WhatsApp Name</button>
+          </div>
+        </div>
+
+        <div id="provenance-summary" class="provenance-summary"></div>
+        <div id="profile-sections"></div>
+
+        <div class="custom-fields-panel">
+          <h3>Manually Add Custom Registration / Business Details</h3>
+          <p class="muted">Add extra details such as GSTIN, Trade Name, Shop &amp; Establishment Number, or alternate phone.</p>
+          <form id="custom-field-form" class="custom-field-form">
+            <input id="custom-field-label" type="text" placeholder="Field name (e.g. GSTIN)" required />
+            <input id="custom-field-value" type="text" placeholder="Genuine value" required />
+            <button class="btn btn-primary" type="submit">+ Add Custom Field</button>
+          </form>
+          <div id="custom-fields-list" class="custom-fields-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: AUDIT -->
+    <section id="panel-audit" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Consistency, Authenticity &amp; PDF Match Audit</h2>
+            <p class="muted">Checks genuine details, HTTPS website, valid Indian formats, and exact character-for-character match with your original Udyam PDF.</p>
+          </div>
+          <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button">Re-run Audit</button>
+        </div>
+
+        <div class="audit-columns">
+          <div class="audit-col">
+            <h3 class="text-danger">Blockers / Missing (<span id="count-errors">0</span>)</h3>
+            <div id="audit-errors" class="audit-list"></div>
+          </div>
+          <div class="audit-col">
+            <h3 class="text-warn">Warnings &amp; PDF Notes (<span id="count-warnings">0</span>)</h3>
+            <div id="audit-warnings" class="audit-list"></div>
+          </div>
+          <div class="audit-col">
+            <h3 class="text-ok">Passed (<span id="count-passed">0</span>)</h3>
+            <div id="audit-passed" class="audit-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Original PDF vs Current Profile Comparison</h3>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Field</th><th>Original PDF Value</th><th>Current Value</th><th>Status</th></tr></thead>
+            <tbody id="diff-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: META STEPS 2-5 -->
+    <section id="panel-mapping" class="tab-panel">
+      <div id="mapping-cards"></div>
+    </section>
+
+    <!-- TAB 4: STEP 6 GATE -->
+    <section id="panel-gate" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Step 6 — Final Verification &amp; Mandatory Pre-Submission Gate</h2>
+            <p class="muted">Review every requirement against your original Udyam certificate before clicking Submit in Meta manually. This extension NEVER submits automatically.</p>
+          </div>
+          <span id="gate-status-pill" class="status-badge status-neutral">—</span>
+        </div>
+
+        <div id="gate-message-box" class="gate-message-box"></div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Final Verification Criterion</th><th>Current Verified Value</th><th>Status</th></tr></thead>
+            <tbody id="final-summary-body"></tbody>
+          </table>
+        </div>
+
+        <div class="gate-checklist-box">
+          <h3>Manual Verification Confirmations (Required Before Submitting in Meta)</h3>
+          <div id="step6-checks" class="checkbox-stack"></div>
+
+          <label class="approval-check">
+            <input id="chk-ready-submit" type="checkbox" />
+            <strong>I have reviewed the complete information in Meta Security Centre against my original Udyam certificate and explicitly approve proceeding to click Submit manually in Meta.</strong>
+          </label>
+
+          <div class="post-submit-box">
+            <h4>After Manual Submission in Meta — Record Actual Status</h4>
+            <p class="muted">Submission and successful verification are two different outcomes. Only treat verification as succeeded once Meta confirms it.</p>
+            <div class="post-submit-grid">
+              <label>Actual Meta Verification Status
+                <input id="post-meta-status" type="text" placeholder="e.g. Submitted – In Review / Additional Docs / Verified" />
+              </label>
+              <label>Post-Submission Notes
+                <textarea id="post-meta-notes" rows="2" placeholder="Record confirmation, date, or any Meta error"></textarea>
+              </label>
+            </div>
+            <button id="btn-save-post-status" class="btn btn-secondary btn-sm" type="button">Save Checklist &amp; Status Log</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="indian-states-datalist"></datalist>
+
+  <footer class="footer">
+    Udyam PDF Extractor &amp; Meta Verification Companion (Manifest V3) · Zero Meta page access · Zero browser automation · 100% local storage.
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Udyam Companion</title>
+  <style>
+    body {
+      margin: 0;
+      width: 320px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #142033;
+      font-size: 13.5px;
+    }
+    .hdr {
+      background: #0f172a;
+      color: #fff;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .hdr img { width: 28px; height: 28px; border-radius: 6px; }
+    .hdr h1 { margin: 0; font-size: 14px; }
+    .hdr p { margin: 2px 0 0; font-size: 11px; color: #94a3b8; }
+    .body { padding: 14px; }
+    .status {
+      background: #fff;
+      border: 1px solid #dde3ee;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }
+    .status strong { display: block; margin-bottom: 3px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .ok { background: #ecfdf5; color: #0f766e; border: 1px solid #a7f3d0; }
+    .warn { background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; }
+    .err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .actions { display: flex; flex-direction: column; gap: 8px; }
+    button {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .primary { background: #1a56db; color: #fff; }
+    .primary:hover { background: #1444b3; }
+    .secondary { background: #eef2ff; color: #1e40af; border-color: #c7d2fe; }
+    .secondary:hover { background: #e0e7ff; }
+    .note {
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: #52627a;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <img src="icons/icon48.png" alt="" />
+    <div>
+      <h1>Udyam Extractor &amp; Companion</h1>
+      <p>100% Local · No Meta Automation</p>
+    </div>
+  </div>
+  <div class="body">
+    <div class="status" id="status-box">
+      <span class="badge warn" id="st-badge">Loading…</span>
+      <strong id="st-title">Checking saved profile…</strong>
+      <div id="st-sub" style="font-size:12px;color:#52627a;"></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btn-full-tab" type="button">Open Full Workspace (Recommended)</button>
+      <button class="secondary" id="btn-side-panel" type="button">Open Side Panel Beside Browser</button>
+    </div>
+    <div class="note">
+      Zero permissions on <code>facebook.com</code>. Extracts your original MSME/Udyam PDF locally and lets you add, edit, copy, and verify business details manually.
+    </div>
+  </div>
+  <script type="module" src="js/popup.js"></script>
+</body>
+</html>

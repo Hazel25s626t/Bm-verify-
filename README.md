@@ -1,6 +1,15 @@
-# Bm-verify- — Local Udyam/MSME PDF Extractor & Meta Business Verification Companion
+# Bm-verify- — Udyam/MSME PDF Extractor & Meta Business Verification Companion (Chrome Extension + Web UI + CLI)
 
-A **100% local-only** web UI and CLI tool to extract genuine business information from your original Indian MSME/Udyam Registration Certificate PDF, **manually add and edit extracted details**, verify strict character-for-character consistency across Meta Business Portfolio, WhatsApp Business Account, and Business Verification (India · Sole Proprietorship), and export structured profiles and checklists.
+A **100% local-only** companion available as a **Chrome/Brave Extension (Manifest V3)**, **Local Web UI**, and **CLI** to extract genuine business information from your original Indian MSME/Udyam Registration Certificate PDF, **manually add and edit extracted details**, verify strict character-for-character consistency across Meta Business Portfolio, WhatsApp Business Account, and Business Verification (India · Sole Proprietorship), and export structured profiles and checklists.
+
+---
+
+## Chrome / Brave Extension (Manifest V3)
+
+- Ready-to-install package: **`downloads/bm-verify-chrome-extension.zip`** (and unpacked source in **`chrome_extension/`**).
+- **Zero permissions on `facebook.com` or `business.facebook.com`** — zero `content_scripts`, zero `host_permissions`, zero browser automation (keeps your account safe from Meta detection).
+- Runs 100% locally inside Chrome/Brave using bundled `pdfjs-dist` + Web Crypto API SHA-256 + `chrome.storage.local`.
+- **How to install:** Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, and click **Load unpacked** (see `chrome_extension/README.md` for mobile Brave notes).
 
 ---
 

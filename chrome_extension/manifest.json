@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Udyam PDF Extractor & Meta Verification Companion",
+  "short_name": "Udyam Companion",
+  "version": "1.0.0",
+  "description": "Local-only MSME/Udyam PDF extractor, manual business profile editor, and Meta verification checklist (India - Sole Proprietorship). Zero Meta page access or browser automation.",
+  "permissions": [
+    "storage",
+    "sidePanel"
+  ],
+  "action": {
+    "default_title": "Udyam PDF Extractor & Verification Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "options_ui": {
+    "page": "index.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}
