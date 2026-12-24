@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Udyam PDF Extractor &amp; Meta Business Verification Companion</title>
+  <title>BM Verify Autofill &amp; Udyam Companion — All-in-One Workspace</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -12,332 +12,272 @@
       <div class="brand">
         <div class="brand-badge">BM</div>
         <div>
-          <h1>Udyam Extractor &amp; Meta Verification Companion</h1>
-          <p class="subtitle">Local MSME/Udyam PDF Extractor · Manual Add/Edit Profile · Consistency Audit (India · Sole Proprietorship)</p>
+          <h1>BM Verify Autofill &amp; Udyam Companion <span class="ver-pill">v2.1</span></h1>
+          <p class="subtitle">All-in-One Dashboard · Official Udyam PDF Extractor · Stage 1: Business Info → Stage 2: BM Verify (Security Centre)</p>
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="btn-start-blank" class="btn btn-ghost" type="button">Blank / Manual Entry</button>
-        <button id="btn-load-demo" class="btn btn-ghost" type="button">Load Demo Preview</button>
-        <a href="/api/export/json" class="btn btn-outline" download>Export JSON</a>
-        <a href="/api/export/markdown" class="btn btn-primary" download>Export Checklist (.md)</a>
+        <a href="/downloads/bm-verify-chrome-extension.zip" class="btn btn-green" download>⬇ Download Chrome Extension v2.1</a>
+        <label class="btn btn-primary file-btn-primary">
+          📄 Upload Udyam PDF
+          <input id="pdf-file-input-top" type="file" accept="application/pdf,.pdf" hidden />
+        </label>
+        <button id="btn-start-blank" class="btn btn-ghost" type="button">Blank Entry</button>
+        <button id="btn-load-demo" class="btn btn-ghost" type="button">Demo</button>
+        <a href="/api/export/json" class="btn btn-outline" download>JSON</a>
+        <a href="/api/export/markdown" class="btn btn-outline" download>Checklist .md</a>
       </div>
     </div>
     <div class="safety-strip">
       <div class="safety-inner">
-        <span class="pill pill-safe">100% Local-Only</span>
-        <span class="pill pill-safe">No Browser Automation (Safe from Meta Detection)</span>
+        <span class="pill pill-safe">100% Local PDF Processing</span>
         <span class="pill pill-safe">Original PDF Unmodified (SHA-256)</span>
-        <span class="pill pill-warn">Never Fabricate Data · Never Bypass OTP/CAPTCHA · Manual Submit Only</span>
+        <span class="pill pill-warn">Never Fabricate Data · Never Bypass OTP/CAPTCHA · Manual Review &amp; Submit Only</span>
       </div>
     </div>
   </header>
 
   <main class="container">
-    <!-- Toast notification -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    <!-- Demo mode banner -->
     <div id="demo-banner" class="banner banner-warn hidden">
       <div>
         <strong>FICTIONAL DEMO DATA ACTIVE — DO NOT SUBMIT TO META.</strong>
-        <span> You are viewing sample preview data to test extraction and manual editing. Upload your original Udyam/MSME certificate PDF or clear demo mode to begin your real profile.</span>
+        <span> Upload your original Udyam/MSME certificate PDF or clear demo mode to begin your real profile.</span>
       </div>
       <button id="btn-clear-demo" class="btn btn-sm btn-danger" type="button">Clear Demo &amp; Start Fresh</button>
     </div>
 
-    <!-- Global Audit Summary Bar -->
-    <section id="audit-banner" class="audit-banner">
-      <div class="audit-banner-left">
-        <span id="audit-status-badge" class="status-badge status-neutral">Loading…</span>
-        <div>
-          <p id="audit-headline" class="audit-headline">Loading profile…</p>
-          <p id="audit-subline" class="audit-subline"></p>
-        </div>
-      </div>
-      <div id="missing-chips" class="missing-chips"></div>
-    </section>
-
-    <!-- Navigation Tabs -->
-    <nav class="tabs" role="tablist" aria-label="Workflow sections">
-      <button class="tab active" data-tab="extract" role="tab" aria-selected="true" type="button">
-        <span class="tab-num">1</span> PDF Extract &amp; Manual Edit
-      </button>
-      <button class="tab" data-tab="audit" role="tab" aria-selected="false" type="button">
-        <span class="tab-num">2</span> Consistency &amp; Audit
-        <span id="tab-audit-badge" class="tab-badge hidden"></span>
-      </button>
-      <button class="tab" data-tab="mapping" role="tab" aria-selected="false" type="button">
-        <span class="tab-num">3</span> Meta Steps 2–5 Mapping
-      </button>
-      <button class="tab" data-tab="gate" role="tab" aria-selected="false" type="button">
-        <span class="tab-num">4</span> Step 6 Final Gate
-      </button>
-      <button class="tab" data-tab="export" role="tab" aria-selected="false" type="button">
-        <span class="tab-num">5</span> Export &amp; CLI
-      </button>
+    <!-- Quick Jump Bar (All sections visible together on ONE single page!) -->
+    <nav class="jump-bar" aria-label="Quick jump to section">
+      <span class="jump-label">ALL IN ONE PLACE:</span>
+      <a href="#sec-extension" class="jump-chip">🚀 BM Verify Extension Controls</a>
+      <a href="#panel-extract" class="jump-chip">📋 Udyam PDF &amp; Manual Edit</a>
+      <a href="#panel-mapping" class="jump-chip">🎯 Business Info &amp; BM Verify (Steps 2–5)</a>
+      <a href="#panel-audit" class="jump-chip">🛡️ Consistency Audit</a>
+      <a href="#panel-gate" class="jump-chip">🛑 Step 6 Final Gate</a>
     </nav>
 
-    <!-- TAB 1: PDF EXTRACT & MANUAL EDIT -->
-    <section id="panel-extract" class="tab-panel active">
-      <!-- Step 1A: PDF Upload & Metadata -->
-      <div class="card">
+    <!-- Top 3-Card Command Row -->
+    <section class="command-grid">
+      <div id="sec-extension" class="card cmd-card cmd-card-accent">
         <div class="card-header">
           <div>
-            <h2>Step 1A — Extract Information From Original MSME / Udyam Certificate PDF</h2>
-            <p class="muted">Your original PDF is read strictly read-only and never altered. Missing details are left blank so nothing is ever fabricated.</p>
+            <h2>🚀 BM Verify Autofill Chrome Extension (v2.1)</h2>
+            <p class="muted">Install in <code>chrome://extensions</code> → Load unpacked to activate 1-click autofill &amp; visible BM Verify buttons directly on <code>business.facebook.com</code>.</p>
+          </div>
+        </div>
+        <div class="action-stack">
+          <a href="/downloads/bm-verify-chrome-extension.zip" class="btn btn-green btn-block" download>⬇ Download v2.1 Extension ZIP</a>
+          <div class="grid-2">
+            <a href="https://business.facebook.com/latest/settings/business_info" target="_blank" rel="noopener" class="btn btn-primary">1 · Business Info Page</a>
+            <a href="https://business.facebook.com/latest/settings/security_center" target="_blank" rel="noopener" class="btn btn-indigo">2 · BM Verify (Security)</a>
+          </div>
+        </div>
+        <p class="muted" style="margin-top:8px"><strong>Stage 1 → Stage 2 Flow:</strong> Fill &amp; save Business Info in your selected Business Portfolio first, then proceed to BM Verify in Security Centre using the exact same saved Udyam details.</p>
+      </div>
+
+      <section id="audit-banner" class="audit-banner cmd-card">
+        <div class="audit-banner-left">
+          <span id="audit-status-badge" class="status-badge status-neutral">Loading…</span>
+          <div>
+            <p id="audit-headline" class="audit-headline">Loading profile…</p>
+            <p id="audit-subline" class="audit-subline"></p>
+          </div>
+        </div>
+        <div id="missing-chips" class="missing-chips" style="margin-top:8px"></div>
+      </section>
+
+      <div class="card cmd-card">
+        <div class="card-header">
+          <div>
+            <h2>⚡ Quick Actions &amp; Local CLI</h2>
+            <p class="muted">Run locally or export verified Udyam profile anytime.</p>
+          </div>
+        </div>
+        <div class="action-stack">
+          <button id="btn-refresh-audit" class="btn btn-secondary" type="button">↻ Re-run Consistency Audit</button>
+          <button id="btn-refresh-md" class="btn btn-outline" type="button">↻ Refresh Checklist Preview</button>
+        </div>
+        <pre class="code-block compact-cli">python3 -m bm_verify extract /path/to/udyam.pdf
+python3 -m bm_verify edit website "https://your-real.in"
+python3 -m bm_verify export</pre>
+      </div>
+    </section>
+
+    <!-- MAIN UNIFIED ALL-IN-ONE WORKSPACE (NO HIDDEN TABS — EVERYTHING VISIBLE AT ONCE!) -->
+    <div class="unified-grid">
+      <!-- LEFT COLUMN: PDF EXTRACT + INLINE MANUAL EDIT -->
+      <section id="panel-extract" class="card tab-panel active">
+        <div class="card-header">
+          <div>
+            <h2>📋 1. Original Udyam PDF Extraction &amp; Manual Edit</h2>
+            <p class="muted">Read-only local extraction — original PDF is never altered; missing fields stay blank so nothing is fabricated.</p>
           </div>
           <span class="tag tag-info">Read-Only PDF</span>
         </div>
 
-        <div class="upload-grid">
-          <div id="dropzone" class="dropzone">
-            <div class="dropzone-icon">📄</div>
-            <p class="dropzone-title">Drop your original MSME/Udyam certificate PDF here</p>
-            <p class="muted">or choose a file from your computer (.pdf only, max 15 MB)</p>
+        <div id="dropzone" class="dropzone">
+          <div class="dropzone-icon">📄</div>
+          <p class="dropzone-title">Drop your original MSME/Udyam certificate PDF here</p>
+          <p class="muted">Or choose a file from your computer (.pdf only, max 15 MB)</p>
+          <div class="dropzone-controls">
             <label class="btn btn-primary file-btn">
               Choose Udyam PDF
               <input id="pdf-file-input" type="file" accept="application/pdf,.pdf" hidden />
             </label>
-            <label class="checkbox-inline">
-              <input id="preserve-manual-toggle" type="checkbox" checked />
-              Keep previously added manual fields (e.g., website, custom fields) when uploading
-            </label>
-          </div>
-
-          <div class="local-path-box">
-            <h3>Or Load PDF from Local / Workspace Path</h3>
-            <p class="muted">Useful if your certificate PDF is already saved inside this workspace or on your computer.</p>
             <form id="local-path-form" class="inline-form">
-              <input id="local-pdf-path" type="text" placeholder="e.g. /home/user/Bm-verify-/udyam_certificate.pdf" />
-              <button class="btn btn-secondary" type="submit">Load PDF</button>
+              <input id="local-pdf-path" type="text" placeholder="Or local path: /home/user/Bm-verify-/udyam.pdf" />
+              <button class="btn btn-secondary" type="submit">Load Path</button>
             </form>
-            <p class="small-note">Tip: If you don't have your PDF handy right now, click <strong>Blank / Manual Entry</strong> above to type and edit details manually.</p>
           </div>
+          <label class="checkbox-inline">
+            <input id="preserve-manual-toggle" type="checkbox" checked />
+            Keep manually added fields when uploading a new PDF
+          </label>
         </div>
 
-        <!-- Loaded PDF Metadata -->
         <div id="pdf-meta-card" class="pdf-meta-card hidden">
           <div class="pdf-meta-grid">
-            <div>
-              <span class="meta-label">Original File</span>
-              <strong id="pdf-meta-filename">—</strong>
-            </div>
-            <div>
-              <span class="meta-label">Pages / Size</span>
-              <strong id="pdf-meta-pagesize">—</strong>
-            </div>
-            <div>
-              <span class="meta-label">Extraction Engine</span>
-              <strong id="pdf-meta-engine">—</strong>
-            </div>
-            <div>
-              <span class="meta-label">Integrity (SHA-256 Unmodified)</span>
-              <strong id="pdf-meta-hash">—</strong>
-              <code id="pdf-meta-sha" class="sha-code"></code>
-            </div>
+            <div><span class="meta-label">Original File</span><strong id="pdf-meta-filename">—</strong></div>
+            <div><span class="meta-label">Pages / Size</span><strong id="pdf-meta-pagesize">—</strong></div>
+            <div><span class="meta-label">Engine</span><strong id="pdf-meta-engine">—</strong></div>
+            <div><span class="meta-label">Integrity</span><strong id="pdf-meta-hash">—</strong><code id="pdf-meta-sha" class="sha-code"></code></div>
           </div>
           <div class="pdf-meta-actions">
             <a href="/api/pdf/original" target="_blank" rel="noopener" class="btn btn-sm btn-outline">Open Original PDF</a>
-            <button id="btn-reverify-pdf" class="btn btn-sm btn-secondary" type="button">Re-verify Original PDF Integrity &amp; Match</button>
-            <button id="btn-toggle-rawtext" class="btn btn-sm btn-ghost" type="button">Show Raw Extracted PDF Text</button>
+            <button id="btn-reverify-pdf" class="btn btn-sm btn-secondary" type="button">Re-verify SHA-256</button>
+            <button id="btn-toggle-rawtext" class="btn btn-sm btn-outline" type="button">Show Raw Extracted PDF Text</button>
           </div>
           <pre id="raw-text-box" class="raw-text-box hidden"></pre>
         </div>
 
         <div id="extraction-notes-box" class="notes-box hidden"></div>
-      </div>
 
-      <!-- Step 1B: Manual Add & Edit Business Profile -->
-      <div class="card" id="profile-editor-card">
-        <div class="card-header">
+        <div class="card-header" style="margin-top:14px">
           <div>
-            <h2>Step 1B — Review, Manually Add, and Edit Business Details</h2>
-            <p class="muted">Edit any extracted field or add missing genuine information (like your HTTPS website, business phone, or extra registration details). Every field tracks whether it came from the original PDF or was manually added/edited.</p>
+            <h2>📝 2. Review, Manually Add &amp; Edit Details</h2>
+            <p class="muted">Edits save immediately and update BM Verify &amp; Audit below.</p>
           </div>
           <div class="editor-toolbar">
-            <button id="btn-save-all" class="btn btn-primary" type="button">Save All Edits</button>
-            <button id="btn-reset-all" class="btn btn-outline" type="button">Reset All to PDF</button>
-            <button id="btn-sync-whatsapp" class="btn btn-secondary" type="button">Sync WhatsApp Name from Business Name</button>
+            <button id="btn-save-all" class="btn btn-primary btn-sm" type="button">Save All</button>
+            <button id="btn-reset-all" class="btn btn-outline btn-sm" type="button">Reset to PDF</button>
+            <button id="btn-sync-whatsapp" class="btn btn-secondary btn-sm" type="button">Sync WhatsApp Name</button>
           </div>
         </div>
 
-        <!-- Provenance Counters -->
         <div id="provenance-summary" class="provenance-summary"></div>
-
-        <!-- Dynamic Sections -->
         <div id="profile-sections"></div>
 
-        <!-- Custom Fields (Manually Added) -->
         <div class="custom-fields-panel">
-          <div class="custom-fields-header">
-            <div>
-              <h3>Manually Add Custom Registration / Business Details</h3>
-              <p class="muted">Add any additional genuine detail (e.g., GSTIN, Shop &amp; Establishment Number, Alternate Business Phone, Trade Name, Additional Address Proof).</p>
-            </div>
-          </div>
+          <div><h3>+ Manually Add Custom Details</h3></div>
           <form id="custom-field-form" class="custom-field-form">
             <input id="custom-field-label" type="text" placeholder="Field name (e.g. GSTIN, Trade Name)" required />
             <input id="custom-field-value" type="text" placeholder="Genuine value" required />
-            <button class="btn btn-primary" type="submit">+ Add Custom Field</button>
+            <button class="btn btn-primary btn-sm" type="submit">+ Add</button>
           </form>
           <div id="custom-fields-list" class="custom-fields-list"></div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- TAB 2: CONSISTENCY & AUDIT -->
-    <section id="panel-audit" class="tab-panel">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Consistency, Authenticity &amp; PDF Match Audit</h2>
-            <p class="muted">Checks that your business name, registration number, address, phone, and HTTPS website are genuine, accurate, and consistent across Meta Business Portfolio, WhatsApp, and Business Verification.</p>
-          </div>
-          <button id="btn-refresh-audit" class="btn btn-secondary" type="button">Re-run Audit</button>
-        </div>
+      <!-- RIGHT COLUMN: BM VERIFY (STEPS 2-5) + AUDIT + STEP 6 GATE + EXPORT ALL AT ONCE PLACE -->
+      <div class="right-stack">
+        <section id="panel-mapping" class="tab-panel active">
+          <div id="mapping-cards"></div>
+        </section>
 
-        <div class="audit-columns">
-          <div class="audit-col">
-            <h3 class="text-danger">Blockers / Missing Essential Fields (<span id="count-errors">0</span>)</h3>
-            <div id="audit-errors" class="audit-list"></div>
-          </div>
-          <div class="audit-col">
-            <h3 class="text-warn">Warnings &amp; PDF Consistency Notes (<span id="count-warnings">0</span>)</h3>
-            <div id="audit-warnings" class="audit-list"></div>
-          </div>
-          <div class="audit-col">
-            <h3 class="text-ok">Passed Checks (<span id="count-passed">0</span>)</h3>
-            <div id="audit-passed" class="audit-list"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h3>Original PDF vs Current Profile Comparison</h3>
-            <p class="muted">Ensure exact character-for-character consistency with your original MSME/Udyam certificate PDF.</p>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Field</th>
-                <th>Original PDF Extracted Value</th>
-                <th>Current Working Value</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="diff-table-body"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: META STEPS 2-5 MAPPING -->
-    <section id="panel-mapping" class="tab-panel">
-      <div id="mapping-cards"></div>
-    </section>
-
-    <!-- TAB 4: STEP 6 FINAL GATE -->
-    <section id="panel-gate" class="tab-panel">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Step 6 — Final Verification &amp; Mandatory Pre-Submission Gate</h2>
-            <p class="muted">Review every single requirement against your original Udyam certificate and live Meta screen BEFORE clicking Submit in Meta. This app NEVER submits automatically.</p>
-          </div>
-          <span id="gate-status-pill" class="status-badge status-neutral">—</span>
-        </div>
-
-        <div id="gate-message-box" class="gate-message-box"></div>
-
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Final Verification Criterion</th>
-                <th>Current Verified Value</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="final-summary-body"></tbody>
-          </table>
-        </div>
-
-        <div class="gate-checklist-box">
-          <h3>Manual Verification Confirmations (All Required Before You Click Submit in Meta)</h3>
-          <div id="step6-checks" class="checkbox-stack"></div>
-
-          <label class="approval-check">
-            <input id="chk-ready-submit" type="checkbox" />
-            <strong>I have reviewed the complete information in Meta Security Centre against my original Udyam certificate and explicitly approve proceeding to click Submit manually in Meta.</strong>
-          </label>
-
-          <div class="post-submit-box">
-            <h4>After Manual Submission in Meta — Record Actual Meta Status</h4>
-            <p class="muted">Remember: <strong>Submission and successful verification are two different outcomes.</strong> Do not mark verification succeeded until Meta confirms it.</p>
-            <div class="post-submit-grid">
-              <label>
-                Actual Meta Verification Status Observed
-                <input id="post-meta-status" type="text" placeholder="e.g. Submitted – In Review / Additional Docs Requested / Verified by Meta" />
-              </label>
-              <label>
-                Post-Submission Notes / Errors / Reference Info
-                <textarea id="post-meta-notes" rows="2" placeholder="Record confirmation text, date, or any additional requirements shown by Meta"></textarea>
-              </label>
+        <section id="panel-audit" class="card tab-panel active">
+          <div class="card-header">
+            <div>
+              <h2>🛡️ 3. Consistency &amp; PDF Match Audit</h2>
+              <p class="muted">Checks alignment across original Udyam PDF, Business Info, and BM Verify.</p>
             </div>
-            <button id="btn-save-post-status" class="btn btn-secondary" type="button">Save Checklist &amp; Status Log</button>
           </div>
-        </div>
+          <div class="audit-columns">
+            <div class="audit-col">
+              <h3 class="text-danger">Blockers (<span id="count-errors">0</span>)</h3>
+              <div id="audit-errors" class="audit-list"></div>
+            </div>
+            <div class="audit-col">
+              <h3 class="text-warn">Warnings (<span id="count-warnings">0</span>)</h3>
+              <div id="audit-warnings" class="audit-list"></div>
+            </div>
+            <div class="audit-col">
+              <h3 class="text-ok">Passed (<span id="count-passed">0</span>)</h3>
+              <div id="audit-passed" class="audit-list"></div>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:10px">
+            <table class="data-table">
+              <thead><tr><th>Field</th><th>Original PDF</th><th>Current Value</th><th>Status</th></tr></thead>
+              <tbody id="diff-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="panel-gate" class="card tab-panel active">
+          <div class="card-header">
+            <div>
+              <h2>🛑 4. Step 6 Final Verification &amp; Mandatory Human Gate</h2>
+              <p class="muted">Review every value before clicking Submit manually in Meta. This app NEVER submits automatically.</p>
+            </div>
+            <span id="gate-status-pill" class="status-badge status-neutral">—</span>
+          </div>
+
+          <div id="gate-message-box" class="gate-message-box"></div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Criterion</th><th>Current Verified Value</th><th>Status</th></tr></thead>
+              <tbody id="final-summary-body"></tbody>
+            </table>
+          </div>
+
+          <div class="gate-checklist-box">
+            <h3>Manual Verification Confirmations (All Required)</h3>
+            <div id="step6-checks" class="checkbox-stack"></div>
+            <label class="approval-check">
+              <input id="chk-ready-submit" type="checkbox" />
+              <strong>I have reviewed the complete information in Meta Security Centre against my original Udyam certificate and explicitly approve proceeding to click Submit manually in Meta.</strong>
+            </label>
+            <div class="post-submit-box">
+              <h4>After Manual Submission in Meta — Record Actual Meta Status</h4>
+              <p class="muted">Submission and successful verification are two different outcomes. Do not mark verified until Meta confirms it.</p>
+              <div class="post-submit-grid">
+                <label>Actual Meta Verification Status Observed
+                  <input id="post-meta-status" type="text" placeholder="e.g. Submitted – In Review / Verified by Meta" />
+                </label>
+                <label>Post-Submission Notes / Errors / Reference Info
+                  <textarea id="post-meta-notes" rows="2" placeholder="Record confirmation text, date, or additional requirements shown by Meta"></textarea>
+                </label>
+              </div>
+              <button id="btn-save-post-status" class="btn btn-primary btn-sm" type="button" style="margin-top:8px">Save Checklist &amp; Status Log</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="panel-export" class="card tab-panel active">
+          <div class="card-header">
+            <div>
+              <h2>📄 5. Export Checklist Preview</h2>
+              <p class="muted">Complete Markdown &amp; JSON generated locally from your current profile.</p>
+            </div>
+            <div class="editor-toolbar">
+              <a href="/api/export/json" class="btn btn-primary btn-sm" download>Download JSON</a>
+              <a href="/api/export/markdown" class="btn btn-secondary btn-sm" download>Download .md</a>
+            </div>
+          </div>
+          <pre id="markdown-preview" class="raw-text-box">Click "Refresh Checklist Preview" to inspect.</pre>
+        </section>
       </div>
-    </section>
-
-    <!-- TAB 5: EXPORT & CLI -->
-    <section id="panel-export" class="tab-panel">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2>Export Profile &amp; Local CLI Reference</h2>
-            <p class="muted">Save your verified structured profile and complete step-by-step checklist locally.</p>
-          </div>
-          <div class="editor-toolbar">
-            <a href="/api/export/json" class="btn btn-primary" download>Download business_profile.json</a>
-            <a href="/api/export/markdown" class="btn btn-secondary" download>Download meta_verification_checklist.md</a>
-          </div>
-        </div>
-
-        <div class="cli-box">
-          <h3>Local Terminal (CLI) Commands</h3>
-          <p class="muted">You can also run PDF extraction and manual editing directly from the command line without opening a browser:</p>
-          <pre class="code-block">python3 -m bm_verify extract /path/to/original_udyam.pdf
-python3 -m bm_verify show
-python3 -m bm_verify edit website "https://your-real-business.in"
-python3 -m bm_verify edit mobile_number "98XXXXXXXX"
-python3 -m bm_verify add-field "GSTIN" "YOUR_GSTIN"
-python3 -m bm_verify reset-field business_name
-python3 -m bm_verify validate
-python3 -m bm_verify export --json-out business_profile.json --md-out meta_verification_checklist.md
-python3 -m bm_verify serve --host 0.0.0.0 --port 5000</pre>
-        </div>
-
-        <div class="md-preview-box">
-          <h3>Generated Verification Checklist Preview</h3>
-          <pre id="markdown-preview" class="raw-text-box">Click "Refresh Preview" or download above.</pre>
-          <button id="btn-refresh-md" class="btn btn-sm btn-outline" type="button">Refresh Markdown Preview</button>
-        </div>
-      </div>
-    </section>
+    </div>
   </main>
 
   <footer class="footer">
-    <p>Bm-verify- · Local-Only Udyam/MSME PDF Extractor &amp; Meta Verification Companion · No browser automation · No credential storage · Original PDF never modified.</p>
+    BM Verify Autofill v2.1 · All-in-One Local Workspace · No credential storage · Original Udyam PDF never modified · Never bypasses OTP/CAPTCHA · Manual Submit only.
   </footer>
 
   <datalist id="indian-states-datalist"></datalist>
-
   <script src="/static/app.js"></script>
 </body>
 </html>

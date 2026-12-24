@@ -1,20 +1,21 @@
 {
   "manifest_version": 3,
-  "name": "Udyam PDF Extractor & BM Autofill Assistant",
+  "name": "Udyam PDF Extractor & BM Verify Autofill",
   "short_name": "BM Verify Autofill",
-  "version": "2.0.0",
-  "description": "100% local official Udyam/MSME PDF extractor and user-triggered 1-click autofill assistant for Meta Business Suite (business.facebook.com). No stealth, no CAPTCHA/OTP bypass, never auto-submits.",
+  "version": "2.1.0",
+  "description": "100% local official Udyam/MSME PDF extractor, unified all-in-one dashboard, and 1-click BM Verify autofill assistant for Meta Business Suite (business.facebook.com). No stealth, no CAPTCHA/OTP bypass, never auto-submits.",
   "permissions": [
     "storage",
     "sidePanel",
     "activeTab",
+    "scripting",
     "unlimitedStorage"
   ],
   "host_permissions": [
     "https://business.facebook.com/*"
   ],
   "action": {
-    "default_title": "Udyam PDF Extractor & BM Autofill Assistant",
+    "default_title": "BM Verify Autofill — Open Panel / Workspace",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

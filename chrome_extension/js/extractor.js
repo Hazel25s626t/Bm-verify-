@@ -292,14 +292,20 @@ function parseAddressFields(lines) {
   // Clean state if District leaked onto same line OR split across lines ("UTTAR\nState ... District ...\nPRADESH")
   if (structured.state !== undefined) {
     let stRaw = (structured.state || "").split(/\bDistrict\b|\bPin\b/i)[0].trim();
-    const stIdx = lines.findIndex((l) => /^\s*State\b/i.test(l));
-    if (stIdx >= 0) {
-      const prevTok = stIdx > 0 ? cleanExtractedValue(stripDevanagari(lines[stIdx - 1])) : "";
-      const nextTok = stIdx + 1 < lines.length ? cleanExtractedValue(stripDevanagari(lines[stIdx + 1]).split(/\bDistrict\b|\bPin\b/i)[0]) : "";
-      if (!stRaw && /^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)$/i.test(prevTok) && nextTok) {
-        stRaw = `${prevTok} ${nextTok}`;
-      } else if (/^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)\b/i.test(stRaw) && !/PRADESH|BHARAT|KASHMIR/i.test(stRaw) && nextTok) {
-        stRaw = `${stRaw} ${nextTok}`;
+    // First check if a clean full state name appears directly anywhere on a State line
+    const fullStateMatch = lines.join("\n").match(/\bState[\s:\t|-]+(UTTAR\s+PRADESH|MADHYA\s+PRADESH|ANDHRA\s+PRADESH|ARUNACHAL\s+PRADESH|HIMACHAL\s+PRADESH|JAMMU\s+AND\s+KASHMIR)\b/i);
+    if (fullStateMatch) {
+      stRaw = fullStateMatch[1];
+    } else {
+      const stIdx = lines.findIndex((l) => /^\s*State\b/i.test(l));
+      if (stIdx >= 0) {
+        const prevTok = stIdx > 0 ? cleanExtractedValue(stripDevanagari(lines[stIdx - 1])) : "";
+        const nextTok = stIdx + 1 < lines.length ? cleanExtractedValue(stripDevanagari(lines[stIdx + 1]).split(/\bDistrict\b|\bPin\b/i)[0]) : "";
+        if (!stRaw && /^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)$/i.test(prevTok) && nextTok) {
+          stRaw = nextTok.toUpperCase().startsWith(prevTok.toUpperCase()) ? nextTok : `${prevTok} ${nextTok}`;
+        } else if (/^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)\b/i.test(stRaw) && !/PRADESH|BHARAT|KASHMIR/i.test(stRaw) && nextTok) {
+          stRaw = nextTok.toUpperCase().startsWith(stRaw.toUpperCase()) ? nextTok : `${stRaw} ${nextTok}`;
+        }
       }
     }
     structured.state = cleanExtractedValue(stRaw);
