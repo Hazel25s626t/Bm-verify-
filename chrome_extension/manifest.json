@@ -1,15 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "Udyam PDF Extractor & Meta Verification Companion",
-  "short_name": "Udyam Companion",
-  "version": "1.0.0",
-  "description": "Local-only MSME/Udyam PDF extractor, manual business profile editor, and Meta verification checklist (India - Sole Proprietorship). Zero Meta page access or browser automation.",
+  "name": "Udyam PDF Extractor & BM Autofill Assistant",
+  "short_name": "BM Verify Autofill",
+  "version": "2.0.0",
+  "description": "100% local official Udyam/MSME PDF extractor and user-triggered 1-click autofill assistant for Meta Business Suite (business.facebook.com). No stealth, no CAPTCHA/OTP bypass, never auto-submits.",
   "permissions": [
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "activeTab",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://business.facebook.com/*"
   ],
   "action": {
-    "default_title": "Udyam PDF Extractor & Verification Companion",
+    "default_title": "Udyam PDF Extractor & BM Autofill Assistant",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -27,6 +32,18 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://business.facebook.com/*"
+      ],
+      "js": [
+        "js/meta_autofill_engine.js",
+        "js/content_meta_autofill.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",

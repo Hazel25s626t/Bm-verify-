@@ -197,3 +197,80 @@ def test_invalid_non_pdf_rejected(tmp_path: Path) -> None:
     fake.write_text("hello world plain text", encoding="utf-8")
     with pytest.raises(ValueError, match="valid PDF"):
         extract_udyam_from_pdf_path(fake)
+
+
+def test_extract_2026_official_udyam_certificate_layout(tmp_path: Path) -> None:
+    """Regression test for the official 2025/2026 udyamregistration.gov.in PDF layout
+    (fictional synthetic business data, exact official portal structure including
+    'OFFICAL ADDRESS OF ENTERPRISE' spelling, classification table, 4-column address
+    table, Page 2 registration date, and MSME-DFO).
+    """
+    pdf = tmp_path / "udyam_2026_official.pdf"
+    doc = pymupdf.open()
+    p1 = doc.new_page()
+    # Reproduce exact vertical-centering & table structure of official 2025/2026 Udyam PDF
+    p1.insert_text((56, 162), "UDYAM REGISTRATION", fontsize=10)
+    p1.insert_text((220, 168), "NUMBER   UDYAM-UP-50-0250812", fontsize=10)
+    p1.insert_text((58, 198), "NAME OF ENTERPRISE", fontsize=10)
+    p1.insert_text((220, 198), "A J TRADERS", fontsize=10)
+    p1.insert_text((56, 246), "TYPE OF ENTERPRISE *", fontsize=10)
+    p1.insert_text((214, 232), "SNo.  Classification Year  Enterprise Type  Classification Date", fontsize=9)
+    p1.insert_text((223, 248), "1  2026-27  Micro  13/04/2026", fontsize=9)
+    p1.insert_text((223, 265), "2  2025-26  Micro  12/01/2026", fontsize=9)
+    p1.insert_text((300, 300), "TRADING", fontsize=10)
+    p1.insert_text((73, 314), "MAJOR ACTIVITY", fontsize=10)
+    p1.insert_text((210, 326), "[For availing benefits of Priority Sector Lending(PSL) ONLY]", fontsize=9)
+    p1.insert_text((59, 345), "SOCIAL CATEGORY OF", fontsize=10)
+    p1.insert_text((210, 352), "ENTREPRENEUR  OBC", fontsize=10)
+    p1.insert_text((71, 395), "NAME OF UNIT(S)  1  A J TRADERS", fontsize=10)
+    p1.insert_text((59, 460), "OFFICAL ADDRESS OF ENTERPRISE", fontsize=10)
+    p1.insert_text((209, 442), "Flat/Door/Block No.  MISHRPUR CHAURAHA  Name of Premises/Building  RAJU GUPTA MARKET", fontsize=9)
+    p1.insert_text((209, 472), "Village/Town  MISHRPUR  Block  BAKSHI KA TALAB", fontsize=9)
+    p1.insert_text((209, 496), "Road/Street/Lane  KURSI ROAD  City  LUCKNOW", fontsize=9)
+    p1.insert_text((209, 518), "State  UTTAR PRADESH  District  LUCKNOW , Pin 226026", fontsize=9)
+    p1.insert_text((209, 540), "Mobile  9305314868  Email:  sample.traders@gmal.com", fontsize=9)
+    p1.insert_text((48, 580), "DATE OF INCORPORATION / REGISTRATION OF ENTERPRISE  02/03/2021", fontsize=10)
+    p1.insert_text((46, 632), "DATE OF COMMENCEMENT OF PRODUCTION/BUSINESS  02/03/2021", fontsize=10)
+    p1.insert_text((49, 700), "NATIONAL INDUSTRY CLASSIFICATION CODE(S)", fontsize=10)
+    p1.insert_text((209, 676), "SNo.  NIC 2 Digit  NIC 4 Digit  NIC 5 Digit  Activity", fontsize=9)
+    p1.insert_text((209, 692), "1  47 - Retail trade, except of motor vehicles and motorcycles", fontsize=8)
+    p1.insert_text((209, 706), "4799 - Other retail sale not in stores, stalls or markets", fontsize=8)
+    p1.insert_text((209, 720), "47990 - Other retail sale not in stores, stalls or markets  Trading", fontsize=8)
+
+    p2 = doc.new_page()
+    p2.insert_text((74, 42), "DATE OF UDYAM", fontsize=10)
+    p2.insert_text((230, 46), "12/01/2026", fontsize=10)
+    p2.insert_text((78, 56), "REGISTRATION", fontsize=10)
+    p2.insert_text((46, 96), "Disclaimer: This is computer generated statement, no signature required. Printed from https://udyamregistration.gov.in &", fontsize=9)
+    p2.insert_text((46, 135), "For any assistance, you may contact:", fontsize=10)
+    p2.insert_text((46, 165), "1. District Industries", fontsize=10)
+    p2.insert_text((211, 169), "LUCKNOW ( UTTAR PRADESH )", fontsize=10)
+    p2.insert_text((46, 178), "Centre:", fontsize=10)
+    p2.insert_text((46, 205), "2. MSME-DFO:  KANPUR ( UTTAR PRADESH )", fontsize=10)
+
+    doc.save(str(pdf))
+    doc.close()
+
+    res = extract_udyam_from_pdf_path(pdf)
+    f = res.extracted_fields
+    assert f["business_name"] == "A J TRADERS"
+    assert f["udyam_registration_number"] == "UDYAM-UP-50-0250812"
+    assert f["proprietor_name"] == ""
+    assert f["enterprise_type"] == "Micro"
+    assert f["major_activity"].upper() == "TRADING"
+    assert "47990" in f["business_activity"]
+    assert "MISHRPUR CHAURAHA" in f["address_line"]
+    assert "KURSI ROAD" in f["address_line"]
+    assert f["city_district"] == "LUCKNOW"
+    assert f["state"] == "UTTAR PRADESH"
+    assert f["pin_code"] == "226026"
+    assert f["mobile_number"] == "9305314868"
+    assert f["official_email"] == "sample.traders@gmal.com"
+    assert f["website"] == ""
+    assert f["date_of_incorporation"] == "02/03/2021"
+    assert f["date_of_commencement"] == "02/03/2021"
+    assert f["date_of_udyam_registration"] == "12/01/2026"
+    assert "47 - Retail trade" in f["nic_2_digit"]
+    assert "47990 - Other retail" in f["nic_5_digit"]
+    assert "LUCKNOW" in f["dic_name"]
+    assert "KANPUR" in f["msme_di"]

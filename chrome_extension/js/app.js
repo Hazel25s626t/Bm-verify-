@@ -121,12 +121,15 @@ function renderAll() {
 
 function renderChromeButtons() {
   const sideBtn = document.getElementById("btn-open-sidepanel");
+  const metaTopBtn = document.getElementById("btn-open-meta-suite");
   const dlBanner = document.getElementById("preview-download-banner");
   if (IS_EXTENSION) {
     sideBtn.classList.remove("hidden");
+    if (metaTopBtn) metaTopBtn.classList.remove("hidden");
     dlBanner.classList.add("hidden");
   } else {
     sideBtn.classList.add("hidden");
+    if (metaTopBtn) metaTopBtn.classList.add("hidden");
     dlBanner.classList.remove("hidden");
   }
 }
@@ -731,6 +734,21 @@ function bindEvents() {
   document.getElementById("btn-open-sidepanel").addEventListener("click", () => {
     if (IS_EXTENSION) chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" });
   });
+
+  const openMetaHandler = async (url) => {
+    await saveState(state);
+    if (IS_EXTENSION && chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage({ type: "OPEN_META_BUSINESS_SUITE", url });
+    } else {
+      window.open(url, "_blank");
+    }
+  };
+  const metaTopBtn = document.getElementById("btn-open-meta-suite");
+  if (metaTopBtn) metaTopBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/business_info"));
+  const metaCardBtn = document.getElementById("btn-launch-meta-from-card");
+  if (metaCardBtn) metaCardBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/business_info"));
+  const secCardBtn = document.getElementById("btn-launch-security-from-card");
+  if (secCardBtn) secCardBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/security_center"));
 
   document.getElementById("btn-export-json").addEventListener("click", () => {
     const audit = validateProfile(state, pdfReverify);

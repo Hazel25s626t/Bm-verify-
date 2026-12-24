@@ -1,89 +1,45 @@
-# Bm-verify- — Udyam/MSME PDF Extractor & Meta Business Verification Companion (Chrome Extension + Web UI + CLI)
+# Bm-verify- — Udyam/MSME PDF Extractor & BM Verify Autofill Assistant (Chrome Extension v2.0 + Web UI + CLI)
 
-A **100% local-only** companion available as a **Chrome/Brave Extension (Manifest V3)**, **Local Web UI**, and **CLI** to extract genuine business information from your original Indian MSME/Udyam Registration Certificate PDF, **manually add and edit extracted details**, verify strict character-for-character consistency across Meta Business Portfolio, WhatsApp Business Account, and Business Verification (India · Sole Proprietorship), and export structured profiles and checklists.
+A **100% local** toolkit available as a **Chrome/Brave Extension (Manifest V3 v2.0)**, **Local Web UI**, and **CLI** to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, manually add/edit missing details, and **1-click autofill** in the exact 2-stage Meta Business Suite workflow (`Stage 1: Business Info page in selected Business Portfolio → Stage 2: BM Verify in Security Centre` using the exact same Udyam details).
 
 ---
 
-## Chrome / Brave Extension (Manifest V3)
+## Chrome / Brave Extension v2.0 (Manifest V3)
 
 - Ready-to-install package: **`downloads/bm-verify-chrome-extension.zip`** (and unpacked source in **`chrome_extension/`**).
-- **Zero permissions on `facebook.com` or `business.facebook.com`** — zero `content_scripts`, zero `host_permissions`, zero browser automation (keeps your account safe from Meta detection).
-- Runs 100% locally inside Chrome/Brave using bundled `pdfjs-dist` + Web Crypto API SHA-256 + `chrome.storage.local`.
-- **How to install:** Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, and click **Load unpacked** (see `chrome_extension/README.md` for mobile Brave notes).
+- **100% accurate on official 2025/2026 `udyamregistration.gov.in` PDFs:** Handles `OFFICAL ADDRESS OF ENTERPRISE` (official portal typo), wide-space `NAME OF ENTERPRISE`, `Micro`/`Small`/`Medium` classification tables, `MAJOR ACTIVITY` (never grabs `[For availing benefits...]`), 4-column address tables with split-line Indian states, Mobile & Email (only if printed), incorporation/commencement/Udyam registration dates, NIC 2/5-digit codes, DIC, and MSME-DFO.
+- **Exact 2-Stage User-Triggered Autofill on `https://business.facebook.com/*`:**
+  1. **Stage 1 — Business Info Page (`/latest/settings/business_info`):** Select your target Business Portfolio in Meta, click **"1-Click Fill Business Info Page"** in the visible floating **BM Verify Autofill** panel to fill Legal Business Name, Address, City, Indian State (never `INDIA`), PIN Code, Phone (smart `+91` handling), and genuine HTTPS Website. Review highlighted fields and click Save in Meta.
+  2. **Stage 2 — BM Verify in Security Centre (`/latest/settings/security_center`):** Click **"Saved Business Info → Proceed to BM Verify (Security Centre)"** to use the exact same saved Udyam details to guide & autofill Country (`India`), Business Type (`Sole Proprietorship`), Registration Status (`Registered`), Verification Details & Address, and **"Attach Original Udyam PDF"** (warns if a `.jpg`/`.png` screenshot is attached!).
+- **How to install:** Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, and click **Load unpacked**.
 
 ---
 
-## Safety & Privacy Guarantees
+## Safety & Transparency Guarantees
 
-- **No browser automation & no anti-detection evasion:** Complete all Meta portal actions manually in your own regular browser to stay safe from Meta automation/bot detection.
-- **Original PDF is never modified:** Uploaded or loaded MSME/Udyam certificate PDFs are read strictly read-only and fingerprinted with SHA-256 so you can re-verify integrity at Step 5.
-- **Never fabricates business information:** Missing fields (such as mobile number or website on the certificate) remain explicitly blank until you enter genuine details manually. Placeholder/fake domains (`example.com`, `http://`, etc.) and dummy phone/Udyam numbers are rejected.
-- **No credential storage, no CAPTCHA/OTP bypass, no automatic submission:** Works 100% locally with zero external CDNs or third-party calls.
-
----
-
-## Features
-
-1. **Multi-Engine Udyam/MSME PDF Extractor (Step 1)**
-   - Handles official `udyamregistration.gov.in` certificates, bilingual Hindi/English labels, tabular MSME forms, and scanned/image-only PDF detection.
-   - Extracts exact Business Name, Udyam Registration Number (`UDYAM-XX-00-0000000`), Proprietor/Owner Name, Official Address (plus Street, City/District, State, 6-digit PIN code), Mobile Number (only if printed), Business Activity / NIC codes, Enterprise Type, Constitution, Dates, DIC, and MSME-DI.
-2. **Full Manual Add & Edit Controls**
-   - Edit any extracted field inline or in bulk.
-   - Manually add missing genuine fields (e.g., HTTPS website, business phone number, email).
-   - Add, edit, and remove **custom fields** (e.g., GSTIN, Trade Name, Shop & Establishment Number).
-   - Tracks exact provenance per field (`From PDF`, `Manually Added`, `Edited (Differs from PDF)`, `Fixed Selection`, `Synced`, `Missing`) with one-click **Reset to PDF** and live mismatch warnings if an edited value diverges from the original certificate.
-   - Also supports **Blank / Manual Entry** mode if you want to type details manually without uploading a PDF first.
-3. **Consistency & Pre-Submission Audit**
-   - Verifies fixed selections (`Country: India`, `Business type: Sole Proprietorship`), genuine HTTPS website, valid Indian phone/PIN/Udyam formats, exact PDF-vs-profile consistency, WhatsApp name consistency, and original PDF SHA-256 integrity.
-4. **Steps 2–6 Meta Mapping & Mandatory Human Gate**
-   - Copy-ready tables for Business Portfolio Info, WhatsApp Business Account (`Professional Services`), Meta Security Centre Business Verification, Document Upload verification, and Step 6 Mandatory Pre-Submission Gate.
+- **Visible, user-triggered only — zero stealth / anti-detection evasion:** Autofill runs only when you click a button on `https://business.facebook.com/*`.
+- **Never bypasses OTP or CAPTCHA:** Automatically detects OTP / confirmation code / CAPTCHA prompts and stops immediately for manual user action.
+- **Never auto-clicks final Submit:** Highlights every autofilled field in green so you visually verify against your original Udyam PDF and click Submit yourself.
+- **Original PDF is never modified:** Read-only extraction with SHA-256 integrity verification.
+- **Never fabricates business information:** Missing details (like proprietor name or HTTPS website if absent from the certificate) remain blank until you enter genuine details manually.
 
 ---
 
 ## Quick Start
 
 ### 1. Install Dependencies
-
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Run Local Web UI
-
+### 2. Run Local Preview / Web UI
 ```bash
 python3 run.py
 ```
 
-Open `http://localhost:5000` (or the live preview in Arena).
-
-### 3. Run via CLI
-
-```bash
-# Extract from original Udyam/MSME certificate PDF (read-only)
-python3 -m bm_verify extract /path/to/original_udyam.pdf
-
-# View working profile vs original PDF values
-python3 -m bm_verify show
-
-# Manually add or edit any field
-python3 -m bm_verify edit website "https://your-real-business.in"
-python3 -m bm_verify edit mobile_number "98XXXXXXXX"
-python3 -m bm_verify add-field "GSTIN" "YOUR_GSTIN"
-
-# Reset an edited field back to original PDF value
-python3 -m bm_verify reset-field business_name
-
-# Run consistency & pre-submission audit (verifies original PDF SHA-256 too)
-python3 -m bm_verify validate
-
-# Export JSON profile and Markdown verification checklist
-python3 -m bm_verify export --json-out business_profile.json --md-out meta_verification_checklist.md
-```
-
-### 4. Run Automated Tests
-
+### 3. Run Automated Tests
 ```bash
 pytest -v
 ```

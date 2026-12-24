@@ -10,6 +10,7 @@ import { FIELD_DEF_BY_KEY, FIELD_DEFINITIONS } from "./models.js";
 import { computeSha256, extractUdyamFromPdfFile } from "./extractor.js";
 
 const STORAGE_KEY = "bm_verify_extension_state_v1";
+const PDF_B64_KEY = "bm_verify_original_pdf_b64";
 const IDB_NAME = "bm_verify_local_pdfs";
 const IDB_STORE = "original_pdf_blobs";
 
@@ -254,7 +255,21 @@ export async function ingestPdfFile(state, file, { preserveManualContact = true 
   }
 
   // Keep untouched original PDF blob locally in IndexedDB for Step 5 SHA-256 re-verification
-  await saveOriginalPdfBlob(new Blob([await file.arrayBuffer()], { type: "application/pdf" }));
+  // AND store base64 locally in chrome.storage.local so the Meta autofill assistant can attach it on explicit user click
+  const pdfBuf = await file.arrayBuffer();
+  await saveOriginalPdfBlob(new Blob([pdfBuf], { type: "application/pdf" }));
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    const bytes = new Uint8Array(pdfBuf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    const b64 = btoa(bin);
+    await new Promise((resolve) => {
+      chrome.storage.local.set({ [PDF_B64_KEY]: b64 }, () => resolve());
+    });
+  }
 
   const next = {
     ...state,

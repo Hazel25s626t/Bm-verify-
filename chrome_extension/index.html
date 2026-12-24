@@ -12,11 +12,12 @@
       <div class="brand">
         <img src="icons/icon48.png" alt="Extension icon" />
         <div>
-          <h1>Udyam PDF Extractor &amp; Meta Verification Companion</h1>
-          <p class="subtitle">Chrome Extension (Manifest V3) · Local PDF Extractor · Manual Add/Edit · India · Sole Proprietorship</p>
+          <h1>Udyam PDF Extractor &amp; BM Autofill Assistant</h1>
+          <p class="subtitle">Chrome Extension v2.0 (Manifest V3) · Official Udyam PDF Extractor + 1-Click Meta Form Autofill · India · Sole Proprietorship</p>
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="btn-open-meta-suite" class="btn btn-green hidden" type="button">⚡ Open Meta &amp; Autofill</button>
         <button id="btn-open-sidepanel" class="btn btn-ghost hidden" type="button">Open Side Panel</button>
         <button id="btn-start-blank" class="btn btn-ghost" type="button">Blank / Manual Entry</button>
         <button id="btn-load-demo" class="btn btn-ghost" type="button">Load Demo Preview</button>
@@ -26,10 +27,10 @@
     </div>
     <div class="safety-strip">
       <div class="safety-inner">
-        <span class="pill pill-safe">100% Local Inside Extension</span>
-        <span class="pill pill-safe">Zero Access to facebook.com</span>
+        <span class="pill pill-safe">100% Local Official Udyam PDF Extraction</span>
+        <span class="pill pill-safe">1-Click User-Triggered Autofill on business.facebook.com</span>
         <span class="pill pill-safe">Original PDF Unmodified (SHA-256)</span>
-        <span class="pill pill-warn">Never Fabricate · Never Bypass OTP/CAPTCHA · Manual Submit Only</span>
+        <span class="pill pill-warn">Visible &amp; User-Triggered · Never Bypasses OTP/CAPTCHA · Manual Submit Only</span>
       </div>
     </div>
   </header>
@@ -111,6 +112,24 @@
         </div>
 
         <div id="extraction-notes-box" class="notes-box hidden"></div>
+      </div>
+
+      <div class="card" id="meta-autofill-launch-card">
+        <div class="card-header">
+          <div>
+            <h2>Step 1C — 2-Stage Autofill in Meta Business Suite (Chrome / Brave)</h2>
+            <p class="muted"><strong>Exact 2-Step Flow using the same extracted Udyam details:</strong></p>
+            <ol class="muted" style="margin:6px 0 0; padding-left:18px">
+              <li style="margin-bottom:4px"><strong>Stage 1 — Business Info Page:</strong> Open <code>business.facebook.com/latest/settings/business_info</code>, select your target Business Portfolio in Meta's top-left switcher, and click <strong>1-Click Fill Business Info Page</strong> in the floating <strong>BM Verify Autofill</strong> panel. Review the highlighted fields and click Save in Meta.</li>
+              <li><strong>Stage 2 — BM Verify in Security Centre:</strong> Click <strong>Proceed to BM Verify (Security Centre)</strong> inside the floating panel (or open <code>business.facebook.com/latest/settings/security_center</code>). The same saved Udyam details will autofill the Business Verification forms and let you attach your original unmodified Udyam PDF.</li>
+            </ol>
+          </div>
+          <div class="toolbar" style="flex-direction:column; align-items:stretch">
+            <button id="btn-launch-meta-from-card" class="btn btn-green" type="button">1 · Open Business Info Page</button>
+            <button id="btn-launch-security-from-card" class="btn btn-primary" type="button">2 · Open Security Centre (BM Verify)</button>
+          </div>
+        </div>
+        <p class="muted" style="margin:8px 0 0">Transparency &amp; safety: Scoped strictly to <code>https://business.facebook.com/*</code>, fills fields only on explicit user click, stops immediately on OTP/CAPTCHA, and never auto-submits final Submit.</p>
       </div>
 
       <div class="card" id="profile-editor-card">
@@ -237,7 +256,7 @@
   <datalist id="indian-states-datalist"></datalist>
 
   <footer class="footer">
-    Udyam PDF Extractor &amp; Meta Verification Companion (Manifest V3) · Zero Meta page access · Zero browser automation · 100% local storage.
+    Udyam PDF Extractor &amp; BM Autofill Assistant v2.0 (Manifest V3) · 100% local PDF extraction · User-triggered 1-click autofill on business.facebook.com · Never bypasses OTP/CAPTCHA · Never auto-submits.
   </footer>
 
   <script type="module" src="js/app.js"></script>
