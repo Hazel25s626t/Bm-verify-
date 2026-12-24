@@ -1,102 +1,77 @@
-/** Popup launcher script for Chrome/Brave toolbar icon (v2.0.0). */
+/** Toolbar Popup Controller (v2.1.0) — Instant BM Verify Panel Injection & 2-Stage Navigation. */
 
-import { loadState } from "./store.js";
-import { validateProfile } from "./validator.js";
+const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
+const STAGE2_URL = "https://business.facebook.com/latest/settings/security_center";
 
-document.addEventListener("DOMContentLoaded", async () => {
-  const badge = document.getElementById("st-badge");
-  const title = document.getElementById("st-title");
-  const sub = document.getElementById("st-sub");
-  const msgEl = document.getElementById("popup-msg");
+function showStatus(msg, kind = "") {
+  const el = document.getElementById("pop-status");
+  el.textContent = msg;
+  el.className = "status-msg" + (kind ? " " + kind : "");
+  el.classList.remove("hidden");
+}
 
-  try {
-    const state = await loadState();
-    const audit = validateProfile(state);
-    const biz = state.fields?.business_name?.value || "";
-    const reg = state.fields?.udyam_registration_number?.value || "";
-    if (audit.is_demo) {
-      badge.className = "badge warn";
-      badge.textContent = "DEMO PREVIEW";
-      title.textContent = "Fictional demo data loaded";
-      sub.textContent = "Upload your real original Udyam/MSME PDF before autofilling Meta.";
-    } else if (!biz && !reg) {
-      badge.className = "badge warn";
-      badge.textContent = "STEP 1: UPLOAD PDF";
-      title.textContent = "No Udyam PDF extracted yet";
-      sub.textContent = "Click 'Upload Udyam PDF / Edit Details' to extract your certificate first.";
-    } else if (audit.error_count > 0) {
-      badge.className = "badge err";
-      badge.textContent = `${audit.error_count} BLOCKER(S)`;
-      title.textContent = biz || "Action required before verification";
-      sub.textContent = audit.missing_essential_fields.length
-        ? `Missing: ${audit.missing_essential_fields.slice(0, 3).join(", ")}`
-        : "Review Consistency & Audit tab.";
-    } else {
-      badge.className = "badge ok";
-      badge.textContent = "READY TO AUTOFILL";
-      title.textContent = `${biz} (${reg})`;
-      sub.textContent = "Open Meta Business Suite and click '1-Click Autofill This Screen'.";
-    }
-  } catch (_err) {
-    badge.className = "badge warn";
-    badge.textContent = "READY";
-    title.textContent = "Upload your original Udyam PDF";
-    sub.textContent = "Click below to extract details locally and autofill Meta Business Suite.";
+async function init() {
+  const res = await chrome.runtime.sendMessage({ type: "GET_PROFILE_STATE" });
+  const state = res && res.state;
+  if (state && state.fields && (state.fields.business_name?.value || state.fields.udyam_registration_number?.value)) {
+    document.getElementById("pop-biz").textContent = state.fields.business_name?.value || "(Name missing)";
+    const reg = state.fields.udyam_registration_number?.value || "";
+    const loc = [state.fields.city_district?.value, state.fields.state?.value].filter(Boolean).join(", ");
+    const s1 = state.workflow_progress?.stage1_business_info_saved ? "✓ Stage 1 Saved" : "Stage 1 Pending";
+    document.getElementById("pop-sub").textContent = [reg, loc, s1].filter(Boolean).join(" · ");
+  } else {
+    document.getElementById("pop-biz").textContent = "No Udyam PDF Uploaded Yet";
+    document.getElementById("pop-sub").textContent = "Click 'Open All-in-One UI' to upload your official MSME/Udyam PDF.";
   }
+}
 
-  document.getElementById("btn-open-stage1").addEventListener("click", () => {
-    const url = "https://business.facebook.com/latest/settings/business_info";
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "OPEN_META_BUSINESS_SUITE", url }, () => window.close());
-    } else {
-      window.open(url, "_blank");
-    }
-  });
-
-  document.getElementById("btn-open-stage2").addEventListener("click", () => {
-    const url = "https://business.facebook.com/latest/settings/security_center";
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "OPEN_META_BUSINESS_SUITE", url }, () => window.close());
-    } else {
-      window.open(url, "_blank");
-    }
-  });
-
-  document.getElementById("btn-autofill-now").addEventListener("click", () => {
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "TRIGGER_AUTOFILL_ACTIVE_TAB" }, (res) => {
-        if (!res || !res.ok) {
-          msgEl.style.color = "#b45309";
-          msgEl.textContent = (res && res.error) || "Open a business.facebook.com tab first.";
-        } else {
-          msgEl.style.color = "#047857";
-          msgEl.textContent = res.message || `Autofilled ${(res.filled || []).length} field(s)!`;
-        }
-      });
-    } else {
-      msgEl.textContent = "Install this extension in Chrome/Brave to autofill live Meta tabs.";
-    }
-  });
-
-  document.getElementById("btn-full-tab").addEventListener("click", () => {
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "OPEN_FULL_TAB" });
-    } else {
-      window.open("index.html", "_blank");
-    }
-  });
-
-  document.getElementById("btn-side-panel").addEventListener("click", () => {
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" }, (res) => {
-        if (!res || !res.ok) {
-          chrome.runtime.sendMessage({ type: "OPEN_FULL_TAB" });
-        } else {
-          window.close();
-        }
-      });
-    } else {
-      window.open("index.html", "_blank");
-    }
-  });
+document.getElementById("btn-summon-panel").addEventListener("click", async () => {
+  showStatus("Injecting & opening BM Verify panel on Meta tab…");
+  const res = await chrome.runtime.sendMessage({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
+  if (res && res.ok) {
+    showStatus("BM Verify Autofill panel is now open on your Meta tab!", "ok");
+  } else if (res && res.not_meta_tab) {
+    showStatus(res.error, "warn");
+    chrome.tabs.create({ url: STAGE2_URL });
+  } else {
+    showStatus((res && res.error) || "Could not inject panel.", "warn");
+  }
 });
+
+document.getElementById("btn-autofill-now").addEventListener("click", async () => {
+  showStatus("Injecting assistant & filling visible Meta inputs…");
+  const res = await chrome.runtime.sendMessage({ type: "TRIGGER_AUTOFILL_ACTIVE_TAB" });
+  if (res && res.guardrail_stopped) {
+    showStatus(res.message, "warn");
+  } else if (res && res.ok) {
+    showStatus(res.message || "Autofill complete.", "ok");
+  } else if (res && res.not_meta_tab) {
+    showStatus(res.error, "warn");
+  } else {
+    showStatus((res && res.error) || "Could not run autofill.", "warn");
+  }
+});
+
+document.getElementById("btn-stage1").addEventListener("click", () => {
+  chrome.tabs.create({ url: STAGE1_URL });
+});
+
+document.getElementById("btn-stage2").addEventListener("click", () => {
+  chrome.tabs.create({ url: STAGE2_URL });
+});
+
+document.getElementById("btn-attach-pdf").addEventListener("click", async () => {
+  showStatus("Attaching original Udyam PDF on active Meta tab…");
+  const res = await chrome.runtime.sendMessage({ type: "TRIGGER_ATTACH_PDF_ACTIVE_TAB" });
+  if (res && res.attached) {
+    showStatus(res.reason, "ok");
+  } else {
+    showStatus((res && res.reason) || (res && res.error) || "Open BM Verify Document Upload first.", "warn");
+  }
+});
+
+document.getElementById("btn-open-workspace").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "OPEN_FULL_TAB" });
+});
+
+init();

@@ -1,74 +1,116 @@
-/** Main controller for the Chrome Extension UI (Side Panel & Full Tab compatible). */
+/**
+ * Unified All-in-One Dashboard Controller for BM Verify Autofill & Udyam Companion (v2.1.0).
+ *
+ * Everything in one place — zero hidden tabs:
+ *  1. Original Udyam PDF upload & read-only local extraction (pdfjs-dist)
+ *  2. Instant BM Verify & Meta Autofill Controls (actively injects panel onto open
+ *     business.facebook.com tab without reload, opens Stage 1 Business Info -> Stage 2 BM Verify,
+ *     runs 1-click autofill, attaches original unmodified Udyam PDF)
+ *  3. Extracted Udyam Details + Inline Manual Add/Edit + Custom Fields
+ *  4. Business Info & BM Verify (Meta Steps 2–5) Action & Quick-Copy Panel
+ *  5. Live Consistency & PDF Match Audit + Step 6 Mandatory Human Gate & Export.
+ */
 
-import { INDIAN_STATES_AND_UTS, getUdyamStateHint } from "./india_geo.js";
-import { FIELD_DEFINITIONS, SECTION_METADATA } from "./models.js";
-import { validateProfile } from "./validator.js";
-import { buildJsonExport, buildMarkdownExport, buildMetaMappingGuide } from "./checklist.js";
+import { sha256HexFromBuffer } from "./models.js";
 import {
-  addCustomFieldToState,
-  deleteCustomFieldFromState,
-  ingestPdfFile,
-  loadDemoState,
-  loadState,
-  resetAllToPdf,
-  resetFieldToPdf,
-  reverifyStoredPdf,
-  saveState,
-  startBlankState,
-  syncWhatsappFromBusinessName,
-  updateChecklistInState,
-  updateCustomFieldInState,
+  createBlankState,
+  createDemoState,
+  preserveManualFieldsFromPrevious,
   updateFieldInState,
-} from "./store.js";
+  resetFieldToPdf,
+  addCustomFieldToState,
+  updateCustomFieldInState,
+  deleteCustomFieldFromState,
+  updateChecklistInState,
+  FIELD_DEFINITIONS,
+  SECTION_METADATA,
+} from "./models.js";
+import { extractTextFromPdfBytes } from "./extractor.js";
+import { validateProfileState, deriveStateHintFromUdyamPrefix } from "./validator.js";
+import { buildMetaMappingGuide, buildJsonExport, buildMarkdownExport } from "./checklist.js";
+import { loadState, saveState, saveOriginalPdfBytes, loadOriginalPdfBytes } from "./store.js";
+
+const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
+const STAGE2_URL = "https://business.facebook.com/latest/settings/security_center";
+const WHATSAPP_URL = "https://business.facebook.com/latest/settings/whatsapp_accounts";
+
+const PRIMARY_SECTIONS = new Set(["identity", "address", "contact", "meta_selection"]);
 
 let state = null;
-let pdfReverify = null;
+let lastAudit = null;
+let otherFieldsExpanded = false;
 
-const IS_EXTENSION = typeof chrome !== "undefined" && Boolean(chrome.runtime && chrome.runtime.id);
-
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function hasChromeExtensionRuntime() {
+  return typeof chrome !== "undefined" && Boolean(chrome.runtime && chrome.runtime.id && chrome.runtime.sendMessage);
 }
 
-function showToast(msg, type = "ok") {
+function sendExtensionMessage(msg) {
+  if (!hasChromeExtensionRuntime()) {
+    return Promise.resolve({ ok: false, preview_mode: true, error: "You are in standalone preview mode. Install the v2.1 Chrome extension in chrome://extensions to connect live to business.facebook.com." });
+  }
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(msg, (resp) => {
+        if (chrome.runtime.lastError) {
+          resolve({ ok: false, error: chrome.runtime.lastError.message });
+        } else {
+          resolve(resp || { ok: false, error: "No response from extension background service." });
+        }
+      });
+    } catch (err) {
+      resolve({ ok: false, error: String(err.message || err) });
+    }
+  });
+}
+
+function showToast(msg, kind = "ok") {
   const el = document.getElementById("toast");
   el.textContent = msg;
-  el.className = "toast " + (type === "error" ? "toast-error" : "toast-ok");
+  el.className = "toast " + (kind === "error" ? "toast-error" : "toast-ok");
+  el.classList.remove("hidden");
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => el.classList.add("hidden"), 3200);
 }
 
+function setBmFeedback(text, kind = "ok") {
+  const el = document.getElementById("bm-action-feedback");
+  el.textContent = text;
+  el.className = "inline-feedback " + kind;
+  el.classList.remove("hidden");
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function sourceBadge(source, hasExtracted) {
+  if (source === "pdf") return '<span class="tag tag-ok">PDF</span>';
+  if (source === "edited") return '<span class="tag tag-warn">Edited</span>';
+  if (source === "manual_added") return '<span class="tag tag-info">Manual</span>';
+  if (source === "fixed_rule") return '<span class="tag tag-purple">Fixed</span>';
+  if (source === "derived") return '<span class="tag tag-purple">Synced</span>';
+  return hasExtracted ? '<span class="tag tag-warn">Cleared</span>' : '<span class="tag tag-danger">Missing</span>';
+}
+
 async function copyText(text, btn) {
-  if (!text) {
-    showToast("Nothing to copy — field is empty.", "error");
-    return;
-  }
+  if (!text) return;
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
+    await navigator.clipboard.writeText(text);
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = "Copied!";
+      setTimeout(() => { btn.textContent = orig; }, 1100);
     }
-    const prev = btn ? btn.textContent : "";
-    if (btn) btn.textContent = "Copied!";
-    showToast("Copied exact value to clipboard.");
-    if (btn) setTimeout(() => (btn.textContent = prev), 1200);
-  } catch (_err) {
-    showToast("Clipboard copy failed.", "error");
+  } catch (_e) {
+    showToast("Copy failed — please select and copy manually.", "error");
   }
 }
 
-function downloadFile(filename, content, mime) {
+function downloadTextFile(filename, content, mime) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -80,101 +122,138 @@ function downloadFile(filename, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function sourceBadge(source, hasExtracted) {
-  if (source === "pdf") return '<span class="tag tag-ok">From PDF</span>';
-  if (source === "edited") return '<span class="tag tag-warn">Edited (Differs from PDF)</span>';
-  if (source === "manual_added") return '<span class="tag tag-info">Manually Added</span>';
-  if (source === "fixed_rule") return '<span class="tag tag-slate">Fixed Selection</span>';
-  if (source === "derived") return '<span class="tag tag-purple">Synced</span>';
-  return hasExtracted
-    ? '<span class="tag tag-warn">Cleared (Was in PDF)</span>'
-    : '<span class="tag tag-danger">Missing — Add Manually</span>';
-}
+async function handlePdfFileSelected(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".pdf")) {
+    showToast("Please choose a valid .pdf Udyam/MSME certificate file.", "error");
+    return;
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    showToast("PDF exceeds 15 MB limit.", "error");
+    return;
+  }
 
-function switchTab(name) {
-  document.querySelectorAll(".tab").forEach((btn) => {
-    const on = btn.dataset.tab === name;
-    btn.classList.toggle("active", on);
-    btn.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  document.querySelectorAll(".tab-panel").forEach((p) => {
-    p.classList.toggle("active", p.id === `panel-${name}`);
-  });
-}
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sha256 = await sha256HexFromBuffer(bytes.buffer);
+    const extracted = await extractTextFromPdfBytes(bytes);
+    const prev = preserveManualFieldsFromPrevious(state, document.getElementById("preserve-manual-toggle").checked);
+    const fresh = createBlankState();
 
-function renderAll() {
-  const audit = validateProfile(state, pdfReverify);
-  const mapping = buildMetaMappingGuide(state);
-  const udyamVal = state.fields?.udyam_registration_number?.value || "";
-  const stateHint = udyamVal ? getUdyamStateHint(udyamVal) : null;
+    fresh.mode = "pdf";
+    fresh.is_demo = false;
+    fresh.created_at = state?.created_at || fresh.created_at;
+    fresh.raw_text_preview = extracted.raw_text_preview;
+    fresh.extraction_notes = extracted.extraction_notes || [];
+    fresh.original_extracted = extracted.fields || {};
+    fresh.original_pdf = {
+      filename: file.name,
+      size_bytes: file.size,
+      page_count: extracted.page_count || 1,
+      sha256,
+      sha256_at_upload: sha256,
+      uploaded_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      readable: extracted.readable,
+      hash_verified: true,
+      engine_used: extracted.engine_used || "pdfjs-dist",
+    };
 
-  renderChromeButtons();
-  renderDatalist();
-  document.getElementById("demo-banner").classList.toggle("hidden", !state.is_demo);
-  renderAuditBanner(audit);
-  renderPdfMeta();
-  renderProfileEditor(audit, stateHint);
-  renderAuditTab(audit);
-  renderMappingTab(mapping);
-  renderGateTab(audit);
-}
+    for (const def of FIELD_DEFINITIONS) {
+      const k = def.key;
+      const extVal = String(extracted.fields?.[k] || "").trim();
+      const prevField = prev.fields?.[k];
+      if (extVal) {
+        fresh.fields[k] = {
+          ...fresh.fields[k],
+          value: extVal,
+          extracted_value: extVal,
+          source: "pdf",
+          updated_at: fresh.updated_at,
+        };
+      } else if (prevField && prevField.value && (prevField.source === "manual_added" || prevField.source === "edited")) {
+        fresh.fields[k] = { ...prevField, extracted_value: "" };
+      }
+    }
 
-function renderChromeButtons() {
-  const sideBtn = document.getElementById("btn-open-sidepanel");
-  const metaTopBtn = document.getElementById("btn-open-meta-suite");
-  const dlBanner = document.getElementById("preview-download-banner");
-  if (IS_EXTENSION) {
-    sideBtn.classList.remove("hidden");
-    if (metaTopBtn) metaTopBtn.classList.remove("hidden");
-    dlBanner.classList.add("hidden");
-  } else {
-    sideBtn.classList.add("hidden");
-    if (metaTopBtn) metaTopBtn.classList.add("hidden");
-    dlBanner.classList.remove("hidden");
+    fresh.custom_fields = prev.custom_fields || [];
+    fresh.workflow_progress = prev.workflow_progress || fresh.workflow_progress;
+
+    await saveOriginalPdfBytes(sha256, bytes.buffer);
+    state = fresh;
+    await saveState(state);
+    renderAll();
+    showToast(`Extracted genuine Udyam details from ${file.name}!`, "ok");
+    setBmFeedback(`Extracted ${file.name} (${extracted.page_count || 1} page${extracted.page_count === 1 ? "" : "s"}). Ready for Stage 1 Business Info → Stage 2 BM Verify!`, "ok");
+  } catch (err) {
+    showToast(err.message || "Could not read PDF file.", "error");
   }
 }
 
-function renderDatalist() {
-  document.getElementById("indian-states-datalist").innerHTML = INDIAN_STATES_AND_UTS.map(
-    (s) => `<option value="${escapeHtml(s)}"></option>`
-  ).join("");
+async function handleReverifyPdf() {
+  if (!state?.original_pdf?.sha256) {
+    showToast("No original PDF stored yet.", "error");
+    return;
+  }
+  const buf = await loadOriginalPdfBytes(state.original_pdf.sha256_at_upload || state.original_pdf.sha256);
+  if (!buf) {
+    state.original_pdf.hash_verified = false;
+    await saveState(state);
+    renderAll();
+    showToast("Original PDF bytes not found in local storage — please re-upload your original PDF.", "error");
+    return;
+  }
+  const curHash = await sha256HexFromBuffer(buf);
+  const ok = curHash === state.original_pdf.sha256_at_upload;
+  state.original_pdf.hash_verified = ok;
+  state.original_pdf.sha256 = curHash;
+  await saveState(state);
+  renderAll();
+  showToast(ok ? "SHA-256 verified: Original PDF is 100% unmodified!" : "Hash mismatch!", ok ? "ok" : "error");
 }
 
-function renderAuditBanner(audit) {
+async function saveAllVisibleEdits() {
+  document.querySelectorAll("[data-field]").forEach((inp) => {
+    updateFieldInState(state, inp.dataset.field, inp.value);
+  });
+  await saveState(state);
+  renderAll();
+  showToast("All details saved locally and synced to BM Verify Autofill!", "ok");
+}
+
+function renderAuditSummary(audit) {
   const badge = document.getElementById("audit-status-badge");
   const headline = document.getElementById("audit-headline");
   const subline = document.getElementById("audit-subline");
+  const counters = document.getElementById("audit-mini-counters");
   const chips = document.getElementById("missing-chips");
-  const tabBadge = document.getElementById("tab-audit-badge");
 
-  if (audit.is_demo) {
-    badge.className = "status-badge status-warn";
-    badge.textContent = "DEMO PREVIEW";
-    headline.textContent = "Fictional demo data loaded";
-    subline.textContent = "Upload your genuine original MSME/Udyam certificate PDF to start verification preparation.";
+  if (state.is_demo) {
+    badge.className = "status-badge status-danger";
+    badge.textContent = "DEMO BLOCKED";
+    headline.textContent = "Fictional demo sample active";
+    subline.textContent = "Upload your real Udyam PDF before running autofill on business.facebook.com.";
   } else if (audit.error_count > 0) {
     badge.className = "status-badge status-danger";
     badge.textContent = "ACTION REQUIRED";
-    headline.textContent = `${audit.error_count} blocker(s) and ${audit.warning_count} warning(s)`;
-    subline.textContent = "Fix missing genuine details or errors below. Never fabricate missing information.";
+    headline.textContent = `${audit.error_count} missing required field(s)`;
+    subline.textContent = "Click any red chip below to add genuine missing details right here.";
   } else if (audit.warning_count > 0) {
     badge.className = "status-badge status-warn";
     badge.textContent = "REVIEW WARNINGS";
-    headline.textContent = `Required fields present (${audit.warning_count} warning(s))`;
-    subline.textContent = "Verify any edited or manually added details character-for-character against your original Udyam PDF.";
+    headline.textContent = `Required fields present (${audit.warning_count} note/warning)`;
+    subline.textContent = "Verify every field against your original Udyam PDF before clicking Submit in Meta.";
   } else {
     badge.className = "status-badge status-ok";
     badge.textContent = "CHECKS PASSED";
-    headline.textContent = "All profile checks passed";
-    subline.textContent = "Copy exact values manually into Meta Steps 2–5, then complete Step 6 before clicking Submit in Meta.";
+    headline.textContent = "Ready for Stage 1 Business Info → Stage 2 BM Verify";
+    subline.textContent = "All profile checks passed and original Udyam PDF is verified.";
   }
 
-  if (audit.error_count > 0) {
-    tabBadge.textContent = String(audit.error_count);
-    tabBadge.classList.remove("hidden");
-  } else {
-    tabBadge.classList.add("hidden");
-  }
+  counters.innerHTML = `
+    <span class="tag tag-danger">${audit.error_count} Error(s)</span>
+    <span class="tag tag-warn">${audit.warning_count} Warning(s)</span>
+    <span class="tag tag-ok">${audit.passed_count} Passed</span>
+  `;
 
   chips.innerHTML = "";
   for (const lbl of audit.missing_essential_fields || []) {
@@ -183,36 +262,56 @@ function renderAuditBanner(audit) {
     b.className = "missing-chip";
     b.textContent = `+ Add ${lbl}`;
     b.addEventListener("click", () => {
-      switchTab("extract");
-      const errField = (audit.errors || [])[0]?.field;
-      const inp = errField && document.getElementById(`input-${errField}`);
-      if (inp) {
-        inp.scrollIntoView({ behavior: "smooth", block: "center" });
-        inp.focus();
+      const firstMissingDef = FIELD_DEFINITIONS.find((d) => {
+        const v = state.fields?.[d.key]?.value || "";
+        return d.required_for_meta && !v.trim() && d.label.toLowerCase().includes(lbl.toLowerCase().split(" ")[0]);
+      }) || FIELD_DEFINITIONS.find((d) => d.required_for_meta && !(state.fields?.[d.key]?.value || "").trim());
+      if (firstMissingDef) {
+        if (!PRIMARY_SECTIONS.has(state.fields?.[firstMissingDef.key]?.section)) {
+          otherFieldsExpanded = true;
+          document.getElementById("profile-secondary-sections").classList.remove("hidden");
+          renderProfileEditor(audit);
+        }
+        const inp = document.getElementById(`input-${firstMissingDef.key}`);
+        if (inp) {
+          inp.scrollIntoView({ behavior: "smooth", block: "center" });
+          inp.focus();
+        }
       }
     });
     chips.appendChild(b);
   }
+
+  const s1Done = Boolean(state.workflow_progress?.stage1_business_info_saved);
+  const p1 = document.getElementById("wf-pill-s1");
+  const p2 = document.getElementById("wf-pill-s2");
+  p1.className = "step-pill " + (s1Done ? "done" : "active");
+  p1.textContent = s1Done ? "✓ 1 · Business Info Saved" : "1 · Business Info Page";
+  p2.className = "step-pill " + (s1Done ? "active" : "");
 }
 
 function renderPdfMeta() {
   const meta = state.original_pdf;
   const card = document.getElementById("pdf-meta-card");
+  const drop = document.getElementById("dropzone");
+  const pill = document.getElementById("pdf-status-pill");
   const notesBox = document.getElementById("extraction-notes-box");
 
   if (meta) {
     card.classList.remove("hidden");
+    pill.className = "tag " + (meta.hash_verified ? "tag-ok" : "tag-danger");
+    pill.textContent = meta.hash_verified ? "PDF Verified" : "Check Hash";
     document.getElementById("pdf-meta-filename").textContent = meta.filename || "—";
     const kb = meta.size_bytes ? `${(meta.size_bytes / 1024).toFixed(1)} KB` : "—";
-    document.getElementById("pdf-meta-pagesize").textContent = `${meta.page_count || 1} page(s) · ${kb}`;
-    document.getElementById("pdf-meta-engine").textContent = meta.engine_used || "pdfjs-dist";
-    const ok = Boolean(meta.hash_verified);
-    document.getElementById("pdf-meta-hash").textContent = ok ? "Verified Unmodified" : "Check Required";
-    document.getElementById("pdf-meta-hash").style.color = ok ? "var(--ok)" : "var(--danger)";
+    document.getElementById("pdf-meta-pagesize").textContent = `${meta.page_count || 1} pg · ${kb} · ${meta.engine_used || "pdfjs-dist"}`;
+    document.getElementById("pdf-meta-hash").textContent = meta.hash_verified ? "Unmodified (SHA-256)" : "Check Required";
+    document.getElementById("pdf-meta-hash").style.color = meta.hash_verified ? "var(--ok)" : "var(--danger)";
     document.getElementById("pdf-meta-sha").textContent = meta.sha256 || "";
     document.getElementById("raw-text-box").textContent = state.raw_text_preview || "(No selectable text extracted.)";
   } else {
     card.classList.add("hidden");
+    pill.className = "tag tag-slate";
+    pill.textContent = "No PDF";
   }
 
   const notes = state.extraction_notes || [];
@@ -224,7 +323,7 @@ function renderPdfMeta() {
   }
 }
 
-function renderProfileEditor(audit, stateHint) {
+function renderProfileEditor(audit) {
   const fields = state.fields || {};
   const defsByKey = Object.fromEntries(FIELD_DEFINITIONS.map((d) => [d.key, d]));
   const errFields = new Set((audit.errors || []).map((e) => e.field));
@@ -237,16 +336,19 @@ function renderProfileEditor(audit, stateHint) {
     `<span class="prov-pill" style="border-color:#fecaca;background:#fef2f2;color:#b91c1c">Missing: ${counts.missing || 0}</span>`,
   ].join("");
 
-  const container = document.getElementById("profile-sections");
-  container.innerHTML = "";
+  const stateHint = deriveStateHintFromUdyamPrefix(fields.udyam_registration_number?.value);
+  const primaryBox = document.getElementById("profile-primary-sections");
+  const secondaryBox = document.getElementById("profile-secondary-sections");
+  primaryBox.innerHTML = "";
+  secondaryBox.innerHTML = "";
 
-  for (const sec of SECTION_METADATA) {
+  const buildFieldSection = (sec) => {
     const secFields = Object.values(fields).filter((f) => f.section === sec.key);
-    if (!secFields.length) continue;
+    if (!secFields.length) return null;
 
     const secEl = document.createElement("div");
     secEl.className = "field-section";
-    secEl.innerHTML = `<h3>${escapeHtml(sec.title)}</h3><p class="muted">${escapeHtml(sec.subtitle)}</p>`;
+    secEl.innerHTML = `<h3>${escapeHtml(sec.title)}</h3>`;
     const grid = document.createElement("div");
     grid.className = "fields-grid";
 
@@ -256,7 +358,7 @@ function renderProfileEditor(audit, stateHint) {
       const extVal = f.extracted_value || "";
       const isMissing = !val.trim();
       const isEdited = f.source === "edited";
-      const isWide = f.key === "business_address" || f.key === "business_name" || f.key === "business_activity";
+      const isWide = f.key === "business_address" || f.key === "business_name" || f.key === "official_email" || f.key === "address_line";
 
       const item = document.createElement("div");
       item.id = `field-card-${f.key}`;
@@ -266,7 +368,7 @@ function renderProfileEditor(audit, stateHint) {
       if (f.key === "business_address") {
         inputHtml = `<textarea id="input-${f.key}" data-field="${f.key}" rows="2">${escapeHtml(val)}</textarea>`;
       } else if (f.key === "state") {
-        inputHtml = `<input id="input-${f.key}" data-field="${f.key}" type="text" list="indian-states-datalist" value="${escapeHtml(val)}" placeholder="Actual Indian State (e.g. Bihar)" />`;
+        inputHtml = `<input id="input-${f.key}" data-field="${f.key}" type="text" list="indian-states-datalist" value="${escapeHtml(val)}" placeholder="Actual Indian State (e.g. UTTAR PRADESH)" />`;
       } else if (f.key === "website") {
         inputHtml = `<input id="input-${f.key}" data-field="${f.key}" type="url" value="${escapeHtml(val)}" placeholder="https://your-real-business.in" />`;
       } else {
@@ -282,34 +384,48 @@ function renderProfileEditor(audit, stateHint) {
           <label class="field-label" for="input-${f.key}">${escapeHtml(f.label)}${f.required_for_meta ? '<span class="req-star">*</span>' : ""}</label>
           ${sourceBadge(f.source, Boolean(extVal))}
         </div>
-        <p class="field-desc">${escapeHtml(f.description || "")}</p>
         <div>${inputHtml}</div>
-        ${isEdited && extVal ? `<div class="diff-hint"><strong>Original PDF:</strong> <code>${escapeHtml(extVal)}</code> — edited value differs.</div>` : ""}
-        ${showStateHint ? `<div class="field-desc" style="color:#1d4ed8">Informational hint from Udyam prefix: <strong>${escapeHtml(stateHint)}</strong> (verify against certificate before entering).</div>` : ""}
+        ${isEdited && extVal ? `<div class="diff-hint"><strong>PDF:</strong> <code>${escapeHtml(extVal)}</code> — edited.</div>` : ""}
+        ${showStateHint ? `<div class="field-desc" style="color:#1d4ed8">Udyam prefix hint: <strong>${escapeHtml(stateHint)}</strong> (verify on cert).</div>` : ""}
         ${issue ? `<div class="diff-hint" style="${errFields.has(f.key) ? "color:#991b1b" : ""}">${escapeHtml(issue.message)}</div>` : ""}
         <div class="field-actions">
           <button type="button" class="btn btn-sm btn-secondary btn-save-field" data-field="${f.key}">Save</button>
           ${val ? `<button type="button" class="btn-copy btn-copy-field" data-field="${f.key}">Copy</button>` : ""}
-          ${showReset ? `<button type="button" class="btn btn-sm btn-ghost btn-reset-field" data-field="${f.key}">Reset to PDF</button>` : ""}
+          ${showReset ? `<button type="button" class="btn btn-sm btn-ghost btn-reset-field" data-field="${f.key}">Reset PDF</button>` : ""}
         </div>
       `;
       grid.appendChild(item);
     }
 
     secEl.appendChild(grid);
-    container.appendChild(secEl);
+    return secEl;
+  };
+
+  for (const sec of SECTION_METADATA) {
+    const el = buildFieldSection(sec);
+    if (!el) continue;
+    if (PRIMARY_SECTIONS.has(sec.key)) primaryBox.appendChild(el);
+    else secondaryBox.appendChild(el);
   }
 
-  container.querySelectorAll(".btn-save-field").forEach((b) =>
-    b.addEventListener("click", () => saveSingleField(b.dataset.field))
+  document.querySelectorAll(".btn-save-field").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const k = b.dataset.field;
+      const inp = document.getElementById(`input-${k}`);
+      if (!inp) return;
+      updateFieldInState(state, k, inp.value);
+      await saveState(state);
+      renderAll();
+      showToast(`Saved ${k} & synced to BM Verify Autofill.`);
+    })
   );
-  container.querySelectorAll(".btn-copy-field").forEach((b) =>
+  document.querySelectorAll(".btn-copy-field").forEach((b) =>
     b.addEventListener("click", () => {
       const inp = document.getElementById(`input-${b.dataset.field}`);
       copyText(inp ? inp.value : "", b);
     })
   );
-  container.querySelectorAll(".btn-reset-field").forEach((b) =>
+  document.querySelectorAll(".btn-reset-field").forEach((b) =>
     b.addEventListener("click", async () => {
       resetFieldToPdf(state, b.dataset.field);
       await saveState(state);
@@ -333,10 +449,10 @@ function renderCustomFields() {
     const row = document.createElement("div");
     row.className = "custom-field-row";
     row.innerHTML = `
-      <div><strong>${escapeHtml(cf.label)}:</strong> <span>${escapeHtml(cf.value)}</span> <span class="tag tag-info">Manually Added</span></div>
+      <div><strong>${escapeHtml(cf.label)}:</strong> <span>${escapeHtml(cf.value)}</span> <span class="tag tag-info">Manual</span></div>
       <div class="toolbar">
-        <button type="button" class="btn btn-sm btn-outline btn-edit-cf" data-id="${cf.id}">Edit</button>
-        <button type="button" class="btn btn-sm btn-danger btn-del-cf" data-id="${cf.id}">Remove</button>
+        <button type="button" class="btn btn-sm btn-outline btn-edit-cf" data-id="${escapeHtml(cf.id)}">Edit</button>
+        <button type="button" class="btn btn-sm btn-danger btn-del-cf" data-id="${escapeHtml(cf.id)}">Remove</button>
       </div>
     `;
     box.appendChild(row);
@@ -391,7 +507,154 @@ function startEditCustomField(id) {
   }
 }
 
-function renderAuditTab(audit) {
+function renderMetaMappingPanel() {
+  const mapping = buildMetaMappingGuide(state);
+  const checklist = state.checklist || {};
+  const container = document.getElementById("mapping-cards");
+  container.innerHTML = "";
+
+  const renderCopyRows = (fields) =>
+    `<div class="table-wrap"><table class="data-table compact-table"><tbody>
+      ${fields
+        .map(
+          (f) => `
+        <tr>
+          <td style="width:36%"><strong>${escapeHtml(f.label)}</strong></td>
+          <td>
+            <div class="copy-cell">
+              <span>${f.value ? `<code>${escapeHtml(f.value)}</code>` : '<span class="tag tag-danger">MISSING</span>'}</span>
+              ${f.value ? `<button type="button" class="btn-copy btn-copy-map" data-val="${escapeHtml(f.value)}">Copy</button>` : ""}
+            </div>
+          </td>
+        </tr>`
+        )
+        .join("")}
+    </tbody></table></div>`;
+
+  // STAGE 1: BUSINESS INFO PAGE
+  const s1Checks = checklist.step2_portfolio || {};
+  const box1 = document.createElement("div");
+  box1.className = "meta-step-box stage1-box";
+  box1.innerHTML = `
+    <div class="meta-step-hdr">
+      <div>
+        <h3>1 · ${escapeHtml(mapping.step2_business_portfolio.title)}</h3>
+        <span class="mapping-url">${escapeHtml(mapping.step2_business_portfolio.url)}</span>
+      </div>
+    </div>
+    <div class="toolbar" style="margin-bottom:8px">
+      <button type="button" class="btn btn-sm btn-primary btn-open-url" data-url="${STAGE1_URL}">Open Business Info Page</button>
+      <button type="button" class="btn btn-sm btn-green btn-inject-now">Show Autofill Panel</button>
+      <button type="button" class="btn btn-sm btn-outline btn-copy-all" data-stage="1">Copy All Stage 1</button>
+    </div>
+    ${renderCopyRows(mapping.step2_business_portfolio.fields)}
+    <div class="step-checks">
+      <label><input type="checkbox" class="checklist-chk" data-section="step2_portfolio" data-key="portfolio_selected" ${s1Checks.portfolio_selected ? "checked" : ""} /> Target Business Portfolio selected</label>
+      <label><input type="checkbox" class="checklist-chk" data-section="step2_portfolio" data-key="info_saved_in_meta" ${s1Checks.info_saved_in_meta ? "checked" : ""} /> Saved Business Info in Meta (then proceed to Stage 2 BM Verify)</label>
+    </div>
+  `;
+  container.appendChild(box1);
+
+  // STAGE 2: BM VERIFY IN SECURITY CENTRE
+  const s2Checks = checklist.step4_verification_info || {};
+  const box2 = document.createElement("div");
+  box2.className = "meta-step-box stage2-box";
+  box2.innerHTML = `
+    <div class="meta-step-hdr">
+      <div>
+        <h3>2 · ${escapeHtml(mapping.step4_security_centre.title)}</h3>
+        <span class="mapping-url">${escapeHtml(mapping.step4_security_centre.url)}</span>
+      </div>
+    </div>
+    <div class="toolbar" style="margin-bottom:8px">
+      <button type="button" class="btn btn-sm btn-indigo btn-open-url" data-url="${STAGE2_URL}">Open BM Verify (Security)</button>
+      <button type="button" class="btn btn-sm btn-green btn-inject-now">Inject BM Verify Panel</button>
+      <button type="button" class="btn btn-sm btn-outline btn-copy-all" data-stage="2">Copy All BM Verify</button>
+    </div>
+    <ul class="instruction-list">${mapping.step4_security_centre.instructions.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>
+    ${renderCopyRows(mapping.step4_security_centre.fields)}
+    <div class="step-checks">
+      <label><input type="checkbox" class="checklist-chk" data-section="step4_verification_info" data-key="inspected_registration_status_options" ${s2Checks.inspected_registration_status_options ? "checked" : ""} /> Selected 'Registered' (NOT 'Not yet registered')</label>
+      <label><input type="checkbox" class="checklist-chk" data-section="step4_verification_info" data-key="business_details_entered" ${s2Checks.business_details_entered ? "checked" : ""} /> All Business Info details match BM Verify screen</label>
+      <label><input type="checkbox" class="checklist-chk" data-section="step4_verification_info" data-key="phone_verification_completed_manually" ${s2Checks.phone_verification_completed_manually ? "checked" : ""} /> SMS/Text OTP completed manually (never bypassed)</label>
+    </div>
+  `;
+  container.appendChild(box2);
+
+  // STEP 5: DOCUMENT UPLOAD
+  const doc = mapping.step5_document_upload.document || {};
+  const s5 = checklist.step5_document_upload || {};
+  const boxDoc = document.createElement("div");
+  boxDoc.className = "meta-step-box docs-box";
+  boxDoc.innerHTML = `
+    <div class="meta-step-hdr">
+      <h3>📎 ${escapeHtml(mapping.step5_document_upload.title)}</h3>
+      <div class="toolbar">
+        <button type="button" class="btn btn-sm btn-amber btn-attach-now">Attach Original PDF on Meta</button>
+        ${doc.filename ? `<button type="button" class="btn-copy btn-copy-map" data-val="${escapeHtml(doc.filename)}">Copy PDF Name</button>` : ""}
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table compact-table">
+        <tbody>
+          <tr><td>Original PDF File</td><td>${doc.filename ? `<strong>${escapeHtml(doc.filename)}</strong>` : '<span class="tag tag-danger">No PDF uploaded</span>'}</td></tr>
+          <tr><td>SHA-256 Unmodified</td><td>${doc.readable && doc.hash_verified ? '<span class="tag tag-ok">Verified</span>' : '<span class="tag tag-warn">Check Required</span>'}</td></tr>
+          <tr><td>Name / Reg. No. Match PDF</td><td>${doc.current_name_matches_pdf && doc.current_reg_no_matches_pdf ? '<span class="tag tag-ok">Exact Match</span>' : '<span class="tag tag-warn">Verify Manually</span>'}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="step-checks">
+      <label><input type="checkbox" class="checklist-chk" data-section="step5_document_upload" data-key="original_unmodified_pdf_selected_in_meta" ${s5.original_unmodified_pdf_selected_in_meta ? "checked" : ""} /> Original unmodified Udyam PDF attached in Meta (NOT a .jpg screenshot)</label>
+    </div>
+  `;
+  container.appendChild(boxDoc);
+
+  // WHATSAPP BUSINESS ACCOUNT (Compact)
+  const boxWa = document.createElement("div");
+  boxWa.className = "meta-step-box";
+  boxWa.innerHTML = `
+    <div class="meta-step-hdr">
+      <h3>💬 ${escapeHtml(mapping.step3_whatsapp_account.title)}</h3>
+      <button type="button" class="btn btn-sm btn-outline btn-open-url" data-url="${WHATSAPP_URL}">Open WhatsApp Accounts</button>
+    </div>
+    ${renderCopyRows(mapping.step3_whatsapp_account.fields)}
+  `;
+  container.appendChild(boxWa);
+
+  // Wire buttons
+  container.querySelectorAll(".btn-copy-map").forEach((b) => b.addEventListener("click", () => copyText(b.dataset.val, b)));
+  container.querySelectorAll(".btn-open-url").forEach((b) =>
+    b.addEventListener("click", () => openMetaUrlAndEnsurePanel(b.dataset.url))
+  );
+  container.querySelectorAll(".btn-inject-now").forEach((b) =>
+    b.addEventListener("click", () => injectPanelOnActiveMetaTab())
+  );
+  container.querySelectorAll(".btn-attach-now").forEach((b) =>
+    b.addEventListener("click", () => attachOriginalPdfOnMetaTab())
+  );
+  container.querySelectorAll(".btn-copy-all").forEach((b) =>
+    b.addEventListener("click", () => {
+      const stg = b.dataset.stage;
+      const sec = stg === "1" ? mapping.step2_business_portfolio : mapping.step4_security_centre;
+      const text = sec.fields.map((f) => `${f.label}: ${f.value || "(MISSING)"}`).join("\n");
+      copyText(text, b);
+    })
+  );
+  container.querySelectorAll(".checklist-chk").forEach((chk) =>
+    chk.addEventListener("change", async () => {
+      const sectionKey = chk.dataset.section;
+      updateChecklistInState(state, { [sectionKey]: { [chk.dataset.key]: chk.checked } });
+      if (sectionKey === "step2_portfolio" && chk.dataset.key === "info_saved_in_meta") {
+        state.workflow_progress = { ...(state.workflow_progress || {}), stage1_business_info_saved: chk.checked };
+      }
+      await saveState(state);
+      renderAll();
+      showToast("Checklist saved.");
+    })
+  );
+}
+
+function renderAuditPanel(audit) {
   document.getElementById("count-errors").textContent = audit.error_count;
   document.getElementById("count-warnings").textContent = audit.warning_count;
   document.getElementById("count-passed").textContent = audit.passed_count;
@@ -415,132 +678,16 @@ function renderAuditTab(audit) {
       const cur = (f.value || "").trim();
       const ext = (f.extracted_value || "").trim();
       let st = '<span class="tag tag-slate">Not on PDF</span>';
-      if (ext && cur === ext) st = '<span class="tag tag-ok">Exact Match</span>';
-      else if (ext && cur !== ext) st = '<span class="tag tag-warn">Differs from PDF</span>';
-      else if (!ext && cur) st = '<span class="tag tag-info">Manually Added</span>';
-      else if (!ext && !cur && f.required_for_meta) st = '<span class="tag tag-danger">Missing Required</span>';
+      if (ext && cur === ext) st = '<span class="tag tag-ok">Exact</span>';
+      else if (ext && cur !== ext) st = '<span class="tag tag-warn">Differs</span>';
+      else if (!ext && cur) st = '<span class="tag tag-info">Manual</span>';
+      else if (!ext && !cur && f.required_for_meta) st = '<span class="tag tag-danger">Missing</span>';
       return `<tr><td><strong>${escapeHtml(f.label)}</strong></td><td>${ext ? escapeHtml(ext) : '<span class="muted">—</span>'}</td><td>${cur ? escapeHtml(cur) : '<span class="muted">—</span>'}</td><td>${st}</td></tr>`;
     })
     .join("");
 }
 
-function renderMappingTab(mapping) {
-  const checklist = state.checklist || {};
-  const container = document.getElementById("mapping-cards");
-  container.innerHTML = "";
-
-  const addCard = (sec, checksMeta) => {
-    const card = document.createElement("div");
-    card.className = "card";
-    const curChecks = checklist[checksMeta.sectionKey] || {};
-    card.innerHTML = `
-      <div class="card-header">
-        <div>
-          <h2>${escapeHtml(sec.title)}</h2>
-          <span class="mapping-url">${escapeHtml(sec.url)}</span>
-        </div>
-        <span class="tag tag-info">Manual Copy &amp; Paste</span>
-      </div>
-      <ul class="instruction-list">${(sec.instructions || []).map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>Meta Field</th><th>Exact Value</th><th>Rule</th></tr></thead>
-          <tbody>
-            ${sec.fields
-              .map(
-                (f) => `
-              <tr>
-                <td><strong>${escapeHtml(f.label)}</strong></td>
-                <td><div class="copy-cell"><span>${f.value ? `<code>${escapeHtml(f.value)}</code>` : '<span class="tag tag-danger">MISSING</span>'}</span>${f.value ? `<button type="button" class="btn-copy btn-copy-map" data-val="${escapeHtml(f.value)}">Copy</button>` : ""}</div></td>
-                <td>${escapeHtml(f.expected)}</td>
-              </tr>`
-              )
-              .join("")}
-          </tbody>
-        </table>
-      </div>
-      <div class="step-checks">
-        ${checksMeta.items
-          .map(
-            (it) => `<label><input type="checkbox" class="checklist-chk" data-section="${checksMeta.sectionKey}" data-key="${it.key}" ${curChecks[it.key] ? "checked" : ""} /> ${escapeHtml(it.label)}</label>`
-          )
-          .join("")}
-      </div>
-    `;
-    container.appendChild(card);
-  };
-
-  addCard(mapping.step2_business_portfolio, {
-    sectionKey: "step2_portfolio",
-    items: [
-      { key: "portfolio_selected", label: "Correct Business Portfolio selected" },
-      { key: "info_saved_in_meta", label: "Business Portfolio information saved" },
-      { key: "screenshot_taken", label: "Screenshot captured after saving" },
-    ],
-  });
-  addCard(mapping.step3_whatsapp_account, {
-    sectionKey: "step3_whatsapp",
-    items: [
-      { key: "checked_no_duplicate_account", label: "Verified no duplicate WhatsApp account" },
-      { key: "reviewed_details_before_submit", label: "Reviewed details (CAPTCHA solved manually if shown)" },
-      { key: "account_created_in_meta", label: "WhatsApp Business Account created manually" },
-      { key: "screenshot_taken", label: "Screenshot captured" },
-    ],
-  });
-  addCard(mapping.step4_security_centre, {
-    sectionKey: "step4_verification_info",
-    items: [
-      { key: "inspected_registration_status_options", label: "Inspected registration status options ('Registered' for Udyam)" },
-      { key: "business_details_entered", label: "Business details entered consistently" },
-      { key: "address_entered_and_verified", label: "Address, city, state, PIN verified" },
-      { key: "selected_my_business_isnt_listed_if_needed", label: "Selected 'My business isn't listed' if not found" },
-      { key: "phone_verification_completed_manually", label: "SMS/Text OTP verified manually" },
-    ],
-  });
-
-  // Step 5 Document Upload Card
-  const doc = mapping.step5_document_upload.document || {};
-  const s5 = checklist.step5_document_upload || {};
-  const card5 = document.createElement("div");
-  card5.className = "card";
-  card5.innerHTML = `
-    <div class="card-header">
-      <h2>${escapeHtml(mapping.step5_document_upload.title)}</h2>
-      <button id="btn-step5-reverify" class="btn btn-sm btn-secondary" type="button">Re-verify Stored PDF Integrity</button>
-    </div>
-    <ul class="instruction-list">${mapping.step5_document_upload.instructions.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead><tr><th>Document Check</th><th>Value / Status</th></tr></thead>
-        <tbody>
-          <tr><td>Original Certificate Filename</td><td>${doc.filename ? `<strong>${escapeHtml(doc.filename)}</strong>` : '<span class="tag tag-danger">No PDF uploaded</span>'}</td></tr>
-          <tr><td>Readable &amp; Unmodified (SHA-256)</td><td>${doc.readable && doc.hash_verified ? '<span class="tag tag-ok">Verified Readable &amp; Unchanged</span>' : '<span class="tag tag-warn">Upload / Re-verify original PDF</span>'}</td></tr>
-          <tr><td>Business Name Matches Original PDF</td><td>${doc.current_name_matches_pdf ? '<span class="tag tag-ok">Exact Match</span>' : '<span class="tag tag-warn">Check manually</span>'}</td></tr>
-          <tr><td>Udyam Reg. No. Matches Original PDF</td><td>${doc.current_reg_no_matches_pdf ? '<span class="tag tag-ok">Exact Match</span>' : '<span class="tag tag-warn">Check manually</span>'}</td></tr>
-          <tr><td>Meta Document Category Selected</td><td>${doc.entered_document_type ? escapeHtml(doc.entered_document_type) : '<span class="muted">Enter in Step 1B</span>'}</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="step-checks">
-      <label><input type="checkbox" class="checklist-chk" data-section="step5_document_upload" data-key="original_pdf_readable_checked" ${s5.original_pdf_readable_checked ? "checked" : ""} /> Document is clear &amp; readable</label>
-      <label><input type="checkbox" class="checklist-chk" data-section="step5_document_upload" data-key="name_and_regno_match_checked" ${s5.name_and_regno_match_checked ? "checked" : ""} /> Name &amp; registration number match entered fields</label>
-      <label><input type="checkbox" class="checklist-chk" data-section="step5_document_upload" data-key="original_unmodified_pdf_selected_in_meta" ${s5.original_unmodified_pdf_selected_in_meta ? "checked" : ""} /> Original unmodified Udyam PDF selected in Meta (never a screenshot)</label>
-    </div>
-  `;
-  container.appendChild(card5);
-
-  container.querySelectorAll(".btn-copy-map").forEach((b) => b.addEventListener("click", () => copyText(b.dataset.val, b)));
-  container.querySelectorAll(".checklist-chk").forEach((chk) =>
-    chk.addEventListener("change", async () => {
-      updateChecklistInState(state, { [chk.dataset.section]: { [chk.dataset.key]: chk.checked } });
-      await saveState(state);
-      showToast("Checklist saved.");
-    })
-  );
-  document.getElementById("btn-step5-reverify").addEventListener("click", handleReverifyPdf);
-}
-
-function renderGateTab(audit) {
+function renderGatePanel(audit) {
   const fg = audit.final_gate;
   const fields = state.fields || {};
   const pdf = state.original_pdf;
@@ -555,7 +702,7 @@ function renderGateTab(audit) {
     msgBox.textContent = fg.message;
   } else if (fg.status === "awaiting_manual_confirmation") {
     pill.className = "status-badge status-warn";
-    pill.textContent = "AWAITING MANUAL CONFIRMATION";
+    pill.textContent = "AWAITING CONFIRMATION";
     msgBox.className = "gate-message-box gate-warn";
     msgBox.textContent = fg.message;
   } else {
@@ -568,27 +715,27 @@ function renderGateTab(audit) {
   const rows = [
     ["Country: India", fields.country?.value || "—", (fields.country?.value || "").toLowerCase() === "india"],
     ["Business type: Sole Proprietorship", fields.business_type?.value || "—", (fields.business_type?.value || "").toLowerCase().includes("proprietor")],
-    ["Business name (Udyam certificate)", fields.business_name?.value || "—", Boolean(fields.business_name?.value) && fields.business_name?.value === fields.business_name?.extracted_value],
+    ["Business name (Udyam)", fields.business_name?.value || "—", Boolean(fields.business_name?.value) && fields.business_name?.value === fields.business_name?.extracted_value],
     ["Udyam Registration Number", fields.udyam_registration_number?.value || "—", Boolean(fields.udyam_registration_number?.value) && fields.udyam_registration_number?.value === fields.udyam_registration_number?.extracted_value],
     ["Address, City, State, PIN", [fields.business_address?.value, fields.city_district?.value, fields.state?.value, fields.pin_code?.value].filter(Boolean).join(" · ") || "—", Boolean(fields.business_address?.value && fields.city_district?.value && fields.state?.value && fields.state.value.toLowerCase() !== "india" && /^[1-9]\d{5}$/.test(fields.pin_code?.value || ""))],
-    ["Genuine Business Phone Number", fields.mobile_number?.value || "—", Boolean(fields.mobile_number?.value) && !audit.errors.some((e) => e.field === "mobile_number")],
-    ["Genuine HTTPS Business Website", fields.website?.value || "—", Boolean(fields.website?.value?.startsWith("https://")) && !audit.errors.some((e) => e.field === "website")],
-    ["Original Udyam Certificate Unmodified", pdf ? `${pdf.filename} (SHA-256 ${pdf.hash_verified ? "verified" : "FAILED"})` : "Not uploaded", Boolean(pdf && pdf.readable && pdf.hash_verified)],
+    ["Genuine Business Phone", fields.mobile_number?.value || "—", Boolean(fields.mobile_number?.value) && !audit.errors.some((e) => e.field === "mobile_number")],
+    ["Genuine HTTPS Website", fields.website?.value || "—", Boolean(fields.website?.value?.startsWith("https://")) && !audit.errors.some((e) => e.field === "website")],
+    ["Original Udyam PDF Unmodified", pdf ? `${pdf.filename} (${pdf.hash_verified ? "SHA-256 OK" : "Check"})` : "Not uploaded", Boolean(pdf && pdf.readable && pdf.hash_verified)],
   ];
   document.getElementById("final-summary-body").innerHTML = rows
-    .map(([l, v, ok]) => `<tr><td><strong>${escapeHtml(l)}</strong></td><td>${escapeHtml(v)}</td><td>${ok ? '<span class="tag tag-ok">Verified</span>' : '<span class="tag tag-danger">Check Required</span>'}</td></tr>`)
+    .map(([l, v, ok]) => `<tr><td><strong>${escapeHtml(l)}</strong></td><td>${escapeHtml(v)}</td><td>${ok ? '<span class="tag tag-ok">OK</span>' : '<span class="tag tag-danger">Check</span>'}</td></tr>`)
     .join("");
 
   const confirmDefs = [
     ["country_india_confirmed", "Country is India"],
     ["business_type_sole_proprietorship_confirmed", "Business type is Sole Proprietorship"],
-    ["name_matches_udyam_certificate", "Business name matches Udyam certificate exactly"],
-    ["registration_number_accurate", "Registration number is accurate"],
-    ["address_matches_certificate", "Business address, city, state, and PIN match certificate"],
-    ["phone_number_genuine", "Phone number is genuine"],
+    ["name_matches_udyam_certificate", "Business name matches Udyam PDF"],
+    ["registration_number_accurate", "Udyam Registration No. accurate"],
+    ["address_matches_certificate", "Address, City, State & PIN match PDF"],
+    ["phone_number_genuine", "Business phone number is genuine"],
     ["website_genuine_https", "Website is genuine HTTPS (if required)"],
-    ["original_udyam_uploaded", "Original unmodified Udyam PDF uploaded (not a screenshot)"],
-    ["phone_verification_completed", "Phone verification (SMS/OTP) completed manually"],
+    ["original_udyam_uploaded", "Original unmodified Udyam PDF attached"],
+    ["phone_verification_completed", "Phone OTP completed manually"],
   ];
   const stack = document.getElementById("step6-checks");
   stack.innerHTML = confirmDefs
@@ -608,185 +755,288 @@ function renderGateTab(audit) {
   document.getElementById("post-meta-notes").value = s6.post_submission_notes || "";
 }
 
-async function saveSingleField(fieldKey) {
-  const inp = document.getElementById(`input-${fieldKey}`);
-  if (!inp) return;
-  updateFieldInState(state, fieldKey, inp.value);
-  await saveState(state);
-  renderAll();
-  showToast(`Saved ${fieldKey}.`);
+function renderAll() {
+  lastAudit = validateProfileState(state);
+  document.getElementById("demo-banner").classList.toggle("hidden", !state.is_demo);
+  renderAuditSummary(lastAudit);
+  renderPdfMeta();
+  renderProfileEditor(lastAudit);
+  renderMetaMappingPanel();
+  renderAuditPanel(lastAudit);
+  renderGatePanel(lastAudit);
 }
 
-async function saveAllFields() {
-  document.querySelectorAll("#profile-sections input[data-field], #profile-sections textarea[data-field]").forEach((el) => {
-    updateFieldInState(state, el.dataset.field, el.value);
-  });
-  await saveState(state);
-  renderAll();
-  showToast("All manual edits saved locally.");
-}
+/* ---- Meta Autofill & Injection Action Handlers ---- */
 
-async function handlePdfFile(file) {
-  if (!file) return;
-  const preserve = document.getElementById("preserve-manual-toggle").checked;
-  try {
-    showToast("Extracting PDF locally (read-only)...");
-    state = await ingestPdfFile(state, file, { preserveManualContact: preserve });
-    pdfReverify = null;
-    renderAll();
-    showToast(`Extracted details from ${file.name}. Original PDF untouched.`);
-  } catch (err) {
-    showToast(err.message, "error");
+async function refreshMetaTabStatus() {
+  const pill = document.getElementById("meta-tab-status-pill");
+  const res = await sendExtensionMessage({ type: "GET_META_TAB_STATUS" });
+  if (res && res.preview_mode) {
+    pill.className = "tag tag-info";
+    pill.textContent = "Preview Mode";
+    return;
+  }
+  if (res && res.ok && res.hasMetaTab) {
+    const sec = /security/.test(res.url || "");
+    pill.className = "tag tag-ok";
+    pill.textContent = sec ? "Meta: Security Centre Open" : "Meta Tab Open";
+  } else {
+    pill.className = "tag tag-warn";
+    pill.textContent = "No Meta Tab Open";
   }
 }
 
-async function handleReverifyPdf() {
-  pdfReverify = await reverifyStoredPdf(state);
-  state = await loadState();
-  renderAll();
-  showToast(pdfReverify.reason, pdfReverify.verified ? "ok" : "error");
+async function injectPanelOnActiveMetaTab() {
+  setBmFeedback("Injecting & opening BM Verify Autofill panel on Meta tab…", "ok");
+  const res = await sendExtensionMessage({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
+  if (res && res.preview_mode) {
+    setBmFeedback(res.error, "warn");
+    showToast("Preview mode — install the v2.1 extension ZIP to inject directly into business.facebook.com.", "error");
+    return;
+  }
+  if (res && res.ok) {
+    setBmFeedback("✓ BM Verify Autofill panel is now active & expanded on your Meta tab! All BM Verify & Business Info buttons are visible there.", "ok");
+    showToast("BM Verify Autofill panel opened on Meta tab!", "ok");
+  } else if (res && res.not_meta_tab) {
+    setBmFeedback(res.error, "warn");
+  } else {
+    setBmFeedback((res && res.error) || "Could not inject panel.", "err");
+  }
+  refreshMetaTabStatus();
 }
 
-function bindEvents() {
-  document.querySelectorAll(".tab").forEach((btn) => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+async function openMetaUrlAndEnsurePanel(url) {
+  if (hasChromeExtensionRuntime()) {
+    // If a Meta tab is ALREADY open, navigate it or open new tab and ensure panel is ready
+    const status = await sendExtensionMessage({ type: "GET_META_TAB_STATUS" });
+    if (status && status.hasMetaTab) {
+      await sendExtensionMessage({ type: "OPEN_META_BUSINESS_SUITE", url });
+      setBmFeedback("Opened " + url + " — BM Verify Autofill panel will appear automatically at top-right!", "ok");
+    } else {
+      await sendExtensionMessage({ type: "OPEN_META_BUSINESS_SUITE", url });
+      setBmFeedback("Opened " + url + " — log into Meta Business Suite if asked; BM Verify Autofill panel appears automatically.", "ok");
+    }
+    showToast("Opening Meta Business Suite…", "ok");
+  } else {
+    setBmFeedback("Opening " + url + " in a new tab (install the v2.1 Chrome extension to show the live autofill panel on Meta).", "warn");
+    window.open(url, "_blank", "noopener");
+  }
+  setTimeout(refreshMetaTabStatus, 800);
+}
 
-  const fileInput = document.getElementById("pdf-file-input");
-  const dropzone = document.getElementById("dropzone");
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files?.[0]) handlePdfFile(fileInput.files[0]);
-    fileInput.value = "";
+async function runAutofillActiveTab() {
+  document.querySelectorAll("[data-field]").forEach((inp) => updateFieldInState(state, inp.dataset.field, inp.value));
+  await saveState(state);
+  const res = await sendExtensionMessage({ type: "TRIGGER_AUTOFILL_ACTIVE_TAB" });
+  if (res && res.preview_mode) {
+    setBmFeedback(res.error, "warn");
+  } else if (res && res.guardrail_stopped) {
+    setBmFeedback(res.message, "err");
+  } else if (res && res.ok) {
+    setBmFeedback(res.message || "Autofill complete on active Meta page.", "ok");
+  } else {
+    setBmFeedback((res && res.error) || "Could not run autofill on active tab.", "warn");
+  }
+}
+
+async function attachOriginalPdfOnMetaTab() {
+  const res = await sendExtensionMessage({ type: "TRIGGER_ATTACH_PDF_ACTIVE_TAB" });
+  if (res && res.preview_mode) {
+    setBmFeedback(res.error, "warn");
+  } else if (res && res.attached) {
+    setBmFeedback(res.reason, "ok");
+  } else {
+    setBmFeedback((res && res.reason) || (res && res.error) || "Open BM Verify → Upload Documents first.", "warn");
+  }
+}
+
+/* ---- Bootstrap & Event Listeners ---- */
+
+async function init() {
+  const dl = document.getElementById("indian-states-datalist");
+  const indiaGeo = await import("./india_geo.js");
+  for (const st of indiaGeo.INDIAN_STATES_AND_UTS) {
+    const opt = document.createElement("option");
+    opt.value = st;
+    dl.appendChild(opt);
+  }
+
+  state = (await loadState()) || createBlankState();
+  renderAll();
+  refreshMetaTabStatus();
+
+  if (!hasChromeExtensionRuntime()) {
+    const dlBanner = document.getElementById("preview-download-banner");
+    if (dlBanner) dlBanner.classList.remove("hidden");
+  }
+
+  // File inputs (top header + compact dropzone)
+  document.getElementById("pdf-file-input").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handlePdfFileSelected(f);
+    e.target.value = "";
   });
-  ["dragenter", "dragover"].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("dragover"); }));
-  ["dragleave", "drop"].forEach((ev) => dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); }));
+  document.getElementById("pdf-file-input-inline").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) handlePdfFileSelected(f);
+    e.target.value = "";
+  });
+
+  const dropzone = document.getElementById("dropzone");
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
   dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
     const f = e.dataTransfer?.files?.[0];
-    if (f) handlePdfFile(f);
+    if (f) handlePdfFileSelected(f);
+  });
+
+  // Top header & BM Verify action buttons
+  document.getElementById("btn-top-inject-panel").addEventListener("click", injectPanelOnActiveMetaTab);
+  document.getElementById("btn-inject-panel-now").addEventListener("click", injectPanelOnActiveMetaTab);
+  document.getElementById("btn-open-stage1").addEventListener("click", () => openMetaUrlAndEnsurePanel(STAGE1_URL));
+  document.getElementById("btn-open-stage2").addEventListener("click", () => openMetaUrlAndEnsurePanel(STAGE2_URL));
+  document.getElementById("btn-autofill-active-tab").addEventListener("click", runAutofillActiveTab);
+  document.getElementById("btn-attach-pdf-tab").addEventListener("click", attachOriginalPdfOnMetaTab);
+  document.getElementById("btn-refresh-meta-status").addEventListener("click", refreshMetaTabStatus);
+
+  document.getElementById("btn-start-blank").addEventListener("click", async () => {
+    state = createBlankState();
+    await saveState(state);
+    renderAll();
+    showToast("Started blank manual profile.");
+  });
+  document.getElementById("btn-load-demo").addEventListener("click", async () => {
+    state = createDemoState();
+    await saveState(state);
+    renderAll();
+    showToast("Loaded fictional demo preview data.", "ok");
+  });
+  document.getElementById("btn-clear-demo").addEventListener("click", async () => {
+    state = createBlankState();
+    await saveState(state);
+    renderAll();
+    showToast("Cleared demo data.");
+  });
+
+  document.getElementById("btn-export-json").addEventListener("click", (e) => {
+    e.preventDefault();
+    downloadTextFile("business_profile.json", JSON.stringify(buildJsonExport(state, lastAudit), null, 2), "application/json");
+  });
+  document.getElementById("btn-export-md").addEventListener("click", (e) => {
+    e.preventDefault();
+    downloadTextFile("meta_verification_checklist.md", buildMarkdownExport(state, lastAudit), "text/markdown");
   });
 
   document.getElementById("btn-reverify-pdf").addEventListener("click", handleReverifyPdf);
   document.getElementById("btn-toggle-rawtext").addEventListener("click", () => {
-    const box = document.getElementById("raw-text-box");
-    const hidden = box.classList.toggle("hidden");
-    document.getElementById("btn-toggle-rawtext").textContent = hidden ? "Show Raw Extracted Text" : "Hide Raw Extracted Text";
+    document.getElementById("raw-text-box").classList.toggle("hidden");
+  });
+  document.getElementById("btn-toggle-other-fields").addEventListener("click", () => {
+    otherFieldsExpanded = !otherFieldsExpanded;
+    const box = document.getElementById("profile-secondary-sections");
+    box.classList.toggle("hidden", !otherFieldsExpanded);
+    document.getElementById("btn-toggle-other-fields").textContent = otherFieldsExpanded
+      ? "▾ Hide Extra Certificate Registration Details"
+      : "▸ Show All Certificate Details (Enterprise Type, Major Activity, NIC Codes, Dates, DIC, MSME-DFO)";
   });
 
-  document.getElementById("btn-save-all").addEventListener("click", saveAllFields);
+  document.getElementById("btn-save-all").addEventListener("click", saveAllVisibleEdits);
   document.getElementById("btn-reset-all").addEventListener("click", async () => {
-    resetAllToPdf(state);
+    for (const def of FIELD_DEFINITIONS) {
+      if (state.fields?.[def.key]?.extracted_value) resetFieldToPdf(state, def.key);
+    }
     await saveState(state);
     renderAll();
-    showToast("Reset all fields back to original PDF extraction.");
+    showToast("Reset all extracted fields back to original PDF values.");
   });
   document.getElementById("btn-sync-whatsapp").addEventListener("click", async () => {
-    try {
-      syncWhatsappFromBusinessName(state);
-      await saveState(state);
-      renderAll();
-      showToast("Synced WhatsApp Account & Display Name from Business Name.");
-    } catch (err) {
-      showToast(err.message, "error");
-    }
+    updateFieldInState(state, "whatsapp_account_name", state.fields?.business_name?.value || "");
+    updateFieldInState(state, "whatsapp_display_name", state.fields?.business_name?.value || "");
+    await saveState(state);
+    renderAll();
+    showToast("Synced WhatsApp account & display name from Business Name.");
   });
 
   document.getElementById("custom-field-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const lEl = document.getElementById("custom-field-label");
-    const vEl = document.getElementById("custom-field-value");
     try {
-      addCustomFieldToState(state, lEl.value, vEl.value);
+      addCustomFieldToState(
+        state,
+        document.getElementById("custom-field-label").value,
+        document.getElementById("custom-field-value").value
+      );
+      document.getElementById("custom-field-label").value = "";
+      document.getElementById("custom-field-value").value = "";
       await saveState(state);
-      lEl.value = "";
-      vEl.value = "";
       renderAll();
-      showToast("Custom field added.");
+      showToast("Added custom field.");
     } catch (err) {
       showToast(err.message, "error");
     }
   });
 
-  document.getElementById("btn-start-blank").addEventListener("click", async () => {
-    state = await startBlankState();
-    pdfReverify = null;
+  document.getElementById("btn-refresh-audit").addEventListener("click", () => {
     renderAll();
-    switchTab("extract");
-    showToast("Started blank manual profile.");
-  });
-  document.getElementById("btn-load-demo").addEventListener("click", async () => {
-    state = await loadDemoState();
-    pdfReverify = null;
-    renderAll();
-    switchTab("extract");
-    showToast("Loaded fictional demo preview (do not submit to Meta).");
-  });
-  document.getElementById("btn-clear-demo").addEventListener("click", async () => {
-    state = await startBlankState();
-    pdfReverify = null;
-    renderAll();
-    showToast("Cleared demo data. Ready for your real Udyam PDF.");
+    showToast("Re-ran consistency & PDF audit.");
   });
 
-  document.getElementById("btn-refresh-audit").addEventListener("click", async () => {
-    state = await loadState();
-    renderAll();
-    showToast("Audit refreshed.");
-  });
-
-  document.getElementById("btn-open-sidepanel").addEventListener("click", () => {
-    if (IS_EXTENSION) chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" });
-  });
-
-  const openMetaHandler = async (url) => {
+  document.getElementById("btn-check-all-gate").addEventListener("click", async () => {
+    const updates = {};
+    document.querySelectorAll(".step6-chk").forEach((c) => { updates[c.dataset.key] = true; });
+    updates.ready_for_manual_meta_submit = true;
+    updateChecklistInState(state, { step6_final_gate: updates });
     await saveState(state);
-    if (IS_EXTENSION && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ type: "OPEN_META_BUSINESS_SUITE", url });
-    } else {
-      window.open(url, "_blank");
-    }
-  };
-  const metaTopBtn = document.getElementById("btn-open-meta-suite");
-  if (metaTopBtn) metaTopBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/business_info"));
-  const metaCardBtn = document.getElementById("btn-launch-meta-from-card");
-  if (metaCardBtn) metaCardBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/business_info"));
-  const secCardBtn = document.getElementById("btn-launch-security-from-card");
-  if (secCardBtn) secCardBtn.addEventListener("click", () => openMetaHandler("https://business.facebook.com/latest/settings/security_center"));
-
-  document.getElementById("btn-export-json").addEventListener("click", () => {
-    const audit = validateProfile(state, pdfReverify);
-    downloadFile("business_profile.json", JSON.stringify(buildJsonExport(state, audit), null, 2), "application/json");
-    showToast("Downloaded business_profile.json");
+    renderAll();
+    showToast("Marked all Step 6 manual confirmations.");
   });
-  document.getElementById("btn-export-md").addEventListener("click", () => {
-    const audit = validateProfile(state, pdfReverify);
-    downloadFile("meta_verification_checklist.md", buildMarkdownExport(state, audit), "text/markdown;charset=utf-8");
-    showToast("Downloaded meta_verification_checklist.md");
+  document.getElementById("btn-clear-all-gate").addEventListener("click", async () => {
+    const updates = {};
+    document.querySelectorAll(".step6-chk").forEach((c) => { updates[c.dataset.key] = false; });
+    updates.ready_for_manual_meta_submit = false;
+    updateChecklistInState(state, { step6_final_gate: updates });
+    await saveState(state);
+    renderAll();
+    showToast("Cleared Step 6 confirmations.");
   });
-
   document.getElementById("chk-ready-submit").addEventListener("change", async (e) => {
     updateChecklistInState(state, { step6_final_gate: { ready_for_manual_meta_submit: e.target.checked } });
     await saveState(state);
     renderAll();
-    showToast("Approval checkbox updated.");
   });
   document.getElementById("btn-save-post-status").addEventListener("click", async () => {
     updateChecklistInState(state, {
       step6_final_gate: {
-        ready_for_manual_meta_submit: document.getElementById("chk-ready-submit").checked,
         post_submission_meta_status: document.getElementById("post-meta-status").value,
         post_submission_notes: document.getElementById("post-meta-notes").value,
       },
     });
     await saveState(state);
-    renderAll();
-    showToast("Saved Step 6 checklist and status log.");
+    showToast("Saved post-submission status log.");
   });
+  document.getElementById("btn-toggle-md-preview").addEventListener("click", () => {
+    const pre = document.getElementById("markdown-preview");
+    if (pre.classList.contains("hidden")) {
+      pre.textContent = buildMarkdownExport(state, lastAudit);
+      pre.classList.remove("hidden");
+    } else {
+      pre.classList.add("hidden");
+    }
+  });
+
+  // Live sync if edited from the Meta floating panel!
+  if (hasChromeExtensionRuntime() && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.bm_verify_extension_state_v1 && changes.bm_verify_extension_state_v1.newValue) {
+        state = changes.bm_verify_extension_state_v1.newValue;
+        renderAll();
+      }
+    });
+  }
 }
 
-document.addEventListener("DOMContentLoaded", async () => {
-  bindEvents();
-  state = await loadState();
-  if (state.original_pdf) {
-    pdfReverify = await reverifyStoredPdf(state);
-    state = await loadState();
-  }
-  renderAll();
-});
+init();

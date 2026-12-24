@@ -5,4 +5,4 @@ and Meta Business Verification Companion (India - Sole Proprietorship).
 storage, no CAPTCHA/OTP bypass, and no automatic submission to Meta.
 """
 
-__version__ = "1.0.0"
+__version__ = "2.1.0"

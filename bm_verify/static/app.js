@@ -78,16 +78,12 @@
     return (map[source] || ['<span class="tag tag-slate">Unknown</span>'])[0];
   }
 
-  // ---------- Tabs ----------
+  // ---------- Smooth Section Scroll (All-in-One View) ----------
   function switchTab(tabName) {
-    document.querySelectorAll(".tab").forEach((btn) => {
-      const active = btn.dataset.tab === tabName;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-selected", active ? "true" : "false");
-    });
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === `panel-${tabName}`);
-    });
+    const target = document.getElementById(`panel-${tabName}`);
+    if (target && target.scrollIntoView) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     if (tabName === "export") {
       refreshMarkdownPreview();
     }
@@ -530,6 +526,13 @@
         )
         .join("");
 
+      const directBtns =
+        sectionObj && sectionObj.url && sectionObj.url.startsWith("https://business.facebook.com/")
+          ? `<div class="mapping-actions">
+              <a href="${escapeHtml(sectionObj.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">Open ${escapeHtml(sectionObj.title)} in Meta</a>
+            </div>`
+          : "";
+
       card.innerHTML = `
         <div class="card-header">
           <div>
@@ -538,6 +541,7 @@
           </div>
           <span class="tag tag-info">Manual Browser Step</span>
         </div>
+        ${directBtns}
         <ul class="instruction-list">${instrHtml}</ul>
         <div class="table-wrap">
           <table class="data-table">
@@ -879,12 +883,21 @@
 
     const dropzone = document.getElementById("dropzone");
     const fileInput = document.getElementById("pdf-file-input");
+    const fileInputTop = document.getElementById("pdf-file-input-top");
     fileInput.addEventListener("change", () => {
       if (fileInput.files && fileInput.files[0]) {
         uploadPdfFile(fileInput.files[0]);
         fileInput.value = "";
       }
     });
+    if (fileInputTop) {
+      fileInputTop.addEventListener("change", () => {
+        if (fileInputTop.files && fileInputTop.files[0]) {
+          uploadPdfFile(fileInputTop.files[0]);
+          fileInputTop.value = "";
+        }
+      });
+    }
 
     ["dragenter", "dragover"].forEach((ev) => {
       dropzone.addEventListener(ev, (e) => {
@@ -982,6 +995,6 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     bindEvents();
-    loadProfile();
+    loadProfile().then(() => refreshMarkdownPreview());
   });
 })();

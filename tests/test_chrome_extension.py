@@ -1,6 +1,6 @@
-"""Automated tests for the Manifest V3 Chrome Extension v2.0.0 (security, syntax,
-official Udyam 2026 extractor, 2-stage Meta Business Info -> Security Centre autofill
-engine, and download endpoint).
+"""Automated tests for the Manifest V3 Chrome Extension v2.1.0 (security, syntax,
+official Udyam 2026 extractor, BM Verify Security Centre autofill fixes, All-in-One
+unified UI verification, and download endpoints).
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "2.0.0"
-    assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "unlimitedStorage"}
+    assert manifest["version"] == "2.1.0"
+    assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
     assert len(manifest["content_scripts"]) == 1
@@ -41,6 +41,24 @@ def test_manifest_v3_security_and_files() -> None:
     assert (EXT_DIR / manifest["icons"]["128"]).exists()
     assert (EXT_DIR / "vendor" / "pdf.min.mjs").exists()
     assert (EXT_DIR / "vendor" / "pdf.worker.min.mjs").exists()
+
+    # Verify on-demand tab injection + persistent DOM host + unified all-in-one UI
+    bg_src = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "chrome.scripting.executeScript" in bg_src
+    assert "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" in bg_src
+    assert "<all_urls>" not in bg_src
+
+    content_src = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "document.documentElement" in content_src
+    assert "SHOW_PANEL_EXPANDED" in content_src
+    assert "PING_PANEL" in content_src
+    assert "setInterval(" in content_src  # self-healing watchdog
+
+    idx_html = (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    assert "btn-inject-panel-now" in idx_html
+    assert "btn-open-stage1" in idx_html
+    assert "btn-open-stage2" in idx_html
+    assert "panel-extract" not in idx_html  # no hidden tab-switcher panels!
 
 
 def test_extension_js_modules_pass_syntax_and_logic_in_node() -> None:
@@ -144,15 +162,32 @@ deleteCustomFieldFromState(st, cf.id);
 assert.equal(st.custom_fields.length, 0);
 assert.equal(validateProfile(st).is_valid, true);
 
-// 3. Test 2-Stage Meta Autofill Engine (Stage 1: Business Info -> Stage 2: Security Centre BM Verify)
+// 3. Test 2-Stage Meta Autofill Engine + BM Verify Security Centre fixes
 const ctxStage1 = engine.detectMetaPageContext('Business portfolio info Legal business name Street address Town/city State PIN code', 'https://business.facebook.com/latest/settings/business_info');
 assert.equal(ctxStage1.stage, 1);
 assert.equal(ctxStage1.type, 'business_portfolio_info');
 assert.equal(ctxStage1.can_autofill, true);
 
-const ctxStage2 = engine.detectMetaPageContext('Security centre Business Verification Start verification', 'https://business.facebook.com/latest/settings/security_center');
-assert.equal(ctxStage2.stage, 2);
-assert.equal(ctxStage2.type, 'security_center');
+// CRITICAL FIX: Generic 'Security check' text in Security Centre sidebar MUST NOT falsely block autofill!
+const fakeSecurityDocNoOtp = {
+  querySelector: () => null,
+  location: { href: 'https://business.facebook.com/latest/settings/security_center' },
+};
+const ctxSecNoFalseBlock = engine.detectMetaPageContext('Security Centre Security Check Business Verification Start verification', 'https://business.facebook.com/latest/settings/security_center', fakeSecurityDocNoOtp);
+assert.equal(ctxSecNoFalseBlock.stage, 2);
+assert.equal(ctxSecNoFalseBlock.type, 'security_center');
+assert.equal(ctxSecNoFalseBlock.must_stop_manual, false);
+assert.equal(ctxSecNoFalseBlock.can_autofill, true);
+
+// Real visible OTP input MUST stop autofill!
+const fakeOtpEl = { disabled: false, readOnly: false, type: 'text', getAttribute: (k) => (k === 'autocomplete' ? 'one-time-code' : ''), closest: () => null };
+const fakeDocWithOtp = {
+  querySelector: (sel) => (String(sel).includes('one-time-code') ? fakeOtpEl : null),
+  location: { href: 'https://business.facebook.com/latest/settings/security_center' },
+};
+const ctxRealOtp = engine.detectMetaPageContext('Enter the confirmation code We sent a code to +91 93053', 'https://business.facebook.com/latest/settings/security_center', fakeDocWithOtp);
+assert.equal(ctxRealOtp.must_stop_manual, true);
+assert.equal(ctxRealOtp.can_autofill, false);
 
 const ctxStatus = engine.detectMetaPageContext('Not yet registered Registered', 'https://business.facebook.com/latest/settings/security_center');
 assert.equal(ctxStatus.type, 'verification_status');
@@ -163,12 +198,8 @@ assert.equal(ctxUpload.type, 'document_upload');
 assert.equal(ctxUpload.can_attach_pdf, true);
 assert.equal(ctxUpload.has_screenshot_warning, true);
 
-// Hard stops for OTP & CAPTCHA!
-const ctxOtp = engine.detectMetaPageContext('Enter the confirmation code sent to +91 93053', 'https://business.facebook.com/latest/settings/security_center');
-assert.equal(ctxOtp.must_stop_manual, true);
-assert.equal(ctxOtp.can_autofill, false);
-
-const ctxCaptcha = engine.detectMetaPageContext('Complete security check captcha verify you are human', 'https://business.facebook.com/latest/settings/security_center');
+// Real CAPTCHA challenge MUST stop autofill
+const ctxCaptcha = engine.detectMetaPageContext('Solve this captcha verify you are human', 'https://business.facebook.com/latest/settings/security_center');
 assert.equal(ctxCaptcha.must_stop_manual, true);
 assert.equal(ctxCaptcha.can_autofill, false);
 
@@ -193,6 +224,56 @@ const mOtp = engine.matchProfileValueForFieldDescriptor({ label: 'Enter confirma
 assert.equal(mOtp.skipped_sensitive, true);
 const mPwd = engine.matchProfileValueForFieldDescriptor({ label: 'Password', type: 'password' }, flat);
 assert.equal(mPwd.skipped_sensitive, true);
+
+// Deep label extraction (3 levels up in Meta Business Suite DOM when input has empty id/name/placeholder!)
+const labelSpan = { textContent: 'State/Province/Region', contains: () => false };
+const lvl1 = { textContent: 'State/Province/Region', querySelector: (s) => (s === 'span, div' ? labelSpan : null), parentElement: null };
+const lvl2 = { textContent: 'State/Province/Region', querySelector: () => null, parentElement: lvl1 };
+const lvl3 = { textContent: 'State/Province/Region', querySelector: () => null, parentElement: lvl2 };
+lvl1.parentElement = lvl3;
+const bareInput = { id: '', name: '', type: 'text', placeholder: '', getAttribute: () => '', previousElementSibling: null, closest: () => lvl2, parentElement: lvl2 };
+const descDeep = engine.matchProfileValueForFieldDescriptor({
+  label: 'State/Province/Region',
+  placeholder: '',
+  ariaLabel: '',
+  name: '',
+  id: '',
+  nearbyText: '',
+  type: bareInput.type,
+}, flat);
+assert.equal(descDeep.value, 'UTTAR PRADESH');
+
+// Hidden <input type="file" style="display:none"> inside Meta Upload button MUST be found and attached!
+globalThis.File = globalThis.File || class File { constructor(parts, name, opts) { this.parts = parts; this.name = name; this.type = opts?.type; } };
+globalThis.DataTransfer = globalThis.DataTransfer || class DataTransfer { constructor() { this._items = []; this.items = { add: (f) => this._items.push(f) }; } get files() { return this._items; } };
+let attachedFiles = null;
+const hiddenFileInput = {
+  type: 'file',
+  disabled: false,
+  readOnly: false,
+  style: { display: 'none' },
+  closest: () => null,
+  dispatchEvent: () => true,
+  set files(v) { attachedFiles = v; },
+  get files() { return attachedFiles; },
+};
+const uploadBtnEl = { innerText: 'Upload Document', textContent: 'Upload Document', disabled: false, getAttribute: () => '', closest: () => null };
+const submitBtnEl = { innerText: 'Submit Verification', textContent: 'Submit Verification', disabled: false, getAttribute: () => '', closest: () => null };
+const fakeUploadDoc = {
+  body: { innerText: 'Upload documents Verify legal business name', querySelectorAll: (s) => (String(s).includes('file') ? [hiddenFileInput] : String(s).includes('button') ? [uploadBtnEl, submitBtnEl] : []) },
+  querySelector: () => null,
+  querySelectorAll: (s) => (String(s).includes('file') ? [hiddenFileInput] : String(s).includes('button') ? [uploadBtnEl, submitBtnEl] : []),
+  location: { href: 'https://business.facebook.com/latest/settings/security_center' },
+};
+const tinyPdfB64 = Buffer.from('%PDF-1.4 sample').toString('base64');
+const attachRes = engine.attachOriginalPdfToVisibleInput(fakeUploadDoc, { filename: 'udyam.pdf', base64: tinyPdfB64, sha256: 'abc' });
+assert.equal(attachRes.attached, true);
+assert.equal(attachRes.filename, 'udyam.pdf');
+
+const detectedBtns = engine.findVisibleMetaButtons(fakeUploadDoc);
+assert.equal(detectedBtns.length, 2);
+assert.equal(detectedBtns.find((b) => b.text === 'Upload Document').is_final_submit, false);
+assert.equal(detectedBtns.find((b) => b.text === 'Submit Verification').is_final_submit, true);
 
 // Demo data MUST be refused for autofill!
 const demoSt = buildInitialState();
@@ -229,7 +310,9 @@ def test_extension_zip_and_webapp_download_routes(tmp_path: Path) -> None:
 
     app = create_app(data_dir=tmp_path / "data")
     client = app.test_client()
-    assert client.get("/").status_code == 200
+    home_html = client.get("/").get_data(as_text=True)
+    assert "btn-inject-panel-now" in home_html
+    assert "btn-open-stage2" in home_html
     assert client.get("/server-mode").status_code == 200
     dl = client.get("/downloads/bm-verify-chrome-extension.zip")
     assert dl.status_code == 200
