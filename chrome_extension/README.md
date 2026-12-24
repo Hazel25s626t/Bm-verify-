@@ -1,58 +1,55 @@
-# Udyam PDF Extractor & BM Verify Autofill — Chrome Extension (v2.1.0)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.0.0 PRO)
 
-**All-in-One Dashboard + Visible, Human-Triggered 1-Click BM Verify Autofill for `business.facebook.com`**
+**Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
-Version **2.1.0** fixes the missing/inactive buttons in Meta **BM Verify (Security Centre)** and upgrades the entire UI to a clean **All-in-One single-screen dashboard** where everything is visible in one place without switching hidden tabs.
-
----
-
-## What's Fixed & New in v2.1.0
-
-1. **BM Verify Section Buttons Always Visible & Working on `business.facebook.com`:**
-   - **On-Demand Tab Injection (`scripting` scoped strictly to `https://business.facebook.com/*`)**: Click **"Show / Inject BM Verify Autofill Panel on Active Meta Tab"** in the popup or workspace — buttons appear immediately on your open Meta tab without needing to reload!
-   - **Persistent Top-Right Floating Panel (`document.documentElement` + self-healing watchdog)**: Never wiped out by Meta's React page transitions and never hidden behind Meta's bottom-right chat icon.
-   - **Zero False-Positive Lockouts in Security Centre**: Fixed false-positive `"Security Check"` detection so Security Centre never locks out your buttons unless an actual visible OTP input or CAPTCHA widget is on screen.
-   - **All BM Verify Action Buttons Always Visible Together:**
-     - `⚡ 1-Click Autofill BM Verify Form / Business Info`
-     - `▶ Meta Step Button` (detects & highlights visible `Start Verification`, `Get Started`, `Edit`, `Continue`, `Next`, `Upload`, `Save` — **NEVER auto-clicks final Submit!**)
-     - `✅ Select Safe Choices` (selects/highlights `India`, `Sole Proprietorship`, `Registered`, `My business isn't listed`)
-     - `📎 Attach Udyam PDF` (attaches your original unmodified `.pdf` even to Meta's visually hidden `<input type="file">`, or highlights Meta's visible Upload button in blue!)
-     - `🔍 Check Screen vs PDF` (audits live visible Meta page text against your extracted Udyam certificate)
-     - `🎯 Fill Input` (manual picker for any Meta input whose label is hidden from the DOM)
-
-2. **All-in-One Unified UI ("Everything at Once Place"):**
-   - No more switching across 4 hidden tabs! Everything is visible together in a clean 3-card Command Center + 2-column workspace:
-     1. **Original Udyam PDF Upload & SHA-256 Verification**
-     2. **BM Verify & Business Info Direct Action Buttons (Inject Panel, Open Stage 1, Open Stage 2, 1-Click Autofill, Attach Original PDF)**
-     3. **Extracted Udyam Details + Inline Manual Add/Edit + Custom Fields**
-     4. **Meta Business Info & BM Verify (Steps 2–5) Action + 1-Click Copy Table**
-     5. **Live Consistency Audit & Step 6 Mandatory Human Review Gate**
-
-3. **Verified 2025/2026 Official Udyam PDF Extraction (22 Fields, Zero Fabrication):**
-   - Verified directly on official 2025/2026 `UDYAM REGISTRATION CERTIFICATE` PDFs (including `Print _ Udyam Registration Certificate (23).pdf`) with full parity between Python and JS extractors.
-
-4. **Exact 2-Stage Workflow Enforced:**
-   - **Stage 1 — Business Info Page (`/latest/settings/business_info`):** Select your target Business Portfolio in Meta → 1-click autofill Business Info → review & Save in Meta.
-   - **Stage 2 — BM Verify in Security Centre (`/latest/settings/security_center`):** Proceed to Business Verification using the exact same saved Udyam PDF details → attach original unmodified Udyam PDF → stop & complete OTP/CAPTCHA and final Submit manually.
+Version **3.0.0** is a complete ground-up pro overhaul calibrated directly to all 20 real Meta Business Suite & BM Verify screens:
 
 ---
 
-## Installation Steps (`chrome://extensions`)
+## What's New in v3.0.0 PRO
 
-1. Uninstall/remove any older version of this extension in `chrome://extensions`.
-2. Extract `downloads/bm-verify-chrome-extension.zip` to a permanent folder on your computer.
-3. Open Google Chrome → go to `chrome://extensions`.
-4. Turn ON **Developer mode** (top-right corner).
-5. Click **Load unpacked** → select the extracted `chrome_extension` folder.
-6. Pin **BM Verify Autofill** to your Chrome toolbar.
+1. **1-Click 2-Stage Visible Auto-Pilot (`js/meta_autopilot_engine.js`):**
+   - **Stage 1 — Business Info (`/latest/settings/business_info`):** Targets the exact `Business details → Edit` button (never Portfolio Name `Edit`), overwrites stale entries (like `State: INDIA` and `Website: https://yopmail.com/`) with genuine Udyam details, and saves.
+   - **Stage 2 — Security Centre BM Verify (`/latest/settings/security_center`):** Drives all 13 real BM Verify screens automatically from the exact same extracted PDF profile:
+     1. `Start verification` → `Get started`
+     2. `Select a country` → `India` → `Next`
+     3. `Select your business type` → `Sole Proprietorship` → `Next`
+     4. `Is your business officially registered?` → `Registered` (Udyam MSME) → `Next`
+     5. `Add business details` (Tax ID `UDYAM-...` & exact Business Name) → `Next`
+     6. `Add business details` (Street Address, Town/City, Indian State replacing `INDIA`, PIN code + autocomplete) → `Next`
+     7. `Add business details` (+91 Phone & genuine HTTPS Website replacing `yopmail.com`) → `Next`
+     8. `Select your business` → auto-selects `My business isn't listed` when public records don't match → `Next`
+     9. `Verify with a document and connection check` → `Text message (SMS)` → `Next`
+     10. `Upload documents` → selects `UDYAM Registration Certificate (MSME)`, attaches **original unmodified `.pdf`** (warns clearly if `.jpg` screenshot is attached)
+     11. `Confirm phone number` → verifies +91 mobile → clicks `Send text`
+     12. `Enter confirmation code` (OTP) / `CAPTCHA` → **HARD PAUSE for your manual input, auto-resumes right after you finish!**
+     13. **Final Review & Mandatory User Approval Gate** → displays Pre-Submit verification summary and waits for your explicit approval before clicking Submit in Meta!
+
+2. **Pro-Level Linear/Stripe-Grade UI:**
+   - **Pro Command Center (`index.html`):** Clean 3-step cockpit (`1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`).
+   - **Sleek Floating Shadow DOM HUD (`content_meta_autofill.js`):** Uncluttered live activity feed, 2-stage progress tracker, quick inline edit/copy/PDF attach drawers.
+   - **Compact 320px Command Popup (`popup.html`).**
+
+3. **100% Local Official 2025/2026 Udyam PDF Extraction (Zero Newlines, Zero Fabrication):**
+   - Extracts exact legal name, Udyam registration number, clean street address, city/district, Indian state (single-line), PIN code, mobile number, email, NIC codes, and dates while keeping your original PDF byte-for-byte unmodified (SHA-256 verified).
+
+---
+
+## Installation Steps (`chrome://extensions` / `brave://extensions`)
+
+1. Remove any older version of this extension in `chrome://extensions`.
+2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer.
+3. Open `chrome://extensions` (or `brave://extensions`) → enable **Developer mode** (top-right).
+4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder.
+5. Pin **BM Verify Pilot** to your toolbar, drop your Udyam PDF, and click **Launch Full Auto-Verification**!
 
 ---
 
 ## Safety & Transparency Guarantees
 
-- **100% Local PDF Processing:** Original Udyam/MSME certificate PDF is read strictly locally and never modified (SHA-256 verified).
-- **Narrow Scope Only:** Runs exclusively on `https://business.facebook.com/*` — never accesses other websites.
-- **No Stealth / No Anti-Detection:** Visible user-triggered assistant only.
-- **Zero CAPTCHA / OTP Bypass:** Always pauses if an active OTP input or CAPTCHA appears.
-- **Never Auto-Submits Final Verification:** You review every green-highlighted field and click Save / Next / Submit manually in Meta. Submission and successful verification are separate outcomes confirmed only by Meta.
-- **Zero Fabricated Data:** Missing fields (such as a genuine HTTPS website or proprietor name not printed on the certificate) stay blank until you add genuine details manually.
+- **100% Local & Unmodified PDF:** Original Udyam/MSME certificate PDF is processed strictly locally and never altered.
+- **Narrow Host Scope:** Scoped strictly to `https://business.facebook.com/*` — never accesses other websites.
+- **No Stealth / No Anti-Detection:** Visible user-triggered assistant operating inside your own logged-in tab.
+- **Zero CAPTCHA / OTP Bypass:** Hard-pauses on any OTP or CAPTCHA screen and resumes only after you complete it manually.
+- **Mandatory Final Review & Approval Gate:** Never auto-clicks Meta's final Submit without your explicit review and click. Submission and successful verification are separate outcomes confirmed only by Meta.
+- **Zero Fabricated Data:** Demo data is blocked on Meta; missing fields (such as a genuine HTTPS website not printed on the Udyam certificate) stay blank until you provide a genuine value.

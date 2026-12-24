@@ -1,28 +1,22 @@
 /**
- * Meta Business Suite (business.facebook.com) Form Matching & Autofill Engine (v2.1.0).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.0.0).
  *
- * Fixes & enhancements for BM Verify (Security Centre) & Business Info:
- *  - Never falsely blocks Security Centre on generic 'Security' sidebar text; detects real
- *    visible OTP inputs / CAPTCHA widgets strictly.
- *  - Finds Meta modals even when Meta omits role="dialog".
- *  - Walks up to 4 parent wrapper levels + aria-labelledby + sibling text so inputs
- *    with empty id/name/placeholder match accurately.
- *  - Supports <input>, <textarea>, <select>, and contenteditable / role="textbox".
- *  - Finds hidden <input type="file"> inside Meta's styled Upload buttons, or highlights
- *    Meta's visible Upload button directly on screen.
- *  - Detects and highlights visible Meta action buttons (Start Verification, Edit,
- *    Continue, Next, Upload, Save) — NEVER auto-clicks final Submit.
- *  - Audits visible page text against extracted Udyam PDF to flag live mismatches.
- *
- * Safety & transparency guarantees:
- *  - Human-triggered ONLY (runs strictly on explicit user click).
- *  - Zero stealth, zero anti-detection, zero CAPTCHA/OTP bypass, zero auto-submit.
+ * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
+ *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
+ *  - Locates exact "Business details -> Edit" button (avoiding Portfolio Name "Edit").
+ *  - Detects active Business Portfolio name to warn if wrong portfolio is selected.
+ *  - Overwrites stale/wrong existing values (e.g. State="INDIA", website="yopmail.com", old name/address).
+ *  - Handles floating-label Meta inputs, country-code (+91) phone fields, custom dropdown menus
+ *    (Country=India, Document type=UDYAM Registration Certificate (MSME), State/City autocomplete),
+ *    and custom radio rows (Sole Proprietorship, Registered, My business isn't listed, Text message SMS).
+ *  - Attaches unmodified original Udyam .pdf to visually hidden <input type="file"> elements.
+ *  - Hard-blocks OTP/CAPTCHA auto-fill and final Submit auto-click at the helper level.
  */
 
 (function (root) {
   "use strict";
 
-  const ASSISTANT_HOST_ID = "bm-verify-autofill-assistant-v2";
+  const ASSISTANT_HOST_ID = "bm-verify-autopilot-assistant-v3";
   const STAGE1_BUSINESS_INFO_URL = "https://business.facebook.com/latest/settings/business_info";
   const STAGE2_SECURITY_CENTER_URL = "https://business.facebook.com/latest/settings/security_center";
 
@@ -41,7 +35,7 @@
     /password/i,
     /passcode/i,
     /credit\s*card/i,
-    /cvv/i,
+    /\bcvv\b/i,
     /one[-\s]?time\s*code/i,
   ];
 
@@ -49,12 +43,46 @@
     return String(s || "").replace(/\s+/g, " ").trim();
   }
 
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   function isInsideAssistant(el) {
     if (!el || typeof el.closest !== "function") return false;
     return Boolean(el.closest(`#${ASSISTANT_HOST_ID}`));
   }
 
+  function isElementVisible(el) {
+    if (!el) return false;
+    if (el.disabled || el.readOnly) return false;
+    if (el.type === "hidden") return false;
+    if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return false;
+    if (typeof window !== "undefined" && window.getComputedStyle) {
+      try {
+        const st = window.getComputedStyle(el);
+        if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+      } catch (_e) {}
+    }
+    if (typeof el.getBoundingClientRect === "function") {
+      const rect = el.getBoundingClientRect();
+      if (rect && rect.width === 0 && rect.height === 0) {
+        if (typeof window !== "undefined" && window.getComputedStyle) {
+          const st2 = window.getComputedStyle(el);
+          if (st2 && (st2.display === "none" || st2.visibility === "hidden")) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function isFinalSubmitButtonText(txt) {
+    const t = normalizeText(txt).toLowerCase();
+    if (!t) return false;
+    return /^(submit\b|submit\s+verification|submit\s+for\s+review|confirm\s+&\s+submit)/i.test(t);
+  }
+
   function isSkippableInputDescriptor(desc) {
+    if (!desc) return false;
     const combined = [
       desc.label,
       desc.placeholder,
@@ -79,14 +107,18 @@
     const businessName = val("business_name");
     const rawMobile = val("mobile_number");
     const digitsOnlyPhone = rawMobile.replace(/\D/g, "");
-    const tenDigitMobile = digitsOnlyPhone.length === 12 && digitsOnlyPhone.startsWith("91")
-      ? digitsOnlyPhone.slice(2)
-      : digitsOnlyPhone.length === 11 && digitsOnlyPhone.startsWith("0")
-        ? digitsOnlyPhone.slice(1)
+    const tenDigitMobile =
+      digitsOnlyPhone.length === 12 && digitsOnlyPhone.startsWith("91")
+        ? digitsOnlyPhone.slice(2)
+        : digitsOnlyPhone.length === 11 && digitsOnlyPhone.startsWith("0")
+          ? digitsOnlyPhone.slice(1)
+          : rawMobile;
+    const intlPhone =
+      digitsOnlyPhone.length === 10 && /^[6-9]\d{9}$/.test(digitsOnlyPhone)
+        ? `+91 ${digitsOnlyPhone}`
         : rawMobile;
-    const intlPhone = digitsOnlyPhone.length === 10 && /^[6-9]\d{9}$/.test(digitsOnlyPhone)
-      ? `+91 ${digitsOnlyPhone}`
-      : rawMobile;
+
+    const cfg = (state && state.pilot_config) || {};
 
     return {
       is_demo: Boolean(state && state.is_demo),
@@ -115,206 +147,433 @@
       original_pdf_filename: (state && state.original_pdf && state.original_pdf.filename) || "",
       has_original_pdf: Boolean(state && state.original_pdf && state.original_pdf.sha256),
       original_pdf_sha256: (state && state.original_pdf && state.original_pdf.sha256) || "",
+      pilot_config: {
+        auto_advance_steps: cfg.auto_advance_steps !== false,
+        auto_navigate_stage2: cfg.auto_navigate_stage2 !== false,
+        overwrite_mismatched_values: cfg.overwrite_mismatched_values !== false,
+        registration_status_choice: cfg.registration_status_choice || "Registered",
+        verification_method_choice: cfg.verification_method_choice || "Text message (SMS)",
+        expected_portfolio_name: normalizeText(cfg.expected_portfolio_name || val("business_portfolio_name")),
+      },
     };
   }
 
   /**
-   * Find the active visible scope on Meta Business Suite (dialog/overlay if open, else body).
+   * Detect the currently open Meta Business Suite modal container, even if Meta omits role="dialog".
    */
-  function getActiveFormScope(doc) {
+  function findActiveMetaModal(doc) {
     if (!doc) return null;
     if (typeof doc.querySelectorAll === "function") {
-      const dialogs = Array.from(doc.querySelectorAll('[role="dialog"], [aria-modal="true"]')).filter((el) => {
-        if (isInsideAssistant(el)) return false;
-        return isElementVisible(el);
-      });
-      if (dialogs.length) {
-        // Pick topmost (highest z-index or last in DOM) visible dialog
-        return dialogs[dialogs.length - 1];
+      const dialogs = Array.from(doc.querySelectorAll('[role="dialog"], [aria-modal="true"]')).filter(
+        (el) => !isInsideAssistant(el) && isElementVisible(el)
+      );
+      if (dialogs.length) return dialogs[dialogs.length - 1];
+    }
+    if (!doc.body || typeof doc.body.querySelectorAll !== "function") return null;
+
+    // Look for visible confirmation code input -> return its modal ancestor
+    const inputs = Array.from(doc.body.querySelectorAll("input")).filter(
+      (el) => !isInsideAssistant(el) && isElementVisible(el)
+    );
+    for (const inp of inputs) {
+      const ph = normalizeText((inp.placeholder || "") + " " + (inp.getAttribute?.("aria-label") || ""));
+      if (/confirmation\s*code|enter\s*code/i.test(ph)) {
+        let cur = inp.parentElement;
+        for (let i = 0; i < 6 && cur && cur !== doc.body; i++) {
+          const txt = normalizeText(cur.innerText || cur.textContent);
+          if (/enter\s+the\s+code|confirmation\s+code|resend\s+code/i.test(txt) && txt.length < 700) {
+            return cur;
+          }
+          cur = cur.parentElement;
+        }
       }
     }
-    return doc.body || doc;
+
+    // Look for visible modal footer buttons ("Get started", "Next", "Save", "Send text", "Upload")
+    const btns = Array.from(doc.body.querySelectorAll('button, [role="button"]')).filter((b) => {
+      if (isInsideAssistant(b) || !isElementVisible(b)) return false;
+      const t = normalizeText(b.innerText || b.textContent || b.getAttribute?.("aria-label") || "");
+      return /^(get\s+started|next|save|save\s+changes|send\s+text|upload|continue)$/i.test(t);
+    });
+
+    for (const btn of btns.reverse()) {
+      // Walk up to find the compact centered modal container (has heading + button + optional Back)
+      let cur = btn.parentElement;
+      for (let i = 0; i < 7 && cur && cur !== doc.body; i++) {
+        const txt = normalizeText(cur.innerText || cur.textContent);
+        if (txt.length >= 15 && txt.length <= 1400) {
+          const isBodyWhole = txt.includes("Action needed") && txt.includes("Two-Factor Authentication");
+          if (!isBodyWhole && (typeof cur.getBoundingClientRect !== "function" || isElementVisible(cur))) {
+            const hasModalSignals =
+              /get\s+started|select\s+a\s+country|select\s+your\s+business\s+type|add\s+business\s+details|select\s+your\s+business|verify\s+with\s+a\s+document|upload\s+documents|confirm\s+phone\s+number|enter\s+confirmation\s+code|business\s+details/i.test(
+                txt
+              );
+            if (hasModalSignals) return cur;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    // Check Upload documents modal even while Next is disabled!
+    const allTextEls = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div")).filter((el) => {
+      if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const t = normalizeText(el.innerText || el.textContent);
+      return t === "Upload documents" || t === "Add business details" || t === "Select your business" || t === "Confirm phone number" || t === "Enter confirmation code";
+    });
+    for (const h of allTextEls) {
+      let cur = h.parentElement;
+      for (let i = 0; i < 6 && cur && cur !== doc.body; i++) {
+        const txt = normalizeText(cur.innerText || cur.textContent);
+        if (txt.length >= 30 && txt.length <= 1600 && /back|next|upload|send\s+text/i.test(txt)) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    return null;
+  }
+
+  function getActiveFormScope(doc) {
+    return findActiveMetaModal(doc) || (doc && doc.body) || doc;
   }
 
   /**
-   * Detect real visible OTP or CAPTCHA widget strictly — NEVER falsely triggers on
-   * generic 'Security Centre' or 'Security Check' headings in Meta's sidebar!
+   * Detect active visible OTP or CAPTCHA strictly (ZERO false positives on Security Centre).
    */
   function detectLiveOtpOrCaptcha(doc) {
     if (!doc || typeof doc.querySelector !== "function") return null;
-    // 1. Real visible CAPTCHA iframe
     const captchaIframe = doc.querySelector(
       'iframe[src*="captcha" i], iframe[src*="recaptcha" i], iframe[title*="captcha" i], [id*="recaptcha" i]'
     );
     if (captchaIframe && isElementVisible(captchaIframe) && !isInsideAssistant(captchaIframe)) {
       return "captcha";
     }
-    // 2. Real visible OTP input (autocomplete="one-time-code" or short numeric code input inside visible dialog)
-    const otpInput = doc.querySelector('input[autocomplete="one-time-code"], input[name*="confirmation_code" i], input[name*="otp" i]');
+    const otpInput = doc.querySelector(
+      'input[autocomplete="one-time-code"], input[name*="confirmation_code" i], input[name*="otp" i]'
+    );
     if (otpInput && isElementVisible(otpInput) && !isInsideAssistant(otpInput)) {
       return "otp";
+    }
+    const bodyInputs = doc.body && typeof doc.body.querySelectorAll === "function" ? doc.body.querySelectorAll("input") : [];
+    for (const inp of bodyInputs) {
+      if (isInsideAssistant(inp) || !isElementVisible(inp)) continue;
+      const desc = getFieldDescriptor(inp, doc);
+      if (/confirmation\s*code/i.test([desc.label, desc.placeholder, desc.ariaLabel].join(" "))) {
+        return "otp";
+      }
     }
     return null;
   }
 
   /**
-   * Detect which Meta Business Suite modal or settings page the user is currently on.
-   * Mapped explicitly to Stage 1 (Business Info) -> Stage 2 (BM Verify in Security Centre).
+   * Identify the exact Meta Business Suite screen (matches ALL 11 BM Verify modals + Business Info!).
    */
   function detectMetaPageContext(pageText, url, doc) {
-    const text = normalizeText(pageText).toLowerCase();
+    const modal = doc ? findActiveMetaModal(doc) : null;
+    const modalText = modal ? normalizeText(modal.innerText || modal.textContent) : "";
+    const text = normalizeText(modalText || pageText).toLowerCase();
+    const fullPageText = normalizeText(pageText).toLowerCase();
     const lowUrl = String(url || "").toLowerCase();
     const liveBlock = doc ? detectLiveOtpOrCaptcha(doc) : null;
 
-    if (liveBlock === "otp" || (
-      /enter\s+(the\s+)?confirmation\s+code|enter\s+verification\s+code|enter\s+security\s+code/.test(text)
-      && /(we\s+sent\s+a\s+code|sent\s+a\s+\d?[-\s]?digit\s+code|resend\s+code|didn'?t\s+receive\s+a\s+code)/.test(text)
-    )) {
+    const combinedStopText = normalizeText([modalText, fullPageText].filter(Boolean).join(" ")).toLowerCase();
+
+    // HARD STOP 1: Enter confirmation code (OTP) — screenshot 01-36-51
+    if (
+      liveBlock === "otp" ||
+      (/enter\s+confirmation\s+code|enter\s+the\s+code(\s+we\s+sent)?|confirmation\s+code/.test(combinedStopText) &&
+        /resend\s+code|we\s+sent\s+to|code\s+sent\s+to|sent\s+to/.test(combinedStopText))
+    ) {
       return {
         stage: 2,
+        screen_id: "otp_enter_code",
         type: "otp_verification",
-        title: "Stage 2 (Security Centre) — Phone OTP Detected",
+        title: "Stage 2 (BM Verify) — Enter SMS Confirmation Code",
         must_stop_manual: true,
+        manual_kind: "otp",
         can_autofill: false,
-        guide: "Meta is actively waiting for an OTP / confirmation code. Autofill is paused — enter the code manually.",
+        guide: "Meta sent a confirmation code. Auto-Pilot paused for you — type the code manually in Meta and click Next. Auto-Pilot will resume right after.",
       };
     }
 
-    if (liveBlock === "captcha" || /solve\s+this\s+captcha|verify\s+(that\s+)?you(\s+are|'re)\s+human|i'?m\s+not\s+a\s+robot/.test(text)) {
+    // HARD STOP 2: Active CAPTCHA challenge
+    if (liveBlock === "captcha" || /solve\s+this\s+(?:re)?captcha|i'?m\s+not\s+a\s+robot|\b(?:re)?captcha\b|verify\s+(that\s+)?you(\s+are|'re)\s+human/.test(combinedStopText)) {
       return {
         stage: 2,
+        screen_id: "captcha_challenge",
         type: "captcha_detected",
-        title: "Stage 2 (Security Centre) — CAPTCHA Detected",
+        title: "Stage 2 (BM Verify) — CAPTCHA Detected",
         must_stop_manual: true,
+        manual_kind: "captcha",
         can_autofill: false,
-        guide: "Meta displayed an active CAPTCHA challenge. Please complete it manually — never bypassed.",
+        guide: "Meta showed a CAPTCHA challenge. Auto-Pilot paused for you — solve it manually in Meta and Auto-Pilot will resume.",
       };
     }
 
-    if (/upload\s+documents|verify\s+legal\s+business\s+name|select\s+a\s+document\s+type|registration\s+certificate|proof\s+of\s+registration/.test(text)) {
-      const hasImageWarning = /\.(jpg|jpeg|png)\b/.test(text);
+    // 1. Verify <Portfolio> Welcome Modal (screenshot 01-33-36)
+    if (/what'?s\s+involved/.test(text) && /verify\s+business\s+details/.test(text) && /get\s+started/.test(text)) {
       return {
         stage: 2,
-        type: "document_upload",
-        title: "Stage 2 (BM Verify) — Upload Documents",
+        screen_id: "bm_verify_welcome",
+        type: "verification_welcome",
+        title: "Stage 2 (BM Verify) — Start Verification",
         must_stop_manual: false,
         can_autofill: true,
-        can_attach_pdf: true,
-        has_screenshot_warning: hasImageWarning,
-        guide: hasImageWarning
-          ? "A .jpg/.png screenshot appears attached — Meta requires your original PDF! Remove the screenshot and click 'Attach Original Udyam PDF'."
-          : "Select 'UDYAM Registration Certificate (MSME)' for Legal Business Name and click 'Attach Original Udyam PDF'.",
+        guide: "Welcome screen for Meta Business Verification. Auto-Pilot clicks 'Get started'.",
       };
     }
 
-    if (/not\s+yet\s+registered/.test(text) && /\bregistered\b/.test(text)) {
+    // 2. Select a country (screenshot 01-33-43)
+    if (/select\s+a\s+country/.test(text) && /location\s+of\s+the\s+organization/.test(text)) {
       return {
         stage: 2,
+        screen_id: "bm_verify_country",
+        type: "verification_country",
+        title: "Stage 2 (BM Verify) — Select Country",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Confirm Country = India and continue.",
+      };
+    }
+
+    // 3. Select your business type — Sole Proprietorship (screenshot 01-33-49)
+    if (/what\s+type\s+of\s+business\s+is\s+this/.test(text) && /sole\s+proprietorship/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_business_type",
+        type: "verification_business_type",
+        title: "Stage 2 (BM Verify) — Business Type",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Select Business Type = Sole Proprietorship and continue.",
+      };
+    }
+
+    // 4. Is your business officially registered? (screenshot 01-33-54)
+    if (/is\s+your\s+business\s+officially\s+registered/.test(text) && /not\s+yet\s+registered/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_registration_status",
         type: "verification_status",
         title: "Stage 2 (BM Verify) — Registration Status",
         must_stop_manual: false,
         can_autofill: true,
-        can_guide_options: true,
-        guide: "Select 'Registered' (NOT 'Not yet registered'), then click Next.",
+        guide: "Select registration status (Registered for Udyam) and continue.",
       };
     }
 
-    if (/registered\s+address\s+and\s+phone\s+number/.test(text) && /sole\s+proprietorship|public\s+company|private\s+company/.test(text)) {
+    // 5. Add business details — Address step (screenshot 01-34-44)
+    if (/add\s+business\s+details/.test(text) && /street\s+address/.test(text) && /pin\s*code/.test(text)) {
       return {
         stage: 2,
-        type: "verification_country_type",
-        title: "Stage 2 (BM Verify) — Country & Business Type",
+        screen_id: "bm_verify_address",
+        type: "verification_address",
+        title: "Stage 2 (BM Verify) — Business Address",
         must_stop_manual: false,
         can_autofill: true,
-        can_guide_options: true,
-        guide: "Select Country = 'India' and Business Type = 'Sole Proprietorship', then click Next.",
+        guide: "Fill Street address, Town/city, State (never INDIA), and PIN code from your Udyam PDF.",
       };
     }
 
-    if (/my\s+business\s+isn'?t\s+listed|which\s+of\s+these\s+businesses/.test(text)) {
+    // 6. Add business details — Contact information (Phone + Website, screenshot 01-34-51)
+    if (/add\s+business\s+details/.test(text) && /contact\s+information/.test(text) && /website/.test(text)) {
       return {
         stage: 2,
+        screen_id: "bm_verify_contact",
+        type: "verification_contact",
+        title: "Stage 2 (BM Verify) — Phone & Website",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Fill +91 phone number and genuine HTTPS business website.",
+      };
+    }
+
+    // 7. Add business details — Tax ID & Business Name (screenshot 01-34-37)
+    if (/add\s+business\s+details/.test(text) && /(tax\s*id|registration\s+number)/.test(text) && /business\s+name/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_identity",
+        type: "verification_details",
+        title: "Stage 2 (BM Verify) — Registration No. & Business Name",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Overwrite Registration Number and Business Name with exact Udyam PDF details.",
+      };
+    }
+
+    // 8. Select your business — public records search (screenshot 01-35-46)
+    if (/select\s+your\s+business/.test(text) && /my\s+business\s+isn'?t\s+listed/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_business_picker",
         type: "verification_business_picker",
-        title: "Stage 2 (BM Verify) — Business List Check",
+        title: "Stage 2 (BM Verify) — Select Your Business",
         must_stop_manual: false,
         can_autofill: true,
-        can_guide_options: true,
-        guide: "If the listed portfolio does not match your Udyam certificate, select 'My business isn't listed' to enter exact certificate details.",
+        guide: "Match against Udyam PDF — if not listed accurately, selects 'My business isn't listed'.",
       };
     }
 
-    if (/business_info/.test(lowUrl) && !/security_center/.test(lowUrl)) {
-      return {
-        stage: 1,
-        type: "business_portfolio_info",
-        title: "Stage 1 — Business Info Page (Selected Portfolio)",
-        must_stop_manual: false,
-        can_autofill: true,
-        guide: "Confirm your target Business Portfolio is selected in Meta, click '1-Click Fill Business Info Page', review & Save in Meta, then click 'Proceed to BM Verify'.",
-      };
-    }
-
-    if (
-      /business\s+tax\s*id|registration\s+number|legal\s+business\s+name|business\s+legal\s+name/.test(text)
-      && /(street\s+address|pin\s*code|town\s*\/\s*city|state\s*\/\s*province|phone\s+number|website)/.test(text)
-    ) {
-      const readyToSubmit = /submit\s+verification|submit\s+for\s+review/.test(text);
+    // 9. Verify with a document and connection check (screenshot 01-35-54)
+    if (/verify\s+with\s+a\s+document\s+and\s+connection\s+check/.test(text)) {
       return {
         stage: 2,
-        type: readyToSubmit ? "final_submit_review" : "verification_details",
-        title: readyToSubmit
-          ? "Stage 2 (BM Verify) — Review Before Submit"
-          : "Stage 2 (BM Verify) — Business Details & Address",
+        screen_id: "bm_verify_method",
+        type: "verification_method",
+        title: "Stage 2 (BM Verify) — Verification Method",
         must_stop_manual: false,
         can_autofill: true,
-        must_confirm_manual_submit: readyToSubmit,
-        guide: readyToSubmit
-          ? "Click '1-Click Autofill BM Verify Form' for any remaining fields, verify every value against your Udyam PDF, then click Submit manually."
-          : "Click '1-Click Autofill BM Verify Form' to fill all visible fields from your Udyam PDF.",
+        guide: "Selects Text message (SMS) and continues to document upload.",
       };
     }
 
-    if (/security\s*cent(er|re)/.test(lowUrl) || /business\s+verification|verification\s+ineligible|start\s+verification/.test(text)) {
+    // 10. Upload documents (screenshots 01-36-04 & 01-36-20)
+    if (/upload\s+documents/.test(text) && /(verify\s+legal\s+business\s+name|select\s+a\s+document\s+type)/.test(text)) {
+      const hasImageWarning = /\.(jpg|jpeg|png)\b/.test(text);
+      const hasPhoneSection = /verify\s+phone\s+number/.test(text);
       return {
         stage: 2,
+        screen_id: "bm_verify_upload_docs",
+        type: "document_upload",
+        title: "Stage 2 (BM Verify) — Upload Original Udyam PDF",
+        must_stop_manual: false,
+        can_autofill: true,
+        can_attach_pdf: true,
+        has_screenshot_warning: hasImageWarning,
+        has_phone_section: hasPhoneSection,
+        guide: hasImageWarning
+          ? "A .jpg/.png screenshot is currently attached in Meta — remove it so your original Udyam .pdf can be attached."
+          : "Select 'UDYAM Registration Certificate (MSME)' and attach your original unmodified Udyam .pdf.",
+      };
+    }
+
+    // 11. Confirm phone number -> Send text (screenshot 01-36-37)
+    if (/confirm\s+phone\s+number/.test(text) && /send\s+text/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_send_sms",
+        type: "send_sms_confirm",
+        title: "Stage 2 (BM Verify) — Confirm Phone & Send Code",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Click 'Send text' in Meta to receive the SMS confirmation code, then enter the code manually.",
+      };
+    }
+
+    // 12. Final Submit Review Screen (HARD MANUAL APPROVAL GATE)
+    if (/submit\s+verification|submit\s+for\s+review|review\s+your\s+information|review\s+and\s+submit/.test(text)) {
+      return {
+        stage: 2,
+        screen_id: "bm_verify_final_submit",
+        type: "final_submit_review",
+        title: "Stage 2 (BM Verify) — Final Review Before Submit",
+        must_stop_manual: false,
+        can_autofill: true,
+        must_confirm_manual_submit: true,
+        guide: "STOP & REVIEW: Check every detail against your Udyam PDF, then click 'Approve & Submit' below or Submit manually in Meta.",
+      };
+    }
+
+    // 13. Security Center Main Page (screenshot 01-33-22)
+    if (/security_center/.test(lowUrl) || (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified/.test(fullPageText))) {
+      return {
+        stage: 2,
+        screen_id: "security_center_home",
         type: "security_center",
-        title: "Stage 2 — BM Verify (Security Centre)",
+        title: "Stage 2 — Security Centre (BM Verify)",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "You are in Security Centre (BM Verify). Click 'Find & Click Start / Continue' to open the verification steps, then use '1-Click Autofill BM Verify Form' on every step.",
+        guide: "Auto-Pilot will locate and click 'Start verification' under Business Verification.",
       };
     }
 
-    if (/whatsapp\s+business/.test(text) && /(display\s+name|account\s+name|category)/.test(text)) {
+    // 14. WhatsApp Accounts Page (screenshot 01-32-11)
+    if (/whatsapp_accounts/.test(lowUrl)) {
       return {
         stage: 1,
+        screen_id: "whatsapp_accounts",
         type: "whatsapp_creation",
-        title: "WhatsApp Business Account Setup",
+        title: "WhatsApp Business Accounts",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "Click '1-Click Autofill This Screen' to fill your exact certificate business name and category ('Professional Services').",
+        guide: "WhatsApp Business Account page.",
       };
     }
 
-    if (/business\s+portfolio\s+info|business\s+info/.test(text) || /business_info/.test(lowUrl)) {
+    // 15. Stage 1 — Business Info Page (screenshot 01-32-00)
+    if (/business_info/.test(lowUrl) || /business\s+portfolio\s+info/.test(text) || (/business\s+details/.test(text) && /legal\s+business\s+name/.test(text))) {
       return {
         stage: 1,
+        screen_id: "business_info_page",
         type: "business_portfolio_info",
-        title: "Stage 1 — Business Info Page (Selected Portfolio)",
+        title: "Stage 1 — Business Info Page",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "Confirm your target Business Portfolio is selected in Meta, click '1-Click Fill Business Info Page', review & Save in Meta, then click 'Proceed to BM Verify'.",
+        guide: "Auto-Pilot opens Business details -> Edit, fills exact Udyam PDF details, and saves.",
       };
     }
 
     return {
       stage: /security|verif/.test(lowUrl) ? 2 : 1,
-      type: "general_meta",
-      title: /security|verif/.test(lowUrl) ? "Stage 2 — BM Verify (Security Centre)" : "Meta Business Suite",
+      screen_id: "general_meta",
+      type: /security|verif/.test(lowUrl) ? "security_center" : "business_portfolio_info",
+      title: /security|verif/.test(lowUrl) ? "Stage 2 — BM Verify" : "Meta Business Suite",
       must_stop_manual: false,
       can_autofill: true,
-      guide: "All BM Verify & Business Info buttons below are active. Click '1-Click Autofill' or 'Find Meta Step Button' to proceed.",
+      guide: "Auto-Pilot is ready on this Meta Business Suite screen.",
     };
+  }
+
+  /**
+   * Detect currently displayed Business Portfolio Name on Business Info page (screenshot 01-32-00).
+   */
+  function detectActivePortfolioName(doc) {
+    if (!doc || !doc.body) return "";
+    const text = normalizeText(doc.body.innerText || "");
+    const m = text.match(/([A-Z0-9 &.,'-]{2,80})\s+Business\s+portfolio\s+ID\s*:/i);
+    if (m && m[1]) return normalizeText(m[1]);
+    return "";
+  }
+
+  /**
+   * Locate the exact "Edit" button for "Business details" on /latest/settings/business_info
+   * (screenshot 01-32-00) — NEVER clicks the top Portfolio Name "Edit" button by mistake!
+   */
+  function findBusinessDetailsEditButton(doc) {
+    if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return null;
+    const allBtns = Array.from(doc.body.querySelectorAll('button, [role="button"]')).filter((b) => {
+      if (isInsideAssistant(b) || !isElementVisible(b)) return false;
+      const t = normalizeText([b.innerText, b.textContent, b.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+      return /\bedit\b/i.test(t) && !/portfolio\s+name|user\s+name|profile\s+photo/i.test(t);
+    });
+    if (!allBtns.length) return null;
+
+    // 0. Direct aria-label match ("Edit business details")
+    const directBizEdit = allBtns.find((b) => /edit\s+business\s+details/i.test(b.getAttribute?.("aria-label") || ""));
+    if (directBizEdit) return directBizEdit;
+
+    // 1. Try to find "Business details" heading and locate Edit button inside its section container
+    const headings = Array.from(doc.body.querySelectorAll("span, div, h1, h2, h3, h4")).filter((el) => {
+      if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+      return normalizeText(el.innerText || el.textContent) === "Business details";
+    });
+    for (const h of headings) {
+      let cur = h.parentElement;
+      for (let i = 0; i < 5 && cur && cur !== doc.body; i++) {
+        const txt = normalizeText(cur.innerText || cur.textContent);
+        if (/legal\s+business\s+name/i.test(txt)) {
+          const btn = allBtns.find((b) => cur.contains(b));
+          if (btn) return btn;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    // 2. Fallback: pick the Edit button closest to "Legal business name" (usually the 2nd Edit button!)
+    if (allBtns.length >= 2) return allBtns[1];
+    return allBtns[0];
   }
 
   /**
@@ -329,13 +588,11 @@
       };
     }
 
-    const combined = normalizeText(
-      [desc.label, desc.placeholder, desc.ariaLabel, desc.name, desc.id, desc.nearbyText]
-        .filter(Boolean)
-        .join(" ")
-    ).toLowerCase();
-
-    if (!combined) return null;
+    // Prioritize direct label & placeholder first, then nearbyText
+    const primary = normalizeText([desc.label, desc.placeholder, desc.ariaLabel, desc.name, desc.id].filter(Boolean).join(" ")).toLowerCase();
+    const combined = normalizeText([primary, desc.nearbyText].filter(Boolean).join(" ")).toLowerCase();
+    const textToMatch = primary || combined;
+    if (!textToMatch) return null;
 
     const inputType = String(desc.type || "text").toLowerCase();
     if (inputType === "email") {
@@ -344,107 +601,93 @@
         : { missing_key: "official_email", label: "Business Email" };
     }
 
-    // 1. Registration / Tax ID
-    if (/tax\s*id|registration\s*number|udyam|gstin|business\s*reg|cin\b|tin\b/.test(combined)) {
+    // 1. Registration / Tax ID (screenshot 01-34-37: "Business Tax ID/Registration Number")
+    if (/tax\s*id|registration\s*number|udyam|gstin|business\s*reg|cin\b|llpin\b|tin\b/.test(textToMatch)) {
       return profile.udyam_registration_number
         ? { key: "udyam_registration_number", label: "Udyam Registration Number", value: profile.udyam_registration_number }
         : { missing_key: "udyam_registration_number", label: "Udyam Registration Number" };
     }
 
-    // 2. State / Province / Region (NEVER 'INDIA')
-    if (/\bstate\b|\bprovince\b|\bregion\b/.test(combined) && !/union\s*territory/.test(combined)) {
+    // 2. State / Province / Region (screenshot 01-34-44 — NEVER 'INDIA'!)
+    if (/\bstate\b|\bprovince\b|\bregion\b/.test(textToMatch) && !/union\s*territory|united\s+states/.test(textToMatch)) {
       const st = profile.state && profile.state.toLowerCase() !== "india" ? profile.state : "";
       return st
-        ? { key: "state", label: "State", value: st }
+        ? { key: "state", label: "State/Province/Region", value: st }
         : { missing_key: "state", label: "State (actual Indian State — not INDIA)" };
     }
 
-    // 3. PIN / Postal / ZIP code
-    if (/pin\s*code|postal\s*code|\bzip\b/.test(combined)) {
+    // 3. PIN / Postal / ZIP code (screenshot 01-34-44: "PIN code")
+    if (/pin\s*code|postal\s*code|\bzip\b/.test(textToMatch)) {
       return profile.pin_code
         ? { key: "pin_code", label: "PIN Code", value: profile.pin_code }
         : { missing_key: "pin_code", label: "PIN Code" };
     }
 
-    // 4. Town / City / District
-    if (/town\s*\/\s*city|\btown\b|\bcity\b|\bdistrict\b/.test(combined)) {
+    // 4. Town / City / District (screenshot 01-34-44: "Town / city")
+    if (/town\s*\/\s*city|\btown\b|\bcity\b|\bdistrict\b/.test(textToMatch)) {
       return profile.city_district
-        ? { key: "city_district", label: "City / District", value: profile.city_district }
-        : { missing_key: "city_district", label: "City / District" };
+        ? { key: "city_district", label: "Town / city", value: profile.city_district }
+        : { missing_key: "city_district", label: "Town / city" };
     }
 
     // 5. Country
-    if (/\bcountry\b/.test(combined) && !/country\s*code|dial/.test(combined)) {
-      return profile.country
-        ? { key: "country", label: "Country", value: profile.country }
-        : { key: "country", label: "Country", value: "India" };
+    if (/\bcountry\b/.test(textToMatch) && !/country\s*code|dial/.test(textToMatch)) {
+      return { key: "country", label: "Country", value: profile.country || "India" };
     }
 
-    // 6. Street address 2 / Locality
-    if (/street\s*address\s*2|address\s*line\s*2|locality|suite|apartment|unit\s*number/.test(combined)) {
-      return { skip_optional_line2: true, label: "Address Line 2 (Optional)" };
+    // 6. Street address 2 / Locality (optional — leave clean!)
+    if (/street\s*address\s*2|address\s*line\s*2|locality|suite|apartment|unit\s*number/.test(textToMatch)) {
+      return { skip_optional_line2: true, label: "Street address 2/Locality (optional)" };
     }
 
-    // 7. Street address / Address line 1 / Full address
-    if (/street\s*address|address\s*line\s*1|street\s*line|^\s*address\b|business\s*address|registered\s*address/.test(combined)) {
+    // 7. Street address / Address line 1 (screenshot 01-34-44: "Street address")
+    if (/street\s*address|address\s*line\s*1|street\s*line|^\s*address\b|business\s*address|registered\s*address/.test(textToMatch)) {
       const streetVal = profile.address_line || profile.business_address;
       return streetVal
-        ? { key: "address_line", label: "Street Address", value: streetVal }
-        : { missing_key: "address_line", label: "Street Address" };
+        ? { key: "address_line", label: "Street address", value: streetVal }
+        : { missing_key: "address_line", label: "Street address" };
     }
 
-    // 8. Website (ONLY genuine HTTPS website)
-    if (/\bwebsite\b|\bweb\s*site\b/.test(combined)) {
+    // 8. Website (screenshot 01-34-51: "Website" — ONLY genuine HTTPS website!)
+    if (/\bwebsite\b|\bweb\s*site\b/.test(textToMatch)) {
       const w = profile.website;
-      if (w && /^https:\/\//i.test(w)) {
-        return { key: "website", label: "Business Website (HTTPS)", value: w };
+      if (w && /^https:\/\//i.test(w) && !/yopmail|tempmail|mailinator|example\.com/i.test(w)) {
+        return { key: "website", label: "Website (HTTPS)", value: w };
       }
       return { missing_key: "website", label: "Genuine HTTPS Business Website" };
     }
 
-    // 9. Phone / Mobile number (smart +91 detection)
-    if (/phone|mobile|contact\s*number|telephone/.test(combined) && !/country\s*code|verification|code|otp/.test(combined)) {
-      const phoneVal = desc.hasAdjacentCountryCode91
+    // 9. Phone / Mobile number (screenshot 01-34-51: "IN+91" dropdown + "Phone number" input!)
+    if (/phone|mobile|contact\s*number|telephone/.test(textToMatch) && !/country\s*code|verification|confirmation|code|otp/.test(textToMatch)) {
+      const phoneVal = desc.hasAdjacentCountryCode91 || !/\+91/.test(desc.currentValue || "")
         ? profile.phone_10digit
         : profile.phone_intl;
       return phoneVal
-        ? { key: "mobile_number", label: "Business Phone Number", value: phoneVal }
-        : { missing_key: "mobile_number", label: "Business Phone Number" };
+        ? { key: "mobile_number", label: "Phone number", value: phoneVal }
+        : { missing_key: "mobile_number", label: "Phone number" };
     }
 
-    // 10. WhatsApp Business Account / Display Name
-    if (/whatsapp.*(display\s*name|account\s*name)|^display\s*name$|^account\s*name$/.test(combined)) {
-      const waVal = /display\s*name/.test(combined)
-        ? (profile.whatsapp_display_name || profile.business_name)
-        : (profile.whatsapp_account_name || profile.business_name);
-      return waVal
-        ? { key: "whatsapp_account_name", label: "WhatsApp Account Name", value: waVal }
-        : { missing_key: "business_name", label: "WhatsApp Account Name" };
+    // 10. Alternative business name (optional — leave blank unless explicitly filled)
+    if (/alternative\s*business\s*name|trading\s*name/.test(textToMatch)) {
+      return { skip_optional_line2: true, label: "Alternative business name (optional)" };
     }
 
-    // 11. Proprietor / Owner / Full legal person name
-    if (/proprietor|owner'?s?\s*name|your\s*(full\s*)?legal\s*name|first\s*name\s*(&|and)\s*surname|full\s*legal\s*name|authorized\s*representative/.test(combined)) {
+    // 11. Proprietor / Owner Name
+    if (/proprietor|owner'?s?\s*name|your\s*(full\s*)?legal\s*name|full\s*legal\s*name|authorized\s*representative/.test(textToMatch)) {
       return profile.proprietor_name
         ? { key: "proprietor_name", label: "Proprietor / Owner Name", value: profile.proprietor_name }
-        : { missing_key: "proprietor_name", label: "Proprietor / Owner Name (not on Udyam PDF — add manually if required)" };
+        : { missing_key: "proprietor_name", label: "Proprietor / Owner Name (not printed on Udyam PDF)" };
     }
 
-    // 12. Legal Business Name / Business Name
-    if (/legal\s*business\s*name|business\s*legal\s*name|registered\s*business\s*name|business\s*name|legal\s*entity\s*name|company\s*name/.test(combined)) {
+    // 12. Business Name (screenshot 01-34-37 & Business Info)
+    if (/legal\s*business\s*name|business\s*legal\s*name|registered\s*business\s*name|business\s*name|legal\s*entity\s*name|company\s*name/.test(textToMatch)) {
       return profile.business_name
-        ? { key: "business_name", label: "Business Name", value: profile.business_name }
-        : { missing_key: "business_name", label: "Business Name" };
+        ? { key: "business_name", label: "Business name", value: profile.business_name }
+        : { missing_key: "business_name", label: "Business name" };
     }
 
-    // 13. Alternative business name
-    if (/alternative\s*business\s*name|trading\s*name/.test(combined)) {
-      return profile.business_name
-        ? { key: "business_name", label: "Alternative Business Name", value: profile.business_name }
-        : null;
-    }
-
-    // 14. Email
-    if (/\be-?mail\b/.test(combined)) {
+    // 13. Email
+    if (/\be-?mail\b/.test(textToMatch)) {
       return profile.official_email
         ? { key: "official_email", label: "Official Email", value: profile.official_email }
         : { missing_key: "official_email", label: "Official Email" };
@@ -453,6 +696,9 @@
     return null;
   }
 
+  /**
+   * Robustly set a React-controlled <input>, <textarea>, <select>, or contenteditable element value.
+   */
   function setReactInputValue(el, value) {
     if (!el) return false;
     const tag = String(el.tagName || "").toUpperCase();
@@ -461,17 +707,21 @@
       if (tag === "SELECT") {
         const opts = Array.from(el.options || []);
         const lowVal = String(value || "").toLowerCase();
-        const matched = opts.find(
-          (o) => String(o.text || "").trim().toLowerCase() === lowVal || String(o.value || "").trim().toLowerCase() === lowVal
-        ) || opts.find(
-          (o) => String(o.text || "").trim().toLowerCase().includes(lowVal)
-        );
+        const matched =
+          opts.find(
+            (o) =>
+              String(o.text || "").trim().toLowerCase() === lowVal ||
+              String(o.value || "").trim().toLowerCase() === lowVal
+          ) || opts.find((o) => String(o.text || "").trim().toLowerCase().includes(lowVal));
         if (!matched) return false;
         el.value = matched.value;
       } else if (tag === "INPUT") {
+        // Clear first so Meta React controlled inputs & autocompletes react cleanly
         const proto = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : Object.getPrototypeOf(el);
         const setter = Object.getOwnPropertyDescriptor(proto, "value");
         if (setter && typeof setter.set === "function") {
+          setter.set.call(el, "");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
           setter.set.call(el, value);
         } else {
           el.value = value;
@@ -492,8 +742,9 @@
 
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "End" }));
-      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "End" }));
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
+      el.dispatchEvent(new Event("blur", { bubbles: true }));
 
       if (el.style) {
         el.style.outline = "2px solid #10b981";
@@ -506,32 +757,17 @@
     }
   }
 
-  function isElementVisible(el) {
-    if (!el) return false;
-    if (el.disabled || el.readOnly) return false;
-    if (el.type === "hidden") return false;
-    if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return false;
-    if (typeof el.getBoundingClientRect === "function") {
-      const rect = el.getBoundingClientRect();
-      if (rect && rect.width === 0 && rect.height === 0) {
-        if (typeof window !== "undefined" && window.getComputedStyle) {
-          const style = window.getComputedStyle(el);
-          if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) return false;
-        }
-      }
-    }
-    return true;
-  }
-
   /**
-   * Deep field descriptor extraction: checks label[for], aria-label, aria-labelledby
-   * resolved text, previous sibling text, and up to 4 parent levels!
+   * Deep field descriptor extraction tailored to Meta Business Suite floating labels!
+   * In screenshots 01-34-37 / 01-34-44 / 01-34-51, the label sits inside the exact bordered input box
+   * 1–3 parent levels above the <input>.
    */
   function getFieldDescriptor(el, doc) {
     let labelText = "";
     if (el.id && doc && typeof doc.querySelector === "function") {
       try {
-        const lbl = doc.querySelector(`label[for="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(el.id) : el.id}"]`);
+        const escId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(el.id) : el.id;
+        const lbl = doc.querySelector(`label[for="${escId}"]`);
         if (lbl) labelText = normalizeText(lbl.textContent);
       } catch (_e) {}
     }
@@ -539,47 +775,57 @@
     let ariaLabel = (el.getAttribute && el.getAttribute("aria-label")) || "";
     const ariaLabelledBy = (el.getAttribute && el.getAttribute("aria-labelledby")) || "";
     if (!ariaLabel && ariaLabelledBy && doc && typeof doc.getElementById === "function") {
-      const ids = ariaLabelledBy.split(/\s+/);
-      const parts = ids.map((id) => {
-        const target = doc.getElementById(id);
-        return target ? normalizeText(target.textContent) : "";
-      }).filter(Boolean);
+      const parts = ariaLabelledBy
+        .split(/\s+/)
+        .map((id) => {
+          const t = doc.getElementById(id);
+          return t ? normalizeText(t.textContent) : "";
+        })
+        .filter(Boolean);
       if (parts.length) ariaLabel = parts.join(" ");
     }
 
-    // Check previousElementSibling text directly above the input
     let siblingLabel = "";
     if (el.previousElementSibling && el.previousElementSibling.textContent) {
       const t = normalizeText(el.previousElementSibling.textContent);
       if (t && t.length <= 80) siblingLabel = t;
     }
 
-    // Walk up to 4 parent wrapper levels to find Meta's field label & +91 dial prefix
     let nearbyText = "";
     let hasAdjacentCountryCode91 = false;
     if (typeof el.closest === "function") {
       let cur = el.parentElement;
       let bestLabel = "";
       for (let depth = 0; depth < 4 && cur; depth++) {
+        // Only stop walking up if parent gets huge (> 260 chars) — prevents grabbing whole modal text
         const txt = normalizeText(cur.textContent);
-        if (/\+91\b/.test(txt)) hasAdjacentCountryCode91 = true;
-        if (!nearbyText && txt.length <= 220) nearbyText = txt;
-        if (!bestLabel) {
+        if (/\+91\b|IN\+91/.test(txt)) hasAdjacentCountryCode91 = true;
+        if (txt.length <= 200) {
+          if (!nearbyText || txt.length < nearbyText.length) nearbyText = txt;
+          // Prefer direct non-input label span inside the floating-label input container
           const lblEl = cur.querySelector && cur.querySelector("label");
           if (lblEl && normalizeText(lblEl.textContent)) {
             bestLabel = normalizeText(lblEl.textContent);
           } else {
-            const firstLeaf = cur.querySelector && cur.querySelector("span, div");
-            if (firstLeaf && firstLeaf !== el && !firstLeaf.contains(el)) {
-              const lt = normalizeText(firstLeaf.textContent);
-              if (lt && lt.length <= 80) bestLabel = lt;
+            const children = cur.children ? Array.from(cur.children) : [];
+            for (const ch of children) {
+              if (ch !== el && (!ch.contains || !ch.contains(el))) {
+                const lt = normalizeText(ch.textContent);
+                if (lt && lt.length >= 2 && lt.length <= 65 && !bestLabel) {
+                  bestLabel = lt;
+                }
+              }
             }
           }
+        } else if (depth > 0) {
+          break;
         }
         cur = cur.parentElement;
       }
       if (!labelText) labelText = bestLabel;
     }
+
+    const currentValue = normalizeText(el.isContentEditable ? el.textContent : el.value);
 
     return {
       id: el.id || "",
@@ -589,16 +835,17 @@
       ariaLabel: ariaLabel || ariaLabelledBy,
       label: labelText || siblingLabel,
       nearbyText,
+      currentValue,
       autocomplete: (el.getAttribute && el.getAttribute("autocomplete")) || "",
       hasAdjacentCountryCode91,
     };
   }
 
   /**
-   * Collect all editable visible form controls (excluding our assistant panel and sensitive inputs).
+   * Collect all editable visible form controls inside active modal (or body).
    */
-  function collectEditableControls(doc) {
-    const scope = getActiveFormScope(doc);
+  function collectEditableControls(doc, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return [];
     const raw = Array.from(
       scope.querySelectorAll('input, textarea, select, [contenteditable="true"], [role="textbox"]')
@@ -618,13 +865,15 @@
   }
 
   /**
-   * Autofill all visible eligible form inputs on the currently open Meta modal/page
-   * (works on BOTH Stage 1 Business Info AND Stage 2 BM Verify Security Centre).
+   * Autofill all visible eligible form inputs on the currently open Meta modal/page.
+   * CRITICAL FIX v3.0.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
-  function autofillVisibleFormFields(doc, state) {
+  function autofillVisibleFormFields(doc, state, opts = {}) {
+    const overwriteExisting = opts.overwriteExisting !== false;
     const profile = flattenProfileForAutofill(state);
-    const scope = getActiveFormScope(doc);
-    const pageText = (scope && scope.innerText) || (doc && doc.body && doc.body.innerText) || "";
+    const scope = opts.scope || getActiveFormScope(doc);
+    const pageText = (scope && (scope.innerText || scope.textContent)) || (doc && doc.body && doc.body.innerText) || "";
     const url = (doc && doc.location && doc.location.href) || "";
     const context = detectMetaPageContext(pageText, url, doc);
 
@@ -650,7 +899,7 @@
         missing_in_profile: [],
         skipped: [],
         unmatchedEmptyFields: [],
-        message: "No MSME/Udyam details loaded yet. Open the extension workspace to upload your original Udyam PDF first.",
+        message: "Upload your official Udyam PDF first so Auto-Pilot has your genuine business details.",
       };
     }
 
@@ -663,11 +912,11 @@
         missing_in_profile: [],
         skipped: [],
         unmatchedEmptyFields: [],
-        message: "Demo sample data is loaded! Do NOT autofill fictional demo data into Meta. Upload your real Udyam PDF first.",
+        message: "Demo sample data is loaded! Upload your real Udyam PDF before running on Meta.",
       };
     }
 
-    const controls = collectEditableControls(doc);
+    const controls = collectEditableControls(doc, scope);
     const filled = [];
     const missingMap = new Map();
     const skipped = [];
@@ -678,8 +927,7 @@
       const desc = getFieldDescriptor(el, doc);
       const match = matchProfileValueForFieldDescriptor(desc, profile);
       if (!match) {
-        // Record visible empty inputs so the user can assign & fill them in 1 click if Meta hid the label!
-        const curVal = normalizeText(el.isContentEditable ? el.textContent : el.value);
+        const curVal = normalizeText(desc.currentValue);
         if (!curVal && !isSkippableInputDescriptor(desc)) {
           unmatchedEmptyFields.push({
             index: idx,
@@ -700,23 +948,38 @@
         if (!missingMap.has(match.missing_key)) {
           missingMap.set(match.missing_key, { key: match.missing_key, label: match.label });
         }
+        // Special guard: if Website has a disposable/bad URL like yopmail.com and genuine HTTPS website is missing, clear it!
+        if (match.missing_key === "website" && /yopmail|tempmail|mailinator/i.test(desc.currentValue || "")) {
+          setReactInputValue(el, "");
+          skipped.push("Cleared invalid disposable URL (yopmail.com) — add your real HTTPS website");
+        }
         continue;
       }
       if (match.value) {
-        const okSet = setReactInputValue(el, match.value);
-        if (okSet) {
-          filled.push({ key: match.key, label: match.label, value: match.value });
+        const existing = normalizeText(desc.currentValue);
+        const alreadyExact = existing.toLowerCase() === normalizeText(match.value).toLowerCase();
+        if (alreadyExact) continue;
+        if (!existing || overwriteExisting) {
+          const okSet = setReactInputValue(el, match.value);
+          if (okSet) {
+            filled.push({
+              key: match.key,
+              label: match.label,
+              value: match.value,
+              replaced: existing || "",
+            });
+          }
         }
       }
     }
 
     let message;
     if (filled.length) {
-      message = `Autofilled ${filled.length} field(s) from your Udyam PDF. Review every green-highlighted field before clicking Next / Save / Submit.`;
+      message = `Filled ${filled.length} field(s) from your Udyam PDF.`;
     } else if (unmatchedEmptyFields.length) {
-      message = `Found ${unmatchedEmptyFields.length} empty input(s) whose labels Meta hid from the DOM. Use 'Manual Fill Any Input' below to fill them in 1 click!`;
+      message = `Found ${unmatchedEmptyFields.length} empty input(s) whose labels were hidden.`;
     } else {
-      message = "No empty text inputs visible right now. If Security Centre shows 'Start Verification' or radio options (India / Sole Proprietorship / Registered), click the BM Verify action buttons below.";
+      message = "All matched fields on this screen are already filled.";
     }
 
     return {
@@ -732,7 +995,7 @@
   }
 
   /**
-   * Fill a specific visible input by index with a chosen profile key (for Meta inputs whose labels are hidden).
+   * Fill a specific visible input by index with a chosen profile key.
    */
   function fillInputByIndexWithFieldKey(doc, inputIndex, fieldKey, state) {
     const profile = flattenProfileForAutofill(state);
@@ -747,6 +1010,148 @@
       : { ok: false, message: "Could not write to selected input." };
   }
 
+  /**
+   * Select an option inside Meta's custom radio list (e.g., Sole Proprietorship, Registered,
+   * My business isn't listed, Text message (SMS)).
+   */
+  function selectMetaRadioOption(doc, pattern, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return { selected: false, reason: "No scope" };
+
+    // Pass 1: Direct radio / label / option elements (highest precision — never matches a radio group wrapper!)
+    const directRadios = Array.from(
+      scope.querySelectorAll('[role="radio"], input[type="radio"], [role="option"], [role="menuitemradio"], label')
+    ).filter((el) => el !== scope && !isInsideAssistant(el) && isElementVisible(el));
+
+    // Pass 2: Leaf-ish div/span option text nodes (excluding containers holding multiple radios)
+    const fallbackNodes = Array.from(scope.querySelectorAll("span, div")).filter((el) => {
+      if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      if (role === "dialog" || role === "radiogroup" || role === "listbox") return false;
+      if (typeof el.querySelectorAll === "function" && el.querySelectorAll('[role="radio"], input[type="radio"]').length > 1) return false;
+      if (el.children && el.children.length > 3) return false;
+      return true;
+    });
+
+    const candidates = [...directRadios, ...fallbackNodes];
+
+    for (const el of candidates) {
+      const txt = normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+      if (!txt || txt.length > 280) continue;
+      if (pattern.test(txt)) {
+        let clickTarget = el;
+        const elRole = String(el.getAttribute?.("role") || "").toLowerCase();
+        if (elRole !== "radio" && el.tagName !== "INPUT" && typeof el.querySelector === "function") {
+          const radio = el.querySelector('input[type="radio"], [role="radio"]');
+          if (radio && isElementVisible(radio)) clickTarget = radio;
+          else if (el.parentElement && el.parentElement !== scope) {
+            const pr = el.parentElement.querySelector && el.parentElement.querySelector('[role="radio"], input[type="radio"]');
+            if (pr && isElementVisible(pr)) clickTarget = pr;
+          }
+        }
+        try {
+          if (typeof clickTarget.scrollIntoView === "function") {
+            clickTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          clickTarget.click();
+          if (clickTarget !== el && typeof el.click === "function") el.click();
+          if (el.style) {
+            el.style.outline = "2px solid #10b981";
+            el.style.borderRadius = "6px";
+          }
+          return { selected: true, label: txt, element: clickTarget };
+        } catch (_e) {}
+      }
+    }
+    return { selected: false, reason: `Option not found for ${String(pattern)}` };
+  }
+
+  /**
+   * Select an option inside Meta's custom non-<select> dropdown (e.g., Country=India in 01-33-43,
+   * Select a document type=UDYAM Registration Certificate (MSME) in 01-36-04).
+   */
+  async function selectCustomDropdownOption(doc, triggerPattern, optionPattern, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return { selected: false, reason: "No scope" };
+
+    // 1. Check native <select> elements first
+    const selects = Array.from(scope.querySelectorAll("select")).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+    for (const sel of selects) {
+      const opts = Array.from(sel.options || []);
+      const hit = opts.find((o) => optionPattern.test(normalizeText(o.text || o.value)));
+      if (hit) {
+        sel.value = hit.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        return { selected: true, label: normalizeText(hit.text), native: true };
+      }
+    }
+
+    // 2. Check if option is ALREADY selected in the dropdown trigger text
+    const triggers = Array.from(scope.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"], div, button')).filter((el) => {
+      if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      if (el.children && el.children.length > 3) return false;
+      const txt = normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+      return triggerPattern.test(txt) && txt.length <= 120;
+    });
+
+    for (const trig of triggers) {
+      const curTxt = normalizeText(trig.innerText || trig.textContent);
+      if (optionPattern.test(curTxt)) {
+        return { selected: true, label: curTxt, alreadySelected: true };
+      }
+    }
+
+    // 3. Click trigger to open Meta's custom dropdown menu
+    if (triggers.length) {
+      const trig = triggers[triggers.length - 1];
+      trig.click();
+      await sleep(350);
+    }
+
+    // 4. Search visible dropdown menu options anywhere on document.body (prefer leaf [role="option"] over listbox container!)
+    const menuEls = Array.from(doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] div, li, span, div')).filter((el) => {
+      if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      if (role === "dialog" || role === "listbox") return false;
+      if (el.children && el.children.length > 2) return false;
+      const txt = normalizeText(el.innerText || el.textContent);
+      return txt.length >= 2 && txt.length <= 140 && optionPattern.test(txt);
+    });
+
+    if (menuEls.length) {
+      // Prefer exact [role="option"] / [role="menuitem"] first, then deepest matching element
+      const opt =
+        menuEls.find((e) => /^(option|menuitem)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
+        menuEls.find((e) => !e.children || e.children.length === 0) ||
+        menuEls[menuEls.length - 1];
+      const label = normalizeText(opt.innerText || opt.textContent);
+      opt.click();
+      if (opt.style) opt.style.outline = "2px solid #10b981";
+      return { selected: true, label };
+    }
+
+    return { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
+  }
+
+  /**
+   * Click an autocomplete suggestion popup after typing into Meta's State / Town / City box.
+   */
+  async function selectAutocompleteSuggestion(doc, typedValue) {
+    const target = normalizeText(typedValue).toLowerCase();
+    if (!target || !doc || !doc.body) return false;
+    await sleep(350);
+    const options = Array.from(doc.body.querySelectorAll('[role="option"], [role="listbox"] div, li')).filter((el) => {
+      if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const txt = normalizeText(el.innerText || el.textContent).toLowerCase();
+      return txt === target || txt.startsWith(target) || txt.includes(target);
+    });
+    if (options.length) {
+      options[0].click();
+      return true;
+    }
+    return false;
+  }
+
   function base64ToUint8Array(base64) {
     const clean = String(base64 || "").replace(/^data:.*?;base64,/, "");
     const binStr = atob(clean);
@@ -759,35 +1164,32 @@
   }
 
   /**
-   * Attach the user's unmodified original Udyam PDF to Meta's file input (including hidden
-   * <input type="file"> styled inside Meta's Upload button!), or highlight Meta's visible Upload button.
+   * Attach unmodified original Udyam .pdf to Meta's file input (including visually hidden ones!).
    */
-  function attachOriginalPdfToVisibleInput(doc, pdfPayload) {
-    const scope = getActiveFormScope(doc);
-    // IMPORTANT: Meta hides <input type="file"> inside styled Upload buttons (opacity:0 / display:none)!
-    // So do NOT filter out visually hidden file inputs — just ignore our own assistant host.
-    const allFileInputs = scope && typeof scope.querySelectorAll === "function"
-      ? Array.from(scope.querySelectorAll('input[type="file"]')).filter((el) => !isInsideAssistant(el))
-      : [];
-    const pageText = normalizeText((scope && scope.innerText) || "").toLowerCase();
+  function attachOriginalPdfToVisibleInput(doc, pdfPayload, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    const allFileInputs =
+      scope && typeof scope.querySelectorAll === "function"
+        ? Array.from(scope.querySelectorAll('input[type="file"]')).filter((el) => !isInsideAssistant(el))
+        : [];
+    const pageText = normalizeText((scope && (scope.innerText || scope.textContent)) || "").toLowerCase();
     const hasScreenshotWarning = /\.(jpg|jpeg|png)\b/.test(pageText);
 
     if (!pdfPayload || !pdfPayload.base64) {
       return {
         attached: false,
         has_screenshot_warning: hasScreenshotWarning,
-        reason: "No original Udyam PDF is stored in the extension yet. Upload your original .pdf in the extension workspace first.",
+        reason: "No original Udyam PDF is stored locally yet. Upload your official Udyam .pdf first.",
       };
     }
 
     const filename = pdfPayload.filename || "udyam_certificate.pdf";
 
-    // Highlight any visible Upload / Add document button on screen as a helpful guide
-    const uploadBtns = findVisibleMetaButtons(doc).filter((b) => /upload|add\s+document|choose\s+file|select\s+file/i.test(b.text));
+    const uploadBtns = findVisibleMetaButtons(doc, scope).filter((b) => /upload|add\s+document|choose\s+file|select\s+file/i.test(b.text));
     uploadBtns.forEach((b) => {
       if (b.element && b.element.style) {
-        b.element.style.outline = "3px solid #2563eb";
-        b.element.style.boxShadow = "0 0 0 4px rgba(37,99,235,0.25)";
+        b.element.style.outline = "3px solid #4f46e5";
+        b.element.style.boxShadow = "0 0 0 4px rgba(79,70,229,0.22)";
       }
     });
 
@@ -798,8 +1200,8 @@
         filename,
         highlighted_upload_buttons: uploadBtns.map((b) => b.text),
         reason: uploadBtns.length
-          ? `Highlighted Meta's '${uploadBtns[0].text}' button in blue! Click it in Meta and choose your original unmodified PDF: ${filename}`
-          : `No file input found on this screen yet. Open BM Verify → Upload Documents, click 'Upload' in Meta, and choose your original unmodified PDF: ${filename}`,
+          ? `Highlighted Meta's '${uploadBtns[0].text}' button in indigo! Click it and choose your original unmodified PDF: ${filename}`
+          : `No file upload slot visible yet. Original PDF ready: ${filename}`,
       };
     }
 
@@ -817,7 +1219,7 @@
         has_screenshot_warning: hasScreenshotWarning,
         filename,
         sha256: pdfPayload.sha256 || "",
-        reason: `Attached your original unmodified PDF (${filename}) to Meta's file input! Confirm the preview shows '${filename}' (NOT a .jpg screenshot).`,
+        reason: `Attached your original unmodified PDF (${filename}) to Meta!`,
       };
     } catch (_err) {
       return {
@@ -830,40 +1232,69 @@
   }
 
   /**
-   * Find visible action buttons in Meta Business Suite / Security Centre / BM Verify.
-   * Explicitly flags is_final_submit: true for Submit buttons so we NEVER auto-click Submit!
+   * Find visible Meta action buttons inside active modal or page.
+   * Explicitly flags is_final_submit: true so Auto-Pilot NEVER auto-clicks final Submit!
    */
-  function findVisibleMetaButtons(doc) {
-    const scope = getActiveFormScope(doc);
+  function findVisibleMetaButtons(doc, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return [];
     const els = Array.from(scope.querySelectorAll('button, [role="button"], a[role="button"]'));
     const results = [];
     for (const el of els) {
       if (isInsideAssistant(el) || !isElementVisible(el)) continue;
-      const txt = normalizeText(el.innerText || el.textContent || el.getAttribute("aria-label") || "");
-      if (!txt || txt.length > 60) continue;
-      const isSubmit = /^submit(\s|$)/i.test(txt);
+      const txt = normalizeText(el.innerText || el.textContent || el.getAttribute?.("aria-label") || "");
+      if (!txt || txt.length > 65) continue;
+      const isSubmit = isFinalSubmitButtonText(txt);
+      const isDisabled = Boolean(el.disabled || el.getAttribute?.("aria-disabled") === "true");
       if (
-        isSubmit
-        || /start\s+verification|verify\s+business|get\s+started|continue|next|edit\b|upload|my\s+business\s+isn'?t\s+listed|save\b|confirm\b/i.test(txt)
+        isSubmit ||
+        /start\s+verification|get\s+started|continue|next|back|edit\b|upload\b|my\s+business\s+isn'?t\s+listed|save\b|save\s+changes|send\s+text|confirm\b/i.test(
+          txt
+        )
       ) {
-        results.push({ text: txt, is_final_submit: isSubmit, element: el });
+        results.push({ text: txt, is_final_submit: isSubmit, disabled: isDisabled, element: el });
       }
     }
     return results;
   }
 
   /**
-   * Highlight safe option labels visible on the current Meta screen (Country = India,
-   * Business Type = Sole Proprietorship, Registered, My business isn't listed).
-   * Optional autoClickOnlySafe: clicks safe radio/option labels ONLY (NEVER clicks Submit!).
+   * Safely click a specific visible Meta navigation button matching pattern.
+   * HARD GUARD: Refuses to click any final Submit button unless allowFinalSubmit === true!
+   */
+  function clickSafeMetaButton(doc, pattern, opts = {}) {
+    const allowFinalSubmit = Boolean(opts.allowFinalSubmit);
+    const scope = opts.scope || getActiveFormScope(doc);
+    const btns = findVisibleMetaButtons(doc, scope);
+    const hit = btns.find((b) => {
+      if (!pattern.test(b.text)) return false;
+      if (!allowFinalSubmit && b.is_final_submit) return false;
+      if (b.disabled && !opts.allowDisabled) return false;
+      return true;
+    });
+    if (!hit) return { clicked: false, reason: `Button not found: ${String(pattern)}` };
+    try {
+      if (typeof hit.element.scrollIntoView === "function") {
+        hit.element.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      hit.element.click();
+      return { clicked: true, text: hit.text };
+    } catch (err) {
+      return { clicked: false, reason: String(err) };
+    }
+  }
+
+  /**
+   * Highlight safe choice labels visible on screen.
    */
   function highlightSafeChoices(doc, state, opts = {}) {
     const autoClick = Boolean(opts.autoClick);
     const profile = flattenProfileForAutofill(state);
     const scope = getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return [];
-    const candidates = Array.from(scope.querySelectorAll('label, [role="radio"], [role="option"], [role="menuitemradio"], span, div'));
+    const candidates = Array.from(
+      scope.querySelectorAll('label, [role="radio"], [role="option"], [role="menuitemradio"], span, div')
+    );
     const targets = [];
 
     const pageText = normalizeText((scope && scope.innerText) || "").toLowerCase();
@@ -909,12 +1340,12 @@
   }
 
   /**
-   * Audit visible page text on Meta Business Info / BM Verify against the extracted Udyam PDF.
+   * Audit visible page text on Meta Business Info / BM Verify against extracted Udyam PDF.
    */
   function auditVisiblePageAgainstProfile(doc, state) {
     const profile = flattenProfileForAutofill(state);
     const scope = getActiveFormScope(doc);
-    const pageText = normalizeText((scope && scope.innerText) || "");
+    const pageText = normalizeText((scope && (scope.innerText || scope.textContent)) || "");
     const low = pageText.toLowerCase();
     const findings = [];
 
@@ -922,18 +1353,28 @@
       return { ok: false, findings: ["Upload your original Udyam PDF first before running a page audit."] };
     }
 
+    const activePortfolio = detectActivePortfolioName(doc);
+    if (activePortfolio) {
+      const exp = profile.pilot_config.expected_portfolio_name;
+      if (exp && activePortfolio.toLowerCase() !== exp.toLowerCase()) {
+        findings.push(`⚠️ Portfolio mismatch: Meta shows '${activePortfolio}', expected '${exp}'!`);
+      } else {
+        findings.push(`Active Business Portfolio: '${activePortfolio}'.`);
+      }
+    }
+
     if (profile.business_name && !low.includes(profile.business_name.toLowerCase())) {
-      findings.push(`Business name '${profile.business_name}' not spotted on this view — click '1-Click Autofill' or check if a different Business Portfolio (e.g. PAINT & PINOT LTD) is selected!`);
+      findings.push(`Business name '${profile.business_name}' not visible on this view — run Auto-Pilot to update from your Udyam PDF.`);
     } else if (profile.business_name) {
       findings.push(`✓ Business name '${profile.business_name}' appears on screen.`);
     }
 
     if (/\bstate\b/.test(low) && /\bindia\b/.test(low) && profile.state && !low.includes(profile.state.toLowerCase())) {
-      findings.push(`⚠️ WARNING: State looks like 'INDIA' instead of '${profile.state}' — Meta rejects State='INDIA'! Click 1-Click Autofill to fix.`);
+      findings.push(`⚠️ State is set to 'INDIA' instead of '${profile.state}' — Auto-Pilot will fix this.`);
     }
 
     if (/\.(jpg|jpeg|png)\b/.test(low)) {
-      findings.push("⚠️ WARNING: A .jpg/.png screenshot appears on the Upload screen — remove it and attach your original .pdf!");
+      findings.push("⚠️ A .jpg/.png screenshot is attached — remove it and attach your original .pdf.");
     }
 
     if (profile.udyam_registration_number && low.includes(profile.udyam_registration_number.toLowerCase())) {
@@ -941,9 +1382,9 @@
     }
 
     const visibleInputs = collectEditableControls(doc);
-    const visibleButtons = findVisibleMetaButtons(doc);
+    const visibleButtons = findVisibleMetaButtons(doc, scope);
     const visibleFileInputs = scope && scope.querySelectorAll ? scope.querySelectorAll('input[type="file"]').length : 0;
-    findings.push(`Detected on screen: ${visibleInputs.length} editable input(s), ${visibleButtons.length} action button(s), ${visibleFileInputs} file upload slot(s).`);
+    findings.push(`Detected: ${visibleInputs.length} editable input(s), ${visibleButtons.length} Meta button(s), ${visibleFileInputs} file upload slot(s).`);
 
     return { ok: true, findings };
   }
@@ -953,18 +1394,31 @@
     STAGE1_BUSINESS_INFO_URL,
     STAGE2_SECURITY_CENTER_URL,
     SKIP_INPUT_PATTERNS,
+    normalizeText,
+    sleep,
+    isInsideAssistant,
+    isElementVisible,
+    isFinalSubmitButtonText,
     isSkippableInputDescriptor,
     flattenProfileForAutofill,
+    findActiveMetaModal,
     getActiveFormScope,
     detectLiveOtpOrCaptcha,
     detectMetaPageContext,
+    detectActivePortfolioName,
+    findBusinessDetailsEditButton,
     matchProfileValueForFieldDescriptor,
     setReactInputValue,
+    getFieldDescriptor,
     collectEditableControls,
     autofillVisibleFormFields,
     fillInputByIndexWithFieldKey,
+    selectMetaRadioOption,
+    selectCustomDropdownOption,
+    selectAutocompleteSuggestion,
     attachOriginalPdfToVisibleInput,
     findVisibleMetaButtons,
+    clickSafeMetaButton,
     highlightSafeChoices,
     auditVisiblePageAgainstProfile,
   };

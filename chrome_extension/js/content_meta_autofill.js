@@ -1,28 +1,22 @@
 /**
- * Persistent Visible Floating Autofill & BM Verify Panel for https://business.facebook.com/* (v2.1.0).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.0.0).
  *
- * Reliability & UI improvements:
- *  - Mounts on document.documentElement (never wiped out by Meta React body re-renders)
- *    with a lightweight self-healing watchdog so buttons NEVER vanish in BM Verify / Security Centre.
- *  - Positioned top-right (top: 74px; right: 16px) above Meta UI, never covered by Meta chat widget.
- *  - ALL BM Verify & Business Info buttons ALWAYS visible and working in one compact place:
- *    1. 1-Click Autofill Current Page / BM Verify Form
- *    2. Find & Click Safe Meta Step Button (Start Verification / Edit / Continue / Next — NEVER Submit!)
- *    3. Select Safe Options (India / Sole Proprietorship / Registered / My business isn't listed)
- *    4. Attach Original Udyam PDF (works with hidden <input type="file"> or highlights Upload button)
- *    5. Live Page Audit vs Udyam PDF + Manual Input Picker + Inline Edit & Quick Copy.
- *
- * Safety & transparency guarantees:
- *  - Visible UI only — zero stealth, zero anti-detection, zero CAPTCHA/OTP bypass, zero auto-submit.
+ * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
+ *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
+ *  - Clean, uncluttered interface driven by real-time Auto-Pilot state.
+ *  - Enforces 2-Stage Flow: Stage 1 (Business Info) -> Stage 2 (Security Centre BM Verify).
+ *  - Highlights & pauses cleanly for manual OTP/CAPTCHA, then auto-resumes.
+ *  - Displays Pre-Submit Review Gate requiring explicit user approval before final Submit.
  */
 
 (function () {
   "use strict";
 
   const ENGINE = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutofillEngine) || null;
+  const PILOT_MOD = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutopilotEngine) || null;
   if (!ENGINE) return;
 
-  const HOST_ID = ENGINE.ASSISTANT_HOST_ID || "bm-verify-autofill-assistant-v2";
+  const HOST_ID = ENGINE.ASSISTANT_HOST_ID || "bm-verify-autopilot-assistant-v3";
   if (globalThis.__bmVerifyAssistantLoaded && document.getElementById(HOST_ID)) {
     globalThis.__bmVerifyAssistantLoaded.expandAndRender();
     return;
@@ -30,12 +24,8 @@
 
   let currentState = null;
   let panelExpanded = true;
-  let quickEditOpen = false;
-  let quickCopyOpen = false;
-  let manualFillOpen = false;
-  let metaStepsOpen = false;
-  let lastReport = null;
-  let lastUnmatchedInputs = [];
+  let activeDrawer = ""; // "" | "edit" | "copy" | "tools"
+  let manualStatusMsg = "";
 
   function sendBg(msg) {
     return new Promise((resolve) => {
@@ -60,7 +50,7 @@
 
   async function refreshState() {
     const res = await sendBg({ type: "GET_PROFILE_STATE" });
-    currentState = (res && res.ok && res.state) ? res.state : null;
+    if (res && res.ok && res.state) currentState = res.state;
   }
 
   async function copyText(text, btnEl) {
@@ -68,11 +58,20 @@
       await navigator.clipboard.writeText(text);
       if (btnEl) {
         const orig = btnEl.textContent;
-        btnEl.textContent = "Copied!";
-        setTimeout(() => { btnEl.textContent = orig; }, 1200);
+        btnEl.textContent = "✓";
+        setTimeout(() => { btnEl.textContent = orig; }, 1100);
       }
     } catch (_e) {}
   }
+
+  const pilot =
+    PILOT_MOD && PILOT_MOD.createAutopilotController
+      ? PILOT_MOD.createAutopilotController({
+          document,
+          sendBg,
+          onUpdate: () => render(),
+        })
+      : null;
 
   function ensureHost() {
     let host = document.getElementById(HOST_ID);
@@ -81,10 +80,10 @@
       host.id = HOST_ID;
       host.style.setProperty("all", "initial", "important");
       host.style.setProperty("position", "fixed", "important");
-      host.style.setProperty("top", "74px", "important");
+      host.style.setProperty("top", "72px", "important");
       host.style.setProperty("right", "16px", "important");
       host.style.setProperty("z-index", "2147483647", "important");
-      host.style.setProperty("font-family", '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', "important");
+      host.style.setProperty("font-family", 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', "important");
       (document.documentElement || document.body).appendChild(host);
       host.__bmShadow = host.attachShadow({ mode: "open" });
     } else if (!host.__bmShadow) {
@@ -93,621 +92,568 @@
     return host.__bmShadow;
   }
 
+  function statusMeta(snap) {
+    if (!snap.hasProfile) return { label: "Setup Required", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
+    if (snap.mode === "paused_for_manual") return { label: "Your Turn (OTP / CAPTCHA)", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
+    if (snap.mode === "awaiting_submit_approval") return { label: "Ready for Final Review", dot: "#3b82f6", pillBg: "#dbeafe", pillFg: "#1e40af" };
+    if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+      return { label: "Auto-Pilot Active", dot: "#10b981", pulse: true, pillBg: "#d1fae5", pillFg: "#065f46" };
+    }
+    if (snap.mode === "completed_stage2") return { label: "Submitted to Meta", dot: "#10b981", pillBg: "#d1fae5", pillFg: "#065f46" };
+    if (snap.mode === "paused") return { label: "Paused", dot: "#94a3b8", pillBg: "#f1f5f9", pillFg: "#334155" };
+    return { label: "Ready to Automate", dot: "#10b981", pillBg: "#ecfdf5", pillFg: "#047857" };
+  }
+
   function render() {
     if (!document.documentElement && !document.body) return;
     const shadow = ensureHost();
     const profile = ENGINE.flattenProfileForAutofill(currentState);
+    const snap = pilot
+      ? pilot.getSnapshot()
+      : { mode: "idle", logs: [], countdownSec: 0, context: null, lastMissingFields: [], portfolioWarning: "", hasProfile: Boolean(profile.business_name), businessName: profile.business_name, regNo: profile.udyam_registration_number };
     const scope = ENGINE.getActiveFormScope(document);
-    const pageText = (scope && scope.innerText) || (document.body && document.body.innerText) || "";
-    const context = ENGINE.detectMetaPageContext(pageText, window.location.href, document);
-    const visibleMetaBtns = ENGINE.findVisibleMetaButtons(document);
-    const visibleInputs = ENGINE.collectEditableControls(document);
-
-    const hasProfile = Boolean(profile.business_name || profile.udyam_registration_number);
-    const badgeColor = context.must_stop_manual
-      ? "#dc2626"
-      : hasProfile && !profile.is_demo
-        ? "#059669"
-        : "#d97706";
+    const pageText = (scope && (scope.innerText || scope.textContent)) || (document.body && document.body.innerText) || "";
+    const liveCtx = ENGINE.detectMetaPageContext(pageText, window.location.href, document);
+    const st = statusMeta(snap);
     const stage1Done = Boolean(currentState && currentState.workflow_progress && currentState.workflow_progress.stage1_business_info_saved);
-    const isStage1Page = context.stage === 1;
-    const isStage2Page = context.stage === 2;
+    const isStage1 = liveCtx.stage === 1;
+    const isStage2 = liveCtx.stage === 2;
     const stage1Url = ENGINE.STAGE1_BUSINESS_INFO_URL;
     const stage2Url = ENGINE.STAGE2_SECURITY_CENTER_URL;
 
     if (!panelExpanded) {
       shadow.innerHTML = `
         <style>
-          .pill {
+          .launcher {
             display: inline-flex; align-items: center; gap: 8px;
-            background: #0f172a; color: #fff; border: 2px solid #10b981;
-            border-radius: 999px; padding: 10px 16px; cursor: pointer;
-            font-size: 13px; font-weight: 700; box-shadow: 0 10px 28px rgba(0,0,0,0.32);
+            background: #0b1120; color: #f8fafc; border: 1.5px solid rgba(99,102,241,0.6);
+            border-radius: 999px; padding: 9px 15px; cursor: pointer;
+            font-size: 12.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
           }
-          .dot { width: 10px; height: 10px; border-radius: 50%; background: ${badgeColor}; }
+          .dot { width: 9px; height: 9px; border-radius: 50%; background: ${st.dot}; ${st.pulse ? "box-shadow:0 0 0 4px rgba(16,185,129,0.3);" : ""} }
         </style>
-        <button class="pill" id="bm-expand-btn" type="button">
+        <button class="launcher" id="hud-expand" type="button">
           <span class="dot"></span>
-          <span>⚡ Open BM Verify Panel</span>
+          <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
         </button>
       `;
-      shadow.getElementById("bm-expand-btn").addEventListener("click", () => {
+      shadow.getElementById("hud-expand").addEventListener("click", () => {
         panelExpanded = true;
         render();
       });
       return;
     }
 
-    const reportHtml = lastReport
-      ? `<div class="report ${lastReport.kind}">${escHtml(lastReport.text)}</div>`
-      : "";
-
-    const stopBanner = context.must_stop_manual
-      ? `<div class="alert-stop">🛑 <strong>Manual Step Required (${escHtml(context.title)}):</strong> ${escHtml(context.guide)}</div>`
-      : "";
-
-    const demoBanner = profile.is_demo
-      ? `<div class="alert-stop">⚠️ <strong>Demo data loaded!</strong> Do not autofill fictional demo details into Meta. Open the extension workspace and upload your real Udyam PDF.</div>`
-      : "";
-
-    const missingQuickWarnings = [];
-    if (hasProfile && !profile.website) missingQuickWarnings.push("HTTPS Business Website missing");
-    if (hasProfile && !profile.proprietor_name) missingQuickWarnings.push("Proprietor Name not on Udyam PDF");
-
-    const editPanelHtml = quickEditOpen
-      ? `
-        <div class="subpanel">
-          <div class="sub-title">Edit / Add Genuine Details (Saved Locally)</div>
-          <label class="fld-lbl">Business Name (Exact Udyam)</label>
-          <input class="fld-in" id="qe-business_name" value="${escHtml(profile.business_name)}" />
-          <label class="fld-lbl">Udyam Registration Number</label>
-          <input class="fld-in" id="qe-udyam_registration_number" value="${escHtml(profile.udyam_registration_number)}" />
-          <label class="fld-lbl">Proprietor / Owner Name (only if genuine)</label>
-          <input class="fld-in" id="qe-proprietor_name" value="${escHtml(profile.proprietor_name)}" placeholder="Leave blank if not needed" />
-          <label class="fld-lbl">Business Phone / Mobile</label>
-          <input class="fld-in" id="qe-mobile_number" value="${escHtml(profile.mobile_number)}" />
-          <label class="fld-lbl">Genuine HTTPS Business Website</label>
-          <input class="fld-in" id="qe-website" value="${escHtml(profile.website)}" placeholder="https://your-real-business-domain.com" />
-          <label class="fld-lbl">Street Address</label>
-          <input class="fld-in" id="qe-address_line" value="${escHtml(profile.address_line || profile.business_address)}" />
-          <div class="row2">
-            <div style="flex:1">
-              <label class="fld-lbl">City / District</label>
-              <input class="fld-in" id="qe-city_district" value="${escHtml(profile.city_district)}" />
-            </div>
-            <div style="flex:1">
-              <label class="fld-lbl">State (NOT 'INDIA')</label>
-              <input class="fld-in" id="qe-state" value="${escHtml(profile.state)}" />
-            </div>
-            <div style="width:90px">
-              <label class="fld-lbl">PIN Code</label>
-              <input class="fld-in" id="qe-pin_code" value="${escHtml(profile.pin_code)}" />
-            </div>
-          </div>
-          <div class="row2">
-            <button class="btn primary sm" id="qe-save-btn" type="button">Save Details</button>
-            <button class="btn ghost sm" id="qe-cancel-btn" type="button">Close</button>
-          </div>
+    // Contextual primary action area
+    let heroActionHtml = "";
+    if (!snap.hasProfile) {
+      heroActionHtml = `
+        <div class="callout callout-warn">
+          <strong>Upload your Udyam PDF first</strong>
+          <p>Open the Pro Dashboard to drop your official MSME/Udyam certificate PDF (100% local).</p>
         </div>
-      `
-      : "";
+        <button class="btn btn-indigo" id="hud-open-dash" type="button">🚀 Open Pro Dashboard &amp; Upload PDF</button>
+      `;
+    } else if (profile.is_demo) {
+      heroActionHtml = `
+        <div class="callout callout-err">
+          <strong>Demo data active — blocked for Meta safety.</strong>
+          <p>Upload your real Udyam PDF in the dashboard before running Auto-Pilot.</p>
+        </div>
+        <button class="btn btn-indigo" id="hud-open-dash" type="button">Open Dashboard &amp; Upload Real PDF</button>
+      `;
+    } else if (snap.mode === "paused_for_manual" || liveCtx.must_stop_manual) {
+      heroActionHtml = `
+        <div class="callout callout-otp">
+          <div class="callout-title">🔐 Your Turn: ${escHtml(liveCtx.manual_kind === "captcha" ? "Solve CAPTCHA" : "Enter SMS Confirmation Code")}</div>
+          <p>${escHtml(liveCtx.guide)}</p>
+          <div class="otp-note">Auto-Pilot will automatically resume the moment you finish this step in Meta.</div>
+        </div>
+      `;
+    } else if (snap.mode === "awaiting_submit_approval" || liveCtx.must_confirm_manual_submit) {
+      heroActionHtml = `
+        <div class="callout callout-review">
+          <div class="callout-title">🛑 Final Review Before Meta Submit</div>
+          <p>Verify every value in Meta matches your original Udyam PDF before submitting:</p>
+          <ul class="review-list">
+            <li><strong>Business:</strong> ${escHtml(profile.business_name)}</li>
+            <li><strong>Udyam No.:</strong> ${escHtml(profile.udyam_registration_number)}</li>
+            <li><strong>Location:</strong> ${escHtml([profile.city_district, profile.state, profile.pin_code].filter(Boolean).join(", "))}</li>
+            <li><strong>Phone:</strong> ${escHtml(profile.phone_intl)}</li>
+            <li><strong>Original PDF:</strong> ${escHtml(profile.original_pdf_filename || "Not attached")}</li>
+          </ul>
+          <p class="fine-print">Submission and successful verification are separate outcomes confirmed only by Meta.</p>
+        </div>
+        <button class="btn btn-green" id="hud-approve-submit" type="button">✅ I Reviewed Everything — Click Submit in Meta</button>
+      `;
+    } else if (snap.countdownSec > 0) {
+      heroActionHtml = `
+        <div class="callout callout-ok">
+          <strong>${escHtml(snap.logs[0]?.text || "Opening next stage...")}</strong>
+        </div>
+        <button class="btn btn-ghost" id="hud-cancel-cd" type="button">⏸ Pause Auto-Navigation</button>
+      `;
+    } else if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+      heroActionHtml = `
+        <div class="run-banner">
+          <span class="pulse-dot"></span>
+          <span><strong>Auto-Pilot Running</strong> · ${escHtml(liveCtx.title)}</span>
+        </div>
+        <div class="grid-2">
+          <button class="btn btn-amber" id="hud-pause" type="button">⏸ Pause Auto-Pilot</button>
+          <button class="btn btn-slate" id="hud-step-now" type="button">⏭ Run This Step Now</button>
+        </div>
+      `;
+    } else if (snap.mode === "completed_stage1") {
+      heroActionHtml = `
+        <div class="callout callout-ok">
+          <strong>✓ Stage 1 (Business Info) Saved!</strong>
+          <p>Ready to proceed to Stage 2: BM Verify in Security Centre using the exact same Udyam PDF details.</p>
+        </div>
+        <button class="btn btn-green" id="hud-start-stage2" type="button">🚀 Start Stage 2: Auto-Run BM Verify</button>
+      `;
+    } else if (snap.mode === "completed_stage2") {
+      heroActionHtml = `
+        <div class="callout callout-ok">
+          <strong>✓ Submitted to Meta — Awaiting Official Meta Confirmation</strong>
+          <p>Meta will review your submission and notify you in Security Centre. Do not edit verified details until Meta confirms.</p>
+        </div>
+        <button class="btn btn-slate" id="hud-audit-btn" type="button">🔍 Check Status on Screen</button>
+      `;
+    } else {
+      heroActionHtml = `
+        ${
+          snap.portfolioWarning
+            ? `<div class="callout callout-err"><strong>Portfolio Check:</strong> ${escHtml(snap.portfolioWarning)}</div>`
+            : ""
+        }
+        <button class="btn btn-green" id="hud-start-auto" type="button">
+          ${isStage2 ? "▶ Auto-Run BM Verify From Here" : isStage1 ? "▶ Auto-Run Full Flow (Business Info → BM Verify)" : "▶ Start Full 2-Stage Auto-Pilot"}
+        </button>
+        <button class="btn btn-indigo-soft" id="hud-step-now" type="button">⏭ Run Current Meta Screen Only</button>
+      `;
+    }
 
-    const copyFields = [
-      ["Business Name", profile.business_name],
-      ["Udyam Reg. No.", profile.udyam_registration_number],
-      ["Street Address", profile.address_line || profile.business_address],
-      ["City / District", profile.city_district],
-      ["State", profile.state],
-      ["PIN Code", profile.pin_code],
-      ["Phone (+91)", profile.phone_intl],
-      ["Website (HTTPS)", profile.website],
-      ["Email", profile.official_email],
-      ["WhatsApp Name", profile.whatsapp_account_name],
-      ["Country", profile.country],
-      ["Business Type", profile.business_type],
-    ].filter(([, v]) => Boolean(v));
-
-    const copyPanelHtml = quickCopyOpen
-      ? `
-        <div class="subpanel">
-          <div class="sub-title">Quick Copy Genuine Udyam Details</div>
-          ${copyFields
+    // Optional clean drawers
+    let drawerHtml = "";
+    if (activeDrawer === "edit") {
+      drawerHtml = `
+        <div class="drawer">
+          <div class="drawer-title">Quick Edit Genuine Details (Auto-Saved Locally)</div>
+          <div class="fld"><label>Business Name (Udyam)</label><input id="ed-business_name" value="${escHtml(profile.business_name)}" /></div>
+          <div class="fld"><label>Udyam Reg. Number</label><input id="ed-udyam_registration_number" value="${escHtml(profile.udyam_registration_number)}" /></div>
+          <div class="fld"><label>HTTPS Business Website (Genuine)</label><input id="ed-website" value="${escHtml(profile.website)}" placeholder="https://your-real-business.in" /></div>
+          <div class="fld"><label>Business Phone (+91)</label><input id="ed-mobile_number" value="${escHtml(profile.mobile_number)}" /></div>
+          <div class="fld"><label>Street Address</label><input id="ed-address_line" value="${escHtml(profile.address_line || profile.business_address)}" /></div>
+          <div class="grid-3">
+            <div class="fld"><label>City</label><input id="ed-city_district" value="${escHtml(profile.city_district)}" /></div>
+            <div class="fld"><label>State</label><input id="ed-state" value="${escHtml(profile.state)}" /></div>
+            <div class="fld"><label>PIN</label><input id="ed-pin_code" value="${escHtml(profile.pin_code)}" /></div>
+          </div>
+          <button class="btn btn-indigo sm" id="ed-save" type="button">Save &amp; Close</button>
+        </div>
+      `;
+    } else if (activeDrawer === "copy") {
+      const items = [
+        ["Business Name", profile.business_name],
+        ["Udyam No.", profile.udyam_registration_number],
+        ["Street Address", profile.address_line || profile.business_address],
+        ["City", profile.city_district],
+        ["State", profile.state],
+        ["PIN Code", profile.pin_code],
+        ["Phone (+91)", profile.phone_intl],
+        ["Website", profile.website],
+        ["Email", profile.official_email],
+      ].filter(([, v]) => Boolean(v));
+      drawerHtml = `
+        <div class="drawer">
+          <div class="drawer-title">1-Click Copy Genuine Udyam Details</div>
+          ${items
             .map(
-              ([lbl, val], idx) => `
+              ([lbl, val], i) => `
             <div class="copy-row">
-              <div class="copy-info">
-                <div class="copy-lbl">${escHtml(lbl)}</div>
-                <div class="copy-val">${escHtml(val)}</div>
-              </div>
-              <button class="btn ghost xs" data-copy-idx="${idx}" type="button">Copy</button>
+              <div><div class="copy-k">${escHtml(lbl)}</div><div class="copy-v">${escHtml(val)}</div></div>
+              <button class="mini-btn" data-ci="${i}" type="button">Copy</button>
             </div>`
             )
             .join("")}
         </div>
-      `
-      : "";
-
-    const visibleNonSubmitBtns = visibleMetaBtns.filter((b) => !b.is_final_submit);
-    const visibleSubmitBtns = visibleMetaBtns.filter((b) => b.is_final_submit);
-    const metaStepsHtml = metaStepsOpen
-      ? `
-        <div class="subpanel">
-          <div class="sub-title">Visible Meta Buttons Detected on This Screen (${visibleMetaBtns.length})</div>
-          ${
-            visibleNonSubmitBtns.length
-              ? visibleNonSubmitBtns
-                  .map(
-                    (b, idx) => `
-                <div class="copy-row">
-                  <div class="copy-info">
-                    <div class="copy-lbl">Safe Navigation Button</div>
-                    <div class="copy-val"><strong>${escHtml(b.text)}</strong></div>
-                  </div>
-                  <div style="display:flex;gap:4px">
-                    <button class="btn ghost xs" data-hl-btn="${idx}" type="button">Highlight</button>
-                    <button class="btn primary xs" data-click-btn="${idx}" type="button">Click</button>
-                  </div>
-                </div>`
-                  )
-                  .join("")
-              : `<div class="muted-note">No Start/Edit/Continue/Next button visible yet. If you are on Security Centre main page, scroll down to 'Business Verification' or click 'Start Verification' / 'Edit' directly in Meta.</div>`
-          }
-          ${
-            visibleSubmitBtns.length
-              ? `<div class="alert-warn" style="margin-top:4px">🛑 Final Submit button (${escHtml(visibleSubmitBtns.map((b) => b.text).join(", "))}) detected — review every field manually in Meta and click Submit yourself!</div>`
-              : ""
-          }
+      `;
+      shadow.__copyItems = items;
+    } else if (activeDrawer === "tools") {
+      drawerHtml = `
+        <div class="drawer">
+          <div class="drawer-title">Direct Controls &amp; Step Navigation</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-stage1" type="button">1 · Business Info</button>
+            <button class="btn btn-slate sm" id="tl-stage2" type="button">2 · BM Verify</button>
+          </div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
+            <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
+          </div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
+            <button class="btn btn-slate sm" id="tl-audit" type="button">🔍 Audit Screen vs PDF</button>
+          </div>
         </div>
-      `
-      : "";
+      `;
+    }
 
-    const manualFillHtml = manualFillOpen
-      ? `
-        <div class="subpanel">
-          <div class="sub-title">Fill Any Visible Input Manually (${visibleInputs.length} found on screen)</div>
-          ${
-            visibleInputs.length
-              ? visibleInputs
-                  .slice(0, 10)
-                  .map((el, idx) => {
-                    const desc = ENGINE.isSkippableInputDescriptor({
-                      label: el.getAttribute && el.getAttribute("aria-label"),
-                      placeholder: el.placeholder,
-                      name: el.name,
-                      type: el.type,
-                    })
-                      ? "Protected (OTP/Code)"
-                      : (el.placeholder || (el.getAttribute && el.getAttribute("aria-label")) || el.name || `Input #${idx + 1}`);
-                    if (/protected/i.test(desc)) return "";
-                    return `
-                      <div class="copy-row" style="flex-direction:column;align-items:stretch;gap:4px">
-                        <div class="copy-lbl">Target #${idx + 1}: ${escHtml(desc)}</div>
-                        <div style="display:flex;gap:4px">
-                          <select class="fld-in" id="mf-key-${idx}" style="padding:4px 6px;font-size:11.5px">
-                            <option value="business_name">Business Name (${escHtml(profile.business_name)})</option>
-                            <option value="udyam_registration_number">Udyam Reg. No. (${escHtml(profile.udyam_registration_number)})</option>
-                            <option value="address_line">Street Address</option>
-                            <option value="city_district">City (${escHtml(profile.city_district)})</option>
-                            <option value="state">State (${escHtml(profile.state)})</option>
-                            <option value="pin_code">PIN Code (${escHtml(profile.pin_code)})</option>
-                            <option value="phone_10digit">Phone 10-digit (${escHtml(profile.phone_10digit)})</option>
-                            <option value="phone_intl">Phone +91 (${escHtml(profile.phone_intl)})</option>
-                            <option value="website">Website (${escHtml(profile.website || "missing")})</option>
-                          </select>
-                          <button class="btn green xs" data-fill-input="${idx}" type="button">Fill</button>
-                        </div>
-                      </div>`;
-                  })
-                  .join("")
-              : `<div class="muted-note">No editable text inputs visible right now. Click 'Edit' or 'Start Verification' in Meta first.</div>`
-          }
-        </div>
-      `
-      : "";
+    const recentLogs = (snap.logs || []).slice(0, 4);
+    const logsHtml = recentLogs.length
+      ? `<div class="log-box">${recentLogs
+          .map((l) => `<div class="log-line ${l.level}"><span class="log-t">${escHtml(l.ts)}</span> ${escHtml(l.text)}</div>`)
+          .join("")}</div>`
+      : `<div class="log-hint">Current screen: <strong>${escHtml(liveCtx.title)}</strong></div>`;
 
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; }
-        .panel {
-          width: 375px; max-height: 84vh; overflow-y: auto;
+        .hud {
+          width: 368px; max-height: 84vh; overflow-y: auto;
           background: #ffffff; color: #0f172a;
-          border: 2px solid #1e293b; border-radius: 12px;
-          box-shadow: 0 16px 44px rgba(15, 23, 42, 0.34);
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          font-size: 12.5px; line-height: 1.38;
+          border: 1px solid #cbd5e1; border-radius: 14px;
+          box-shadow: 0 20px 50px rgba(15, 23, 42, 0.26), 0 2px 8px rgba(15, 23, 42, 0.08);
+          font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          font-size: 12.5px; line-height: 1.4;
         }
         .hdr {
-          background: #0f172a; color: #fff; padding: 9px 11px;
+          background: linear-gradient(135deg, #0b1120 0%, #1e1b4b 100%);
+          color: #f8fafc; padding: 11px 13px;
           display: flex; align-items: center; justify-content: space-between;
-          border-radius: 10px 10px 0 0;
+          border-radius: 13px 13px 0 0;
         }
-        .hdr-left { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; }
-        .dot { width: 9px; height: 9px; border-radius: 50%; background: ${badgeColor}; flex-shrink: 0; }
-        .hdr-btns { display: flex; gap: 5px; }
-        .icon-btn {
-          background: #1e293b; color: #e2e8f0; border: 1px solid #475569;
-          border-radius: 6px; padding: 3px 7px; cursor: pointer; font-size: 11px; font-weight: 700;
+        .brand { display: flex; align-items: center; gap: 8px; }
+        .brand-ico {
+          width: 26px; height: 26px; border-radius: 7px;
+          background: linear-gradient(135deg, #4f46e5, #10b981);
+          display: inline-flex; align-items: center; justify-content: center;
+          font-weight: 800; font-size: 13px; color: #fff;
         }
-        .icon-btn:hover { background: #334155; color: #fff; }
-        .body { padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
-        .stepper { display: flex; gap: 5px; }
-        .step-pill {
-          flex: 1; border: 1.5px solid #cbd5e1; background: #f8fafc; color: #1e293b;
-          border-radius: 7px; padding: 6px 6px; font-size: 11px; font-weight: 700;
-          cursor: pointer; text-align: center;
+        .brand-name { font-weight: 700; font-size: 13.5px; letter-spacing: -0.01em; }
+        .brand-sub { font-size: 10.5px; color: #94a3b8; }
+        .hdr-actions { display: flex; gap: 5px; }
+        .h-btn {
+          background: rgba(255,255,255,0.1); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.16);
+          border-radius: 6px; padding: 3px 7px; cursor: pointer; font-size: 11px; font-weight: 600;
         }
-        .step-pill.active { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }
-        .step-pill.done { background: #ecfdf5; border-color: #10b981; color: #047857; }
-        .card {
-          background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 9px;
+        .h-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+        .body { padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+        .top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .status-pill {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+          background: ${st.pillBg}; color: ${st.pillFg};
         }
-        .ctx-tag { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; color: #1d4ed8; margin-bottom: 2px; }
-        .biz-line { font-weight: 700; color: #0f172a; font-size: 13px; }
-        .biz-sub { color: #475569; font-size: 11.5px; margin-top: 2px; }
-        .stats-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-        .stat-chip { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 5px; background: #e2e8f0; color: #1e293b; }
-        .guide { color: #334155; font-size: 11.8px; margin-top: 5px; }
-        .alert-stop {
-          background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
-          border-radius: 8px; padding: 7px 9px; font-size: 11.8px;
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: ${st.dot}; flex-shrink: 0; }
+        .pulse-dot {
+          width: 9px; height: 9px; border-radius: 50%; background: #10b981;
+          box-shadow: 0 0 0 4px rgba(16,185,129,0.28); flex-shrink: 0;
         }
-        .alert-warn {
-          background: #fffbeb; color: #92400e; border: 1px solid #fde68a;
-          border-radius: 8px; padding: 6px 8px; font-size: 11.3px;
+        .biz-card {
+          background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px;
         }
-        .actions { display: flex; flex-direction: column; gap: 5px; }
+        .biz-name { font-weight: 700; font-size: 13.5px; color: #0f172a; }
+        .biz-meta { font-size: 11.3px; color: #475569; margin-top: 2px; }
+        .pipeline { display: flex; align-items: center; gap: 5px; }
+        .p-step {
+          flex: 1; text-align: center; padding: 5px 6px; border-radius: 8px;
+          font-size: 11px; font-weight: 700; border: 1px solid #e2e8f0; background: #f8fafc; color: #475569;
+        }
+        .p-step.active { background: #eef2ff; border-color: #6366f1; color: #3730a3; }
+        .p-step.done { background: #ecfdf5; border-color: #10b981; color: #047857; }
+        .p-arrow { color: #94a3b8; font-weight: 800; font-size: 11px; }
         .btn {
-          width: 100%; border-radius: 7px; border: 1px solid transparent;
-          padding: 8px 9px; font-weight: 700; font-size: 12px; cursor: pointer;
-          display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+          width: 100%; border-radius: 9px; border: 1px solid transparent;
+          padding: 9px 11px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+          display: inline-flex; align-items: center; justify-content: center; gap: 6px;
         }
-        .btn.primary { background: #1a56db; color: #fff; }
-        .btn.primary:hover { background: #1444b3; }
-        .btn.green { background: #059669; color: #fff; font-size: 12.8px; padding: 9px 10px; }
-        .btn.green:hover { background: #047857; }
-        .btn.amber { background: #d97706; color: #fff; }
-        .btn.amber:hover { background: #b45309; }
-        .btn.secondary { background: #eef2ff; color: #1e40af; border-color: #93c5fd; }
-        .btn.secondary:hover { background: #dbeafe; }
-        .btn.ghost { background: #fff; color: #1e293b; border-color: #cbd5e1; }
-        .btn.ghost:hover { background: #f1f5f9; }
-        .btn.sm { width: auto; flex: 1; padding: 6px 6px; font-size: 11px; }
-        .btn.xs { width: auto; padding: 4px 7px; font-size: 11px; flex: 0 0 auto; }
-        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-        .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
-        .report {
-          border-radius: 8px; padding: 8px 9px; font-size: 11.6px; white-space: pre-wrap; word-break: break-word;
+        .btn-green { background: linear-gradient(135deg, #059669, #10b981); color: #fff; box-shadow: 0 4px 12px rgba(16,185,129,0.22); }
+        .btn-green:hover { background: linear-gradient(135deg, #047857, #059669); }
+        .btn-indigo { background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff; }
+        .btn-indigo-soft { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; }
+        .btn-indigo-soft:hover { background: #e0e7ff; }
+        .btn-amber { background: #d97706; color: #fff; }
+        .btn-slate { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+        .btn-slate:hover { background: #e2e8f0; }
+        .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
+        .btn.sm { padding: 7px 8px; font-size: 11.5px; }
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+        .grid-3 { display: grid; grid-template-columns: 1fr 1fr 78px; gap: 5px; }
+        .run-banner {
+          background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;
+          padding: 8px 10px; border-radius: 9px; display: flex; align-items: center; gap: 8px; font-size: 12px;
         }
-        .report.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
-        .report.warn { background: #fffbeb; color: #92400e; border: 1px solid #fcd34d; }
-        .report.err { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
-        .subpanel {
-          background: #f8fafc; border: 1px solid #94a3b8; border-radius: 8px;
-          padding: 8px; display: flex; flex-direction: column; gap: 5px;
+        .callout { border-radius: 10px; padding: 9px 10px; font-size: 12px; }
+        .callout p { margin: 4px 0 0; font-size: 11.8px; }
+        .callout-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+        .callout-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+        .callout-ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+        .callout-otp { background: #fffbeb; border: 2px solid #f59e0b; color: #78350f; }
+        .callout-title { font-weight: 800; font-size: 12.6px; }
+        .otp-note { margin-top: 6px; font-size: 11.3px; font-weight: 600; color: #92400e; }
+        .callout-review { background: #eff6ff; border: 1.5px solid #60a5fa; color: #1e3a8a; }
+        .review-list { margin: 6px 0 4px; padding-left: 16px; font-size: 11.6px; }
+        .fine-print { font-size: 10.8px; color: #475569; }
+        .log-box {
+          background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px; padding: 7px 9px;
+          max-height: 105px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
         }
-        .sub-title { font-weight: 700; font-size: 11.8px; color: #0f172a; margin-bottom: 2px; }
-        .muted-note { font-size: 11px; color: #475569; }
-        .fld-lbl { font-size: 10.8px; font-weight: 600; color: #475569; margin-top: 2px; display: block; }
-        .fld-in {
+        .log-line { font-size: 11.2px; color: #334155; }
+        .log-line.ok { color: #065f46; }
+        .log-line.warn { color: #92400e; }
+        .log-line.err { color: #991b1b; }
+        .log-t { font-family: ui-monospace, monospace; font-size: 10px; color: #94a3b8; margin-right: 4px; }
+        .log-hint { font-size: 11.3px; color: #64748b; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; }
+        .quick-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+        .q-btn {
+          background: #fff; border: 1px solid #cbd5e1; color: #334155; border-radius: 7px;
+          padding: 6px 4px; font-size: 11px; font-weight: 600; cursor: pointer;
+        }
+        .q-btn:hover, .q-btn.on { background: #eef2ff; border-color: #6366f1; color: #3730a3; }
+        .drawer {
+          background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 9px;
+          display: flex; flex-direction: column; gap: 6px;
+        }
+        .drawer-title { font-weight: 700; font-size: 11.8px; color: #0f172a; }
+        .fld label { display: block; font-size: 10.5px; font-weight: 600; color: #475569; margin-bottom: 2px; }
+        .fld input {
           width: 100%; padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 6px;
           font-size: 11.8px; color: #0f172a; background: #fff;
         }
         .copy-row {
-          display: flex; align-items: center; justify-content: space-between; gap: 5px;
-          background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 7px;
+          display: flex; align-items: center; justify-content: space-between; gap: 6px;
+          background: #fff; border: 1px solid #e2e8f0; border-radius: 7px; padding: 5px 7px;
         }
-        .copy-lbl { font-size: 10.2px; color: #64748b; font-weight: 600; }
-        .copy-val { font-size: 11.3px; color: #0f172a; word-break: break-word; }
-        .foot {
-          font-size: 10.2px; color: #64748b; border-top: 1px solid #e2e8f0;
-          padding-top: 5px; line-height: 1.32;
+        .copy-k { font-size: 10.2px; color: #64748b; font-weight: 600; }
+        .copy-v { font-size: 11.4px; color: #0f172a; word-break: break-word; }
+        .mini-btn {
+          background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe;
+          border-radius: 5px; padding: 3px 7px; font-size: 11px; font-weight: 700; cursor: pointer;
         }
+        .manual-msg { font-size: 11.5px; background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; border-radius: 7px; padding: 6px 8px; }
+        .foot { font-size: 10.2px; color: #64748b; text-align: center; padding-top: 2px; }
       </style>
-      <div class="panel">
+
+      <div class="hud">
         <div class="hdr">
-          <div class="hdr-left">
-            <span class="dot"></span>
-            <span>BM Verify Autofill</span>
+          <div class="brand">
+            <span class="brand-ico">⚡</span>
+            <div>
+              <div class="brand-name">BM Verify Auto-Pilot</div>
+              <div class="brand-sub">Udyam PDF → Business Info → BM Verify</div>
+            </div>
           </div>
-          <div class="hdr-btns">
-            <button class="icon-btn" id="bm-refresh-btn" type="button" title="Refresh & re-scan Meta screen">↻ Scan</button>
-            <button class="icon-btn" id="bm-min-btn" type="button" title="Minimize">—</button>
+          <div class="hdr-actions">
+            <button class="h-btn" id="hud-scan" type="button" title="Re-scan screen">↻</button>
+            <button class="h-btn" id="hud-min" type="button" title="Minimize">—</button>
           </div>
         </div>
+
         <div class="body">
-          <div class="stepper">
-            <button class="step-pill ${isStage1Page ? "active" : stage1Done ? "done" : ""}" id="bm-nav-stage1" type="button">
-              ${stage1Done ? "✓" : "1"} · Business Info Page
-            </button>
-            <button class="step-pill ${isStage2Page ? "active" : ""}" id="bm-nav-stage2" type="button">
-              2 · BM Verify (Security)
-            </button>
+          <div class="top-row">
+            <span class="status-pill"><span class="dot"></span>${escHtml(st.label)}</span>
+            <span style="font-size:11px;color:#64748b">${isStage2 ? "Security Centre" : "Business Suite"}</span>
           </div>
-          ${stopBanner}
-          ${demoBanner}
-          <div class="card">
-            <div class="ctx-tag">${escHtml(context.title)}</div>
-            <div class="biz-line">${hasProfile ? escHtml(profile.business_name || "(Name missing)") : "No Udyam PDF Loaded Yet"}</div>
-            <div class="biz-sub">${
-              hasProfile
-                ? `${escHtml(profile.udyam_registration_number || "No Reg No.")} · ${escHtml(profile.city_district || "")}${profile.state ? ", " + escHtml(profile.state) : ""}`
-                : "Open the extension workspace to upload your official Udyam PDF."
-            }</div>
-            <div class="stats-row">
-              <span class="stat-chip">Inputs: ${visibleInputs.length}</span>
-              <span class="stat-chip">Meta Buttons: ${visibleNonSubmitBtns.length}</span>
-              <span class="stat-chip">${isStage2Page ? "Mode: BM Verify" : "Mode: Business Info"}</span>
-            </div>
-            <div class="guide">${escHtml(context.guide)}</div>
+
+          <div class="pipeline">
+            <div class="p-step ${isStage1 ? "active" : stage1Done ? "done" : ""}">${stage1Done ? "✓ 1 · Business Info" : "1 · Business Info"}</div>
+            <span class="p-arrow">→</span>
+            <div class="p-step ${isStage2 ? "active" : ""}">2 · BM Verify</div>
           </div>
+
           ${
-            missingQuickWarnings.length
-              ? `<div class="alert-warn">⚠️ Missing genuine details: <strong>${escHtml(missingQuickWarnings.join(" · "))}</strong> — click 'Edit Details' below to add them.</div>`
+            snap.hasProfile
+              ? `<div class="biz-card">
+                  <div class="biz-name">${escHtml(snap.businessName || "(Name missing)")}</div>
+                  <div class="biz-meta">${escHtml(snap.regNo || "No Reg. No.")} · ${escHtml([profile.city_district, profile.state].filter(Boolean).join(", ") || "Address missing")}</div>
+                </div>`
               : ""
           }
-          <div class="actions">
-            <button class="btn green" id="bm-autofill-btn" type="button">
-              ${isStage2Page ? "⚡ 1-Click Autofill BM Verify Form" : "⚡ 1-Click Fill Business Info / Form"}
-            </button>
-            <div class="grid2">
-              <button class="btn primary sm" id="bm-meta-steps-btn" type="button">▶ Meta Step Button (${visibleNonSubmitBtns.length})</button>
-              <button class="btn amber sm" id="bm-guide-btn" type="button">✅ Select Safe Choices</button>
-            </div>
-            <div class="grid2">
-              <button class="btn secondary sm" id="bm-attach-pdf-btn" type="button">📎 Attach Udyam PDF</button>
-              <button class="btn secondary sm" id="bm-audit-btn" type="button">🔍 Check Screen vs PDF</button>
-            </div>
-            ${
-              isStage1Page
-                ? `<button class="btn secondary" id="bm-goto-stage2-btn" type="button">✓ Saved Business Info → Open BM Verify (Security Centre)</button>`
-                : `<button class="btn ghost" id="bm-goto-stage1-btn" type="button">← Back to Stage 1: Business Info Page</button>`
-            }
-            <div class="row3">
-              <button class="btn ghost sm" id="bm-manual-fill-btn" type="button">🎯 Fill Input</button>
-              <button class="btn ghost sm" id="bm-edit-toggle-btn" type="button">✏️ Edit Details</button>
-              <button class="btn ghost sm" id="bm-copy-toggle-btn" type="button">📋 Copy</button>
-            </div>
+
+          ${heroActionHtml}
+          ${manualStatusMsg ? `<div class="manual-msg">${escHtml(manualStatusMsg)}</div>` : ""}
+          ${logsHtml}
+
+          <div class="quick-bar">
+            <button class="q-btn ${activeDrawer === "edit" ? "on" : ""}" id="q-edit" type="button">✏️ Edit</button>
+            <button class="q-btn ${activeDrawer === "copy" ? "on" : ""}" id="q-copy" type="button">📋 Copy</button>
+            <button class="q-btn" id="q-pdf" type="button">📎 PDF</button>
+            <button class="q-btn ${activeDrawer === "tools" ? "on" : ""}" id="q-tools" type="button">⚙ Tools</button>
           </div>
-          ${reportHtml}
-          ${metaStepsHtml}
-          ${manualFillHtml}
-          ${editPanelHtml}
-          ${copyPanelHtml}
-          <div class="foot">
-            Visible user-triggered assistant · Uses genuine Udyam PDF details · Never bypasses OTP/CAPTCHA · Never auto-clicks final Submit.
-          </div>
+
+          ${drawerHtml}
+
+          <div class="foot">Visible Auto-Pilot · Never bypasses OTP/CAPTCHA · Manual approval before Submit</div>
         </div>
       </div>
     `;
 
-    shadow.getElementById("bm-min-btn").addEventListener("click", () => {
+    // Wire header controls
+    shadow.getElementById("hud-min").addEventListener("click", () => {
       panelExpanded = false;
       render();
     });
-    shadow.getElementById("bm-refresh-btn").addEventListener("click", async () => {
+    shadow.getElementById("hud-scan").addEventListener("click", async () => {
+      manualStatusMsg = "Re-scanning Meta screen…";
       await refreshState();
-      lastReport = { kind: "ok", text: `Re-scanned screen: ${visibleInputs.length} input(s) and ${visibleNonSubmitBtns.length} safe Meta button(s) detected.` };
       render();
     });
 
-    shadow.getElementById("bm-nav-stage1").addEventListener("click", () => {
-      window.location.href = stage1Url;
-    });
-    shadow.getElementById("bm-nav-stage2").addEventListener("click", () => {
-      window.location.href = stage2Url;
-    });
-    const gotoStage2Btn = shadow.getElementById("bm-goto-stage2-btn");
-    if (gotoStage2Btn) {
-      gotoStage2Btn.addEventListener("click", async () => {
-        await sendBg({ type: "MARK_STAGE1_SAVED" });
-        if (currentState) {
-          currentState.workflow_progress = { ...(currentState.workflow_progress || {}), stage1_business_info_saved: true };
-        }
-        window.location.href = stage2Url;
-      });
-    }
-    const gotoStage1Btn = shadow.getElementById("bm-goto-stage1-btn");
-    if (gotoStage1Btn) {
-      gotoStage1Btn.addEventListener("click", () => {
-        window.location.href = stage1Url;
-      });
-    }
+    // Wire hero action buttons
+    const openDashBtn = shadow.getElementById("hud-open-dash");
+    if (openDashBtn) openDashBtn.addEventListener("click", () => sendBg({ type: "OPEN_FULL_TAB" }));
 
-    shadow.getElementById("bm-autofill-btn").addEventListener("click", async () => {
-      await runAutofillFromUserClick();
-    });
-
-    shadow.getElementById("bm-meta-steps-btn").addEventListener("click", () => {
-      metaStepsOpen = !metaStepsOpen;
-      manualFillOpen = false;
-      quickEditOpen = false;
-      quickCopyOpen = false;
-      render();
-    });
-
-    shadow.getElementById("bm-guide-btn").addEventListener("click", () => {
-      const hits = ENGINE.highlightSafeChoices(document, currentState, { autoClick: true });
-      lastReport = hits.length
-        ? { kind: "ok", text: `Selected & highlighted safe choice(s): ${hits.map((h) => h.label).join(", ")}. Check the screen and click Next/Continue manually.` }
-        : { kind: "warn", text: "No preset radio/option (India / Sole Proprietorship / Registered / My business isn't listed) visible right now." };
-      render();
-    });
-
-    shadow.getElementById("bm-attach-pdf-btn").addEventListener("click", async () => {
-      await runAttachPdfFromUserClick();
-    });
-
-    shadow.getElementById("bm-audit-btn").addEventListener("click", async () => {
-      await refreshState();
-      const audit = ENGINE.auditVisiblePageAgainstProfile(document, currentState);
-      lastReport = {
-        kind: audit.ok ? "ok" : "warn",
-        text: audit.findings.join("\n"),
-      };
-      render();
-    });
-
-    shadow.getElementById("bm-manual-fill-btn").addEventListener("click", () => {
-      manualFillOpen = !manualFillOpen;
-      metaStepsOpen = false;
-      quickEditOpen = false;
-      quickCopyOpen = false;
-      render();
-    });
-
-    shadow.getElementById("bm-edit-toggle-btn").addEventListener("click", () => {
-      quickEditOpen = !quickEditOpen;
-      quickCopyOpen = false;
-      manualFillOpen = false;
-      metaStepsOpen = false;
-      render();
-    });
-
-    shadow.getElementById("bm-copy-toggle-btn").addEventListener("click", () => {
-      quickCopyOpen = !quickCopyOpen;
-      quickEditOpen = false;
-      manualFillOpen = false;
-      metaStepsOpen = false;
-      render();
-    });
-
-    // Bind visible Meta step button highlight & explicit safe click
-    shadow.querySelectorAll("[data-hl-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.getAttribute("data-hl-btn"));
-        const target = visibleNonSubmitBtns[idx];
-        if (target && target.element) {
-          target.element.style.outline = "3px solid #f59e0b";
-          target.element.style.boxShadow = "0 0 0 4px rgba(245,158,11,0.28)";
-          if (target.element.scrollIntoView) target.element.scrollIntoView({ behavior: "smooth", block: "center" });
-          lastReport = { kind: "ok", text: `Highlighted Meta button '${target.text}' in amber on screen.` };
+    const startAutoBtn = shadow.getElementById("hud-start-auto");
+    if (startAutoBtn) {
+      startAutoBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (pilot) {
+          pilot.startPilot(isStage2 ? "running_stage2" : "running_full");
+        } else {
+          const r = ENGINE.autofillVisibleFormFields(document, currentState);
+          manualStatusMsg = r.message;
           render();
         }
       });
-    });
-    shadow.querySelectorAll("[data-click-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.getAttribute("data-click-btn"));
-        const target = visibleNonSubmitBtns[idx];
-        if (target && !target.is_final_submit && target.element && typeof target.element.click === "function") {
-          lastReport = { kind: "ok", text: `Clicked safe Meta button '${target.text}'. Re-scan inputs after the screen updates.` };
-          target.element.click();
-          setTimeout(() => render(), 600);
+    }
+
+    const startS2Btn = shadow.getElementById("hud-start-stage2");
+    if (startS2Btn) {
+      startS2Btn.addEventListener("click", () => {
+        manualStatusMsg = "";
+        if (pilot) pilot.startPilot("running_stage2");
+      });
+    }
+
+    const stepNowBtn = shadow.getElementById("hud-step-now");
+    if (stepNowBtn) {
+      stepNowBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (pilot) await pilot.executeSingleStepNow();
+        else {
+          const r = ENGINE.autofillVisibleFormFields(document, currentState);
+          manualStatusMsg = r.message;
+          render();
         }
       });
-    });
+    }
 
-    // Bind manual input fill
-    shadow.querySelectorAll("[data-fill-input]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const idx = Number(btn.getAttribute("data-fill-input"));
-        const sel = shadow.getElementById(`mf-key-${idx}`);
-        if (!sel) return;
-        const res = ENGINE.fillInputByIndexWithFieldKey(document, idx, sel.value, currentState);
-        lastReport = { kind: res.ok ? "ok" : "warn", text: res.message };
+    const pauseBtn = shadow.getElementById("hud-pause");
+    if (pauseBtn) pauseBtn.addEventListener("click", () => pilot && pilot.pausePilot());
+
+    const cancelCdBtn = shadow.getElementById("hud-cancel-cd");
+    if (cancelCdBtn) cancelCdBtn.addEventListener("click", () => pilot && pilot.cancelCountdown());
+
+    const approveBtn = shadow.getElementById("hud-approve-submit");
+    if (approveBtn) {
+      approveBtn.addEventListener("click", async () => {
+        if (pilot) await pilot.approveAndClickFinalSubmit();
+      });
+    }
+
+    const auditBtn = shadow.getElementById("hud-audit-btn");
+    if (auditBtn) {
+      auditBtn.addEventListener("click", () => {
+        const res = ENGINE.auditVisiblePageAgainstProfile(document, currentState);
+        manualStatusMsg = res.findings.join(" · ");
         render();
       });
+    }
+
+    // Quick bar
+    shadow.getElementById("q-edit").addEventListener("click", () => {
+      activeDrawer = activeDrawer === "edit" ? "" : "edit";
+      render();
+    });
+    shadow.getElementById("q-copy").addEventListener("click", () => {
+      activeDrawer = activeDrawer === "copy" ? "" : "copy";
+      render();
+    });
+    shadow.getElementById("q-tools").addEventListener("click", () => {
+      activeDrawer = activeDrawer === "tools" ? "" : "tools";
+      render();
+    });
+    shadow.getElementById("q-pdf").addEventListener("click", async () => {
+      const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
+      if (!pdfRes || !pdfRes.ok) {
+        manualStatusMsg = (pdfRes && pdfRes.error) || "Upload your original Udyam PDF first.";
+      } else {
+        const r = ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes);
+        manualStatusMsg = r.reason;
+      }
+      render();
     });
 
-    if (quickEditOpen) {
-      shadow.getElementById("qe-cancel-btn").addEventListener("click", () => {
-        quickEditOpen = false;
-        render();
-      });
-      shadow.getElementById("qe-save-btn").addEventListener("click", async () => {
+    // Drawer bindings
+    if (activeDrawer === "edit") {
+      shadow.getElementById("ed-save").addEventListener("click", async () => {
         const payload = {
-          business_name: shadow.getElementById("qe-business_name").value,
-          udyam_registration_number: shadow.getElementById("qe-udyam_registration_number").value,
-          proprietor_name: shadow.getElementById("qe-proprietor_name").value,
-          mobile_number: shadow.getElementById("qe-mobile_number").value,
-          website: shadow.getElementById("qe-website").value,
-          address_line: shadow.getElementById("qe-address_line").value,
-          city_district: shadow.getElementById("qe-city_district").value,
-          state: shadow.getElementById("qe-state").value,
-          pin_code: shadow.getElementById("qe-pin_code").value,
+          business_name: shadow.getElementById("ed-business_name").value,
+          udyam_registration_number: shadow.getElementById("ed-udyam_registration_number").value,
+          website: shadow.getElementById("ed-website").value,
+          mobile_number: shadow.getElementById("ed-mobile_number").value,
+          address_line: shadow.getElementById("ed-address_line").value,
+          city_district: shadow.getElementById("ed-city_district").value,
+          state: shadow.getElementById("ed-state").value,
+          pin_code: shadow.getElementById("ed-pin_code").value,
         };
         const res = await sendBg({ type: "SAVE_QUICK_FIELDS", fields: payload });
         if (res && res.ok) {
           currentState = res.state;
-          quickEditOpen = false;
-          lastReport = { kind: "ok", text: "Saved updated genuine details locally! Click '1-Click Autofill' to apply them." };
+          activeDrawer = "";
+          manualStatusMsg = "✓ Details saved & synced.";
         } else {
-          lastReport = { kind: "err", text: (res && res.error) || "Could not save details." };
+          manualStatusMsg = (res && res.error) || "Save failed.";
         }
         render();
       });
-    }
-
-    if (quickCopyOpen) {
-      shadow.querySelectorAll("[data-copy-idx]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idx = Number(btn.getAttribute("data-copy-idx"));
-          const pair = copyFields[idx];
-          if (pair) copyText(pair[1], btn);
+    } else if (activeDrawer === "copy") {
+      const items = shadow.__copyItems || [];
+      shadow.querySelectorAll("[data-ci]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const pair = items[Number(b.getAttribute("data-ci"))];
+          if (pair) copyText(pair[1], b);
         });
+      });
+    } else if (activeDrawer === "tools") {
+      shadow.getElementById("tl-stage1").addEventListener("click", () => { window.location.href = stage1Url; });
+      shadow.getElementById("tl-stage2").addEventListener("click", () => { window.location.href = stage2Url; });
+      shadow.getElementById("tl-attach-pdf").addEventListener("click", async () => {
+        const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
+        if (!pdfRes || !pdfRes.ok) {
+          manualStatusMsg = (pdfRes && pdfRes.error) || "Upload your original Udyam PDF first.";
+        } else {
+          const r = ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes);
+          manualStatusMsg = r.reason;
+        }
+        render();
+      });
+      shadow.getElementById("tl-fill-once").addEventListener("click", async () => {
+        await refreshState();
+        const r = ENGINE.autofillVisibleFormFields(document, currentState);
+        manualStatusMsg = r.message;
+        render();
+      });
+      shadow.getElementById("tl-guide-choices").addEventListener("click", () => {
+        const hits = ENGINE.highlightSafeChoices(document, currentState, { autoClick: true });
+        manualStatusMsg = hits.length ? `Selected: ${hits.map((h) => h.label).join(", ")}` : "No preset radio choices visible right now.";
+        render();
+      });
+      shadow.getElementById("tl-audit").addEventListener("click", () => {
+        const r = ENGINE.auditVisiblePageAgainstProfile(document, currentState);
+        manualStatusMsg = r.findings.join(" | ");
+        render();
       });
     }
   }
 
-  async function runAutofillFromUserClick() {
-    await refreshState();
-    const result = ENGINE.autofillVisibleFormFields(document, currentState);
-    if (result.guardrail_stopped) {
-      lastReport = { kind: "err", text: result.message };
-      render();
-      return result;
-    }
-    if (!result.ok) {
-      lastReport = { kind: "warn", text: result.message };
-      render();
-      return result;
-    }
-
-    lastUnmatchedInputs = result.unmatchedEmptyFields || [];
-    if (!result.filled.length && lastUnmatchedInputs.length) {
-      manualFillOpen = true;
-    }
-
-    const lines = [result.message];
-    if (result.filled.length) {
-      lines.push("Filled: " + result.filled.map((f) => `${f.label} = ${f.value}`).join(" | "));
-    }
-    if (result.missing_in_profile.length) {
-      lines.push("Missing genuine details (not fabricated): " + result.missing_in_profile.map((m) => m.label).join(", "));
-    }
-    if (result.skipped.length) {
-      lines.push("Protected/optional left blank: " + result.skipped.join(", "));
-    }
-    if (result.context && result.context.must_confirm_manual_submit) {
-      lines.push("🛑 STOP BEFORE SUBMIT: Review every green-highlighted field against your Udyam PDF and click Submit yourself.");
-    }
-    lastReport = { kind: result.filled.length ? "ok" : "warn", text: lines.join("\n") };
-    render();
-    return result;
-  }
-
-  async function runAttachPdfFromUserClick() {
-    await refreshState();
-    const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
-    if (!pdfRes || !pdfRes.ok) {
-      lastReport = { kind: "warn", text: (pdfRes && pdfRes.error) || "Upload your original Udyam .pdf in the extension workspace first." };
-      render();
-      return { attached: false };
-    }
-    const res = ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes);
-    lastReport = {
-      kind: res.attached ? "ok" : "warn",
-      text: (res.has_screenshot_warning ? "⚠️ Screenshot (.jpg/.png) detected — remove it and attach your original .pdf!\n" : "") + res.reason,
-    };
-    render();
-    return res;
-  }
-
-  // Expose idempotent re-open hook in case popup / workspace re-injects the script
   globalThis.__bmVerifyAssistantLoaded = {
     expandAndRender: async () => {
       panelExpanded = true;
       await refreshState();
+      if (pilot) await pilot.refreshProfileState();
       render();
     },
   };
@@ -722,44 +668,70 @@
       if (msg.type === "SHOW_PANEL_EXPANDED") {
         panelExpanded = true;
         refreshState().then(() => {
-          lastReport = { kind: "ok", text: "BM Verify Autofill panel is active and ready! All buttons are visible below." };
           render();
+          sendResponse({ ok: true });
+        });
+        return true;
+      }
+      if (msg.type === "START_AUTOPILOT_ON_TAB") {
+        panelExpanded = true;
+        refreshState().then(() => {
+          if (pilot) pilot.startPilot(msg.mode || "running_full");
+          else render();
           sendResponse({ ok: true });
         });
         return true;
       }
       if (msg.type === "RUN_AUTOFILL_NOW") {
         panelExpanded = true;
-        runAutofillFromUserClick().then((res) => sendResponse(res));
+        if (pilot) pilot.executeSingleStepNow().then((r) => sendResponse(r));
+        else {
+          refreshState().then(() => {
+            const r = ENGINE.autofillVisibleFormFields(document, currentState);
+            render();
+            sendResponse(r);
+          });
+        }
         return true;
       }
       if (msg.type === "ATTACH_PDF_NOW") {
         panelExpanded = true;
-        runAttachPdfFromUserClick().then((res) => sendResponse(res));
+        refreshState().then(async () => {
+          const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
+          const r = pdfRes && pdfRes.ok
+            ? ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes)
+            : { attached: false, reason: pdfRes?.error || "Upload your original Udyam PDF first." };
+          manualStatusMsg = r.reason;
+          render();
+          sendResponse(r);
+        });
         return true;
       }
     });
   }
 
-  // Self-healing watchdog: ensures host is ALWAYS mounted on documentElement even after Meta SPA navigation!
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.bm_verify_extension_state_v1 && changes.bm_verify_extension_state_v1.newValue) {
+        currentState = changes.bm_verify_extension_state_v1.newValue;
+        render();
+      }
+    });
+  }
+
+  // Self-healing watchdog so HUD never disappears across Meta SPA route transitions
   setInterval(() => {
     if (!document.getElementById(HOST_ID) && (document.documentElement || document.body)) {
       render();
     }
   }, 2000);
 
-  let debounceTimer = null;
-  const observer = new MutationObserver(() => {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      if (!document.getElementById(HOST_ID)) {
-        render();
-      }
-    }, 800);
+  refreshState().then(async () => {
+    render();
+    const pendingRes = await sendBg({ type: "CONSUME_PENDING_AUTOSTART" });
+    if (pendingRes && pendingRes.ok && pendingRes.pending && pilot) {
+      panelExpanded = true;
+      pilot.startPilot(pendingRes.pending.mode || "running_full");
+    }
   });
-  if (document.documentElement) {
-    observer.observe(document.documentElement, { childList: true });
-  }
-
-  refreshState().then(() => render());
 })();

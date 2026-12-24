@@ -1,18 +1,23 @@
 /**
- * Manifest V3 Service Worker for Udyam PDF Extractor & BM Verify Autofill (v2.1.0).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.0.0).
  *
  * Scoped strictly to https://business.facebook.com/*.
- * Supports:
- *  - Opening unified all-in-one workspace / side panel / Meta Business Suite pages
- *  - Active on-demand injection (chrome.scripting.executeScript) into ANY open
- *    https://business.facebook.com/* tab so BM Verify buttons ALWAYS appear
- *    immediately without needing to reload Meta Business Suite
- *  - Passing locally stored MSME/Udyam profile state & original unmodified PDF bytes
- *    ONLY upon explicit user action.
+ * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
+ * and Stage 2 (Security Centre BM Verify).
  */
 
 const STORAGE_KEY = "bm_verify_extension_state_v1";
 const PDF_B64_KEY = "bm_verify_original_pdf_b64";
+const PENDING_AUTOSTART_KEY = "bm_verify_pending_autostart";
+
+const SCRIPTS = [
+  "js/meta_autofill_engine.js",
+  "js/meta_autopilot_engine.js",
+  "js/content_meta_autofill.js",
+];
+
+const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
+const STAGE2_URL = "https://business.facebook.com/latest/settings/security_center";
 
 chrome.runtime.onInstalled.addListener(() => {
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -20,11 +25,11 @@ chrome.runtime.onInstalled.addListener(() => {
   }
 });
 
-function findBestMetaTab(preferActive = true) {
+function findBestMetaTab() {
   return new Promise((resolve) => {
     chrome.tabs.query({ active: true, currentWindow: true }, (activeTabs) => {
       const active = activeTabs && activeTabs[0];
-      if (preferActive && active && active.id && active.url && active.url.startsWith("https://business.facebook.com/")) {
+      if (active && active.id && active.url && active.url.startsWith("https://business.facebook.com/")) {
         resolve({ tab: active, activeIsMeta: true });
         return;
       }
@@ -41,35 +46,37 @@ function findBestMetaTab(preferActive = true) {
 
 async function ensureContentScriptInjected(tabId) {
   try {
-    await new Promise((resolve) => {
-      chrome.tabs.sendMessage(tabId, { type: "PING_PANEL" }, (resp) => {
-        if (!chrome.runtime.lastError && resp && resp.ok) resolve(true);
-        else resolve(false);
-      });
-    });
-    // Always ensure both scripts are injected; content_meta_autofill.js is idempotent!
     await chrome.scripting.executeScript({
       target: { tabId },
-      files: ["js/meta_autofill_engine.js", "js/content_meta_autofill.js"],
+      files: SCRIPTS,
     });
     return true;
-  } catch (err) {
+  } catch (_err) {
     return false;
   }
+}
+
+function waitForTabComplete(tabId, cb) {
+  function listener(updatedId, info) {
+    if (updatedId === tabId && info.status === "complete") {
+      chrome.tabs.onUpdated.removeListener(listener);
+      setTimeout(cb, 500);
+    }
+  }
+  chrome.tabs.onUpdated.addListener(listener);
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return;
 
   if (msg.type === "OPEN_FULL_TAB") {
-    const url = chrome.runtime.getURL("index.html");
-    chrome.tabs.create({ url });
+    chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
     sendResponse({ ok: true });
     return true;
   }
 
   if (msg.type === "OPEN_META_BUSINESS_SUITE") {
-    const targetUrl = msg.url || "https://business.facebook.com/latest/settings/security_center";
+    const targetUrl = msg.url || STAGE1_URL;
     chrome.tabs.create({ url: targetUrl }, (createdTab) => {
       sendResponse({ ok: true, tabId: createdTab && createdTab.id });
     });
@@ -85,14 +92,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           (err) => sendResponse({ ok: false, error: String(err) })
         );
       } else {
-        sendResponse({ ok: false, error: "Side panel API not available. Use Open Full Tab." });
+        sendResponse({ ok: false, error: "Side panel unavailable." });
       }
     });
     return true;
   }
 
   if (msg.type === "GET_META_TAB_STATUS") {
-    findBestMetaTab(true).then(({ tab, activeIsMeta }) => {
+    findBestMetaTab().then(({ tab, activeIsMeta }) => {
       const isMeta = Boolean(tab && tab.url && tab.url.startsWith("https://business.facebook.com/"));
       sendResponse({
         ok: true,
@@ -106,27 +113,74 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "LAUNCH_AUTOPILOT_FLOW") {
+    const mode = msg.mode || "running_full"; // running_full | running_stage1 | running_stage2
+    const navigateUrl =
+      msg.navigateUrl ||
+      (mode === "running_stage2" ? STAGE2_URL : mode === "running_stage1" ? STAGE1_URL : STAGE1_URL);
+    const openFreshPage = msg.openFreshPage !== false;
+
+    chrome.storage.local.set({
+      [PENDING_AUTOSTART_KEY]: { mode, createdAt: Date.now() },
+    });
+
+    findBestMetaTab().then(async ({ tab }) => {
+      if (tab && tab.id && tab.url && tab.url.startsWith("https://business.facebook.com/")) {
+        await ensureContentScriptInjected(tab.id);
+        if (openFreshPage && navigateUrl && tab.url !== navigateUrl) {
+          chrome.tabs.update(tab.id, { active: true, url: navigateUrl }, () => {
+            waitForTabComplete(tab.id, async () => {
+              await ensureContentScriptInjected(tab.id);
+              chrome.tabs.sendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
+                sendResponse({ ok: true, launchedOnExistingTab: true, navigated: true });
+              });
+            });
+          });
+        } else {
+          chrome.tabs.update(tab.id, { active: true });
+          chrome.tabs.sendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, (resp) => {
+            sendResponse({ ok: true, launchedOnExistingTab: true, resp: resp || null });
+          });
+        }
+      } else {
+        chrome.tabs.create({ url: navigateUrl }, (created) => {
+          if (created && created.id) {
+            waitForTabComplete(created.id, async () => {
+              await ensureContentScriptInjected(created.id);
+              chrome.tabs.sendMessage(created.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
+                sendResponse({ ok: true, openedNewTab: true });
+              });
+            });
+          } else {
+            sendResponse({ ok: true, openedNewTab: true });
+          }
+        });
+      }
+    });
+    return true;
+  }
+
   if (msg.type === "INJECT_OR_SHOW_PANEL_ACTIVE_TAB") {
-    findBestMetaTab(true).then(async ({ tab }) => {
+    findBestMetaTab().then(async ({ tab }) => {
       if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
-        sendResponse({
-          ok: false,
-          not_meta_tab: true,
-          error: "No open business.facebook.com tab found. Opening Security Centre — the BM Verify Autofill panel will appear automatically.",
+        chrome.tabs.create({ url: STAGE1_URL }, (created) => {
+          sendResponse({
+            ok: true,
+            openedNewTab: true,
+            message: "Opened Meta Business Suite — log in if prompted and the Auto-Pilot HUD will appear at top-right.",
+            tabId: created && created.id,
+          });
         });
         return;
       }
       const injected = await ensureContentScriptInjected(tab.id);
       if (!injected) {
-        sendResponse({
-          ok: false,
-          error: "Could not inject into this tab. Reload the business.facebook.com tab (F5) and click again.",
-        });
+        sendResponse({ ok: false, error: "Could not inject on this tab. Reload business.facebook.com and try again." });
         return;
       }
       chrome.tabs.update(tab.id, { active: true });
       chrome.tabs.sendMessage(tab.id, { type: "SHOW_PANEL_EXPANDED" }, (resp) => {
-        sendResponse({ ok: true, injected: true, resp: resp || null, url: tab.url });
+        sendResponse({ ok: true, injected: true, resp: resp || null });
       });
     });
     return true;
@@ -139,12 +193,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "CONSUME_PENDING_AUTOSTART") {
+    chrome.storage.local.get([PENDING_AUTOSTART_KEY], (res) => {
+      const p = res && res[PENDING_AUTOSTART_KEY];
+      if (p && p.createdAt && Date.now() - p.createdAt < 120000) {
+        chrome.storage.local.remove([PENDING_AUTOSTART_KEY]);
+        sendResponse({ ok: true, pending: p });
+      } else {
+        sendResponse({ ok: true, pending: null });
+      }
+    });
+    return true;
+  }
+
   if (msg.type === "SAVE_QUICK_FIELDS") {
     const updates = msg.fields && typeof msg.fields === "object" ? msg.fields : {};
     chrome.storage.local.get([STORAGE_KEY], (res) => {
       const state = (res && res[STORAGE_KEY]) || null;
       if (!state || !state.fields) {
-        sendResponse({ ok: false, error: "Upload your Udyam PDF in the extension workspace first." });
+        sendResponse({ ok: false, error: "Upload your Udyam PDF in the dashboard first." });
         return;
       }
       const ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -205,40 +272,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "TRIGGER_AUTOFILL_ACTIVE_TAB") {
-    findBestMetaTab(true).then(async ({ tab }) => {
+    findBestMetaTab().then(async ({ tab }) => {
       if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
-        sendResponse({
-          ok: false,
-          not_meta_tab: true,
-          error: "Current tab is not on business.facebook.com. Open Meta Business Suite / Security Centre first.",
-        });
+        sendResponse({ ok: false, not_meta_tab: true, error: "No open business.facebook.com tab." });
         return;
       }
       await ensureContentScriptInjected(tab.id);
       chrome.tabs.sendMessage(tab.id, { type: "RUN_AUTOFILL_NOW" }, (resp) => {
-        if (chrome.runtime.lastError) {
-          sendResponse({ ok: false, error: chrome.runtime.lastError.message });
-        } else {
-          sendResponse(resp || { ok: true });
-        }
+        sendResponse(resp || { ok: true });
       });
     });
     return true;
   }
 
   if (msg.type === "TRIGGER_ATTACH_PDF_ACTIVE_TAB") {
-    findBestMetaTab(true).then(async ({ tab }) => {
+    findBestMetaTab().then(async ({ tab }) => {
       if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
         sendResponse({ ok: false, not_meta_tab: true, error: "Open Meta Business Suite first." });
         return;
       }
       await ensureContentScriptInjected(tab.id);
       chrome.tabs.sendMessage(tab.id, { type: "ATTACH_PDF_NOW" }, (resp) => {
-        if (chrome.runtime.lastError) {
-          sendResponse({ ok: false, error: chrome.runtime.lastError.message });
-        } else {
-          sendResponse(resp || { ok: true });
-        }
+        sendResponse(resp || { ok: true });
       });
     });
     return true;

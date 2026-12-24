@@ -232,6 +232,8 @@ export function validateProfile(state, pdfReverify = null) {
     const dom = emailVal.split("@").pop().toLowerCase().trim();
     if (DISPOSABLE_EMAIL_DOMAINS.has(dom)) {
       addErr("disposable_email", "official_email", `Email domain '@${dom}' is a disposable webmail domain (rejected by Meta). Use a genuine business email.`);
+    } else if (dom === "gmal.com") {
+      addWarn("email_typo_on_pdf", "official_email", `Certificate prints '${emailVal}' ('@gmal.com' typo on PDF). Verify your genuine email if Meta asks.`);
     }
   }
 

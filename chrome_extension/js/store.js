@@ -86,6 +86,19 @@ export function buildBlankFields() {
   return fields;
 }
 
+export function defaultPilotConfig() {
+  return {
+    country: "India",
+    business_type: "Sole Proprietorship",
+    auto_advance_steps: true,
+    auto_navigate_stage2: true,
+    overwrite_mismatched_values: true,
+    registration_status_choice: "Registered",
+    verification_method_choice: "Text message (SMS)",
+    expected_portfolio_name: "",
+  };
+}
+
 export function buildInitialState() {
   const ts = nowIso();
   return {
@@ -101,6 +114,12 @@ export function buildInitialState() {
     fields: buildBlankFields(),
     custom_fields: [],
     checklist: defaultChecklistState(),
+    pilot_config: defaultPilotConfig(),
+    workflow_progress: {
+      stage1_business_info_saved: false,
+      stage1_saved_at: null,
+      stage2_started_at: null,
+    },
   };
 }
 
@@ -172,6 +191,13 @@ export async function loadState() {
       fields: base,
       custom_fields: Array.isArray(raw.custom_fields) ? raw.custom_fields : [],
       checklist: { ...defaultChecklistState(), ...(raw.checklist || {}) },
+      pilot_config: { ...defaultPilotConfig(), ...(raw.pilot_config || {}) },
+      workflow_progress: {
+        stage1_business_info_saved: false,
+        stage1_saved_at: null,
+        stage2_started_at: null,
+        ...(raw.workflow_progress || {}),
+      },
     };
   }
 
@@ -191,8 +217,10 @@ export async function saveState(state) {
   }
 }
 
-export async function ingestPdfFile(state, file, { preserveManualContact = true } = {}) {
-  const parsed = await extractUdyamFromPdfFile(file);
+export async function ingestPdfFile(state, fileOrExtracted, opts = {}) {
+  const preserveManualContact = opts.preserveManualContact !== false;
+  const isFileLike = Boolean(fileOrExtracted && typeof fileOrExtracted.arrayBuffer === "function");
+  const parsed = isFileLike ? await extractUdyamFromPdfFile(fileOrExtracted) : fileOrExtracted;
   const now = nowIso();
 
   const prevFields = state.fields || {};
@@ -206,8 +234,10 @@ export async function ingestPdfFile(state, file, { preserveManualContact = true 
 
   const newFields = buildBlankFields();
   const extractedClean = {};
-  for (const [k, v] of Object.entries(parsed.extracted_fields || {})) {
-    extractedClean[k] = String(v || "").trim();
+  const rawExtFields = parsed.extracted_fields || parsed.fields || {};
+  for (const [k, v] of Object.entries(rawExtFields)) {
+    const valStr = typeof v === "object" && v !== null ? String(v.value || v.extracted_value || "") : String(v || "");
+    extractedClean[k] = valStr.trim();
   }
 
   for (const defn of FIELD_DEFINITIONS) {
@@ -254,34 +284,59 @@ export async function ingestPdfFile(state, file, { preserveManualContact = true 
     }
   }
 
-  // Keep untouched original PDF blob locally in IndexedDB for Step 5 SHA-256 re-verification
-  // AND store base64 locally in chrome.storage.local so the Meta autofill assistant can attach it on explicit user click
-  const pdfBuf = await file.arrayBuffer();
-  await saveOriginalPdfBlob(new Blob([pdfBuf], { type: "application/pdf" }));
-  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    const bytes = new Uint8Array(pdfBuf);
-    let bin = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  // Keep untouched original PDF blob locally in IndexedDB AND base64 in chrome.storage.local
+  let b64 = opts.base64 || "";
+  try {
+    if (isFileLike) {
+      const pdfBuf = await fileOrExtracted.arrayBuffer();
+      await saveOriginalPdfBlob(new Blob([pdfBuf], { type: "application/pdf" }));
+      const bytes = new Uint8Array(pdfBuf);
+      let bin = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      b64 = btoa(bin);
+    } else if (opts.blob) {
+      await saveOriginalPdfBlob(opts.blob);
     }
-    const b64 = btoa(bin);
-    await new Promise((resolve) => {
-      chrome.storage.local.set({ [PDF_B64_KEY]: b64 }, () => resolve());
-    });
-  }
+    if (b64 && typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      await new Promise((resolve) => {
+        chrome.storage.local.set({ [PDF_B64_KEY]: b64 }, () => resolve());
+      });
+    }
+  } catch (_err) {}
+
+  const baseMeta = (parsed && parsed.metadata) || (parsed && parsed.original_pdf) || {};
+  const mergedPdfMeta = {
+    filename: opts.filename || baseMeta.filename || "udyam_certificate.pdf",
+    size_bytes: opts.size_bytes || baseMeta.size_bytes || 0,
+    sha256: opts.sha256 || baseMeta.sha256 || "",
+    pages: opts.pages || baseMeta.pages || 1,
+    readable: true,
+    hash_verified: Boolean(opts.sha256 || baseMeta.sha256),
+    uploaded_at: now,
+    last_verified_at: now,
+    is_scanned_or_image_only: Boolean(baseMeta.is_scanned_or_image_only),
+  };
 
   const next = {
     ...state,
     mode: "pdf",
     is_demo: false,
-    original_pdf: { ...parsed.metadata },
+    original_pdf: mergedPdfMeta,
     original_extracted: extractedClean,
-    extraction_notes: parsed.notes,
-    raw_text_preview: parsed.raw_text,
+    extraction_notes: parsed.notes || parsed.extraction_notes || [],
+    raw_text_preview: parsed.raw_text || parsed.raw_text_preview || "",
     fields: newFields,
     custom_fields: prevCustom,
     checklist: prevChecklist,
+    pilot_config: { ...defaultPilotConfig(), ...(state.pilot_config || {}) },
+    workflow_progress: {
+      stage1_business_info_saved: false,
+      stage1_saved_at: null,
+      stage2_started_at: null,
+    },
   };
   await saveState(next);
   return next;
@@ -456,9 +511,18 @@ export function updateChecklistInState(state, partial) {
   return state;
 }
 
+export async function clearStoredOriginalPdfBase64() {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    await new Promise((resolve) => {
+      chrome.storage.local.remove([PDF_B64_KEY], () => resolve());
+    });
+  }
+}
+
 export async function startBlankState() {
   const blank = buildInitialState();
   blank.mode = "manual";
+  await clearStoredOriginalPdfBase64();
   await saveState(blank);
   return blank;
 }
@@ -467,6 +531,7 @@ export async function loadDemoState() {
   const blank = buildInitialState();
   blank.mode = "demo";
   blank.is_demo = true;
+  await clearStoredOriginalPdfBase64();
   const demoVals = {
     business_name: "SAMPLE ENTERPRISES (DEMO ONLY)",
     udyam_registration_number: "UDYAM-XX-00-0000000",
@@ -515,6 +580,76 @@ export async function loadDemoState() {
     "GOVERNMENT OF INDIA (FICTIONAL DEMO PREVIEW)\nUDYAM REGISTRATION CERTIFICATE - DEMO SAMPLE ONLY\nUDYAM REGISTRATION NUMBER: UDYAM-XX-00-0000000\nNAME OF ENTERPRISE: SAMPLE ENTERPRISES (DEMO ONLY)\nNAME OF PROPRIETOR: SAMPLE PROPRIETOR (DEMO)\nOFFICIAL ADDRESS OF ENTERPRISE: Sample Address Line (DEMO), Sample City, Bihar - 800001\nMAJOR ACTIVITY: SERVICES";
   await saveState(blank);
   return blank;
+}
+
+export function toProfileDict(state) {
+  const st = state || buildInitialState();
+  const out = {
+    is_demo: Boolean(st.is_demo || st.mode === "demo"),
+    mode: st.mode || "blank",
+    pilot_config: { ...defaultPilotConfig(), ...(st.pilot_config || {}) },
+    workflow_progress: {
+      stage1_business_info_saved: false,
+      stage1_saved_at: null,
+      stage2_started_at: null,
+      ...(st.workflow_progress || {}),
+    },
+    original_pdf: st.original_pdf || null,
+    original_pdf_filename: (st.original_pdf && st.original_pdf.filename) || "",
+    original_pdf_sha256: (st.original_pdf && st.original_pdf.sha256) || "",
+    original_extracted: st.original_extracted || {},
+    custom_fields: st.custom_fields || [],
+    checklist: st.checklist || defaultChecklistState(),
+  };
+  for (const defn of FIELD_DEFINITIONS) {
+    const key = defn.key;
+    out[key] = String(st.fields?.[key]?.value ?? "").trim();
+  }
+  out.phone_intl = formatIndiaPhoneIntl(out.mobile_number);
+  return out;
+}
+
+export async function savePilotConfig(state, partial) {
+  state.pilot_config = { ...defaultPilotConfig(), ...(state.pilot_config || {}), ...(partial || {}) };
+  if (partial && partial.expected_portfolio_name !== undefined && state.fields && state.fields.business_portfolio_name) {
+    state.fields.business_portfolio_name.value = String(partial.expected_portfolio_name || "").trim();
+    if (state.fields.business_portfolio_name.value) state.fields.business_portfolio_name.source = "manual_added";
+  }
+  await saveState(state);
+  return state;
+}
+
+export async function updateFieldValue(state, fieldKey, value) {
+  updateFieldInState(state, fieldKey, value);
+  await saveState(state);
+  return state;
+}
+
+export async function resetAllFieldsToExtracted(state) {
+  resetAllToPdf(state);
+  await saveState(state);
+  return state;
+}
+
+export function buildFormattedCopyPack(state) {
+  const p = toProfileDict(state);
+  return [
+    "=== BM VERIFY UDYAM PROFILE (GENUINE DETAILS) ===",
+    `Legal Business Name: ${p.business_name}`,
+    `Udyam Registration / Tax ID: ${p.udyam_registration_number}`,
+    `Business Type: ${p.pilot_config.business_type || "Sole Proprietorship"}`,
+    `Country: ${p.pilot_config.country || "India"}`,
+    `Registration Status: ${p.pilot_config.registration_status_choice || "Registered"}`,
+    `Street Address: ${p.address_line || p.business_address}`,
+    `Full Registered Address: ${p.business_address}`,
+    `City / District: ${p.city_district}`,
+    `State: ${p.state}`,
+    `PIN Code: ${p.pin_code}`,
+    `Phone (+91): ${p.phone_intl || p.mobile_number}`,
+    `Website (HTTPS): ${p.website || "(none provided)"}`,
+    `Official Email (PDF): ${p.official_email || "(none)"}`,
+    `Original Unmodified PDF: ${p.original_pdf_filename || "(not uploaded)"}`,
+  ].join("\n");
 }
 
 export { computeSha256 };

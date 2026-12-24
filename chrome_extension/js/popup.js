@@ -1,77 +1,119 @@
-/** Toolbar Popup Controller (v2.1.0) — Instant BM Verify Panel Injection & 2-Stage Navigation. */
+/**
+ * Popup Controller for BM Verify Auto-Pilot v3.0.0.
+ */
+(function () {
+  "use strict";
 
-const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
-const STAGE2_URL = "https://business.facebook.com/latest/settings/security_center";
+  const STORAGE_KEY = "bm_verify_extension_state_v1";
+  const $ = (id) => document.getElementById(id);
 
-function showStatus(msg, kind = "") {
-  const el = document.getElementById("pop-status");
-  el.textContent = msg;
-  el.className = "status-msg" + (kind ? " " + kind : "");
-  el.classList.remove("hidden");
-}
-
-async function init() {
-  const res = await chrome.runtime.sendMessage({ type: "GET_PROFILE_STATE" });
-  const state = res && res.state;
-  if (state && state.fields && (state.fields.business_name?.value || state.fields.udyam_registration_number?.value)) {
-    document.getElementById("pop-biz").textContent = state.fields.business_name?.value || "(Name missing)";
-    const reg = state.fields.udyam_registration_number?.value || "";
-    const loc = [state.fields.city_district?.value, state.fields.state?.value].filter(Boolean).join(", ");
-    const s1 = state.workflow_progress?.stage1_business_info_saved ? "✓ Stage 1 Saved" : "Stage 1 Pending";
-    document.getElementById("pop-sub").textContent = [reg, loc, s1].filter(Boolean).join(" · ");
-  } else {
-    document.getElementById("pop-biz").textContent = "No Udyam PDF Uploaded Yet";
-    document.getElementById("pop-sub").textContent = "Click 'Open All-in-One UI' to upload your official MSME/Udyam PDF.";
+  function sendBg(msg) {
+    return new Promise((resolve) => {
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage(msg, (resp) => {
+          if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+          else resolve(resp || { ok: false });
+        });
+      } else {
+        resolve({ ok: false, error: "Runtime unavailable" });
+      }
+    });
   }
-}
 
-document.getElementById("btn-summon-panel").addEventListener("click", async () => {
-  showStatus("Injecting & opening BM Verify panel on Meta tab…");
-  const res = await chrome.runtime.sendMessage({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
-  if (res && res.ok) {
-    showStatus("BM Verify Autofill panel is now open on your Meta tab!", "ok");
-  } else if (res && res.not_meta_tab) {
-    showStatus(res.error, "warn");
-    chrome.tabs.create({ url: STAGE2_URL });
-  } else {
-    showStatus((res && res.error) || "Could not inject panel.", "warn");
+  function showMsg(text, ok = true) {
+    const el = $("popup-msg");
+    el.textContent = text;
+    el.className = "msg " + (ok ? "ok" : "err");
   }
-});
 
-document.getElementById("btn-autofill-now").addEventListener("click", async () => {
-  showStatus("Injecting assistant & filling visible Meta inputs…");
-  const res = await chrome.runtime.sendMessage({ type: "TRIGGER_AUTOFILL_ACTIVE_TAB" });
-  if (res && res.guardrail_stopped) {
-    showStatus(res.message, "warn");
-  } else if (res && res.ok) {
-    showStatus(res.message || "Autofill complete.", "ok");
-  } else if (res && res.not_meta_tab) {
-    showStatus(res.error, "warn");
-  } else {
-    showStatus((res && res.error) || "Could not run autofill.", "warn");
+  async function refresh() {
+    const [profRes, tabRes] = await Promise.all([
+      sendBg({ type: "GET_PROFILE_STATE" }),
+      sendBg({ type: "GET_META_TAB_STATUS" }),
+    ]);
+
+    const state = profRes && profRes.ok ? profRes.state : null;
+    const fields = (state && state.fields) || {};
+    const biz = fields.business_name && fields.business_name.value;
+    const reg = fields.udyam_registration_number && fields.udyam_registration_number.value;
+    const city = fields.city_district && fields.city_district.value;
+    const st = fields.state && fields.state.value;
+    const web = fields.website && fields.website.value;
+    const hasPdf = Boolean(state && state.original_pdf && state.original_pdf.filename);
+    const isDemo = Boolean(state && state.mode === "demo");
+
+    if (isDemo) {
+      $("p-name").textContent = "Demo Sample Loaded";
+      $("p-meta").textContent = "Upload your real Udyam PDF before automating Meta.";
+      $("p-pill").textContent = "Demo";
+      $("p-pill").className = "pill pill-err";
+    } else if (biz || reg) {
+      $("p-name").textContent = biz || "(Business name missing)";
+      const loc = [city, st].filter(Boolean).join(", ");
+      $("p-meta").textContent = [reg, loc].filter(Boolean).join(" · ") || "Extracted from Udyam PDF";
+      if (hasPdf && biz && reg && city && st && web) {
+        $("p-pill").textContent = "Ready";
+        $("p-pill").className = "pill pill-ok";
+      } else {
+        $("p-pill").textContent = "Check Details";
+        $("p-pill").className = "pill pill-warn";
+      }
+    } else {
+      $("p-name").textContent = "No Udyam PDF Loaded";
+      $("p-meta").textContent = "Open Pro Dashboard & drop your Udyam PDF.";
+      $("p-pill").textContent = "Setup";
+      $("p-pill").className = "pill pill-warn";
+    }
+
+    const s1Done = Boolean(state && state.workflow_progress && state.workflow_progress.stage1_business_info_saved);
+    $("stage-prog").textContent = s1Done ? "✓ Stage 1 Saved" : "Stage 1 → 2";
+
+    if (tabRes && tabRes.ok && tabRes.hasMetaTab) {
+      $("tab-dot").style.background = "#10b981";
+      $("tab-text").textContent = "Meta Business Suite tab open";
+    } else {
+      $("tab-dot").style.background = "#94a3b8";
+      $("tab-text").textContent = "Meta tab will open automatically";
+    }
+
+    $("btn-open-dash").textContent =
+      biz && !isDemo ? "📊 Open Pro Dashboard & Edit Details" : "🚀 Open Pro Dashboard & Upload PDF";
   }
-});
 
-document.getElementById("btn-stage1").addEventListener("click", () => {
-  chrome.tabs.create({ url: STAGE1_URL });
-});
+  $("btn-open-dash").addEventListener("click", () => {
+    sendBg({ type: "OPEN_FULL_TAB" });
+    window.close();
+  });
 
-document.getElementById("btn-stage2").addEventListener("click", () => {
-  chrome.tabs.create({ url: STAGE2_URL });
-});
+  $("btn-full-auto").addEventListener("click", async () => {
+    const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
+    if (r && r.ok) showMsg("⚡ Auto-Pilot launched on Meta Business Suite!", true);
+    else showMsg((r && r.error) || "Failed to launch Auto-Pilot.", false);
+  });
 
-document.getElementById("btn-attach-pdf").addEventListener("click", async () => {
-  showStatus("Attaching original Udyam PDF on active Meta tab…");
-  const res = await chrome.runtime.sendMessage({ type: "TRIGGER_ATTACH_PDF_ACTIVE_TAB" });
-  if (res && res.attached) {
-    showStatus(res.reason, "ok");
-  } else {
-    showStatus((res && res.reason) || (res && res.error) || "Open BM Verify Document Upload first.", "warn");
-  }
-});
+  $("btn-stage1").addEventListener("click", async () => {
+    const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage1", openFreshPage: true });
+    if (r && r.ok) showMsg("▶ Stage 1 (Business Info) launched!", true);
+    else showMsg((r && r.error) || "Could not launch Stage 1.", false);
+  });
 
-document.getElementById("btn-open-workspace").addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "OPEN_FULL_TAB" });
-});
+  $("btn-stage2").addEventListener("click", async () => {
+    const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
+    if (r && r.ok) showMsg("▶ Stage 2 (BM Verify Security Centre) launched!", true);
+    else showMsg((r && r.error) || "Could not launch Stage 2.", false);
+  });
 
-init();
+  $("btn-hud").addEventListener("click", async () => {
+    const r = await sendBg({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
+    if (r && r.ok) showMsg(r.message || "🛡️ Auto-Pilot HUD opened on Meta!", true);
+    else showMsg((r && r.error) || "Could not open HUD.", false);
+  });
+
+  $("btn-attach-pdf").addEventListener("click", async () => {
+    const r = await sendBg({ type: "TRIGGER_ATTACH_PDF_ACTIVE_TAB" });
+    if (r && r.attached) showMsg("✓ Attached original Udyam PDF to Meta!", true);
+    else showMsg((r && r.reason) || (r && r.error) || "Open Meta Upload Documents screen first.", false);
+  });
+
+  refresh();
+})();
