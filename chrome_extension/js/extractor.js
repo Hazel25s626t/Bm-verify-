@@ -1,28 +1,31 @@
 /**
- * 100% Client-Side, Read-Only Udyam / MSME Certificate PDF Extractor (v2.0.0).
+ * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.1.0).
  *
- * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) and
- * Web Crypto API SHA-256. Supports official 2025/2026 udyamregistration.gov.in
- * certificates (including 'OFFICAL ADDRESS OF ENTERPRISE' table layout,
- * multi-line centered labels, bilingual Hindi/English labels, NIC codes,
- * DIC, MSME-DFO/DI, and classification tables). Never modifies the original PDF
- * and never fabricates missing information.
+ * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) with
+ * automatic main-thread fallback for strict Brave/Chrome MV3 CSPs, plus optional
+ * local Flask server fallback when running inside Live Preview (/).
+ * Supports official 2022-2026 udyamregistration.gov.in certificates (exact match
+ * to Print _ Udyam Registration Certificate PDFs, multi-line labels, Hindi/English
+ * bilingual layouts, older 2020-2022 Udyam formats, GST REG-06 / Trade License PDFs,
+ * and scanned/image-only detection with paste-text recovery).
+ *
+ * Never modifies the original PDF and never fabricates missing details.
  */
 
-import { extractExplicitStateFromText, getUdyamStateHint } from "./india_geo.js";
+import { extractExplicitStateFromText, getUdyamStateHint, normalizeStateLookup } from "./india_geo.js";
 
-const DEVANAGARI_RE = /[ऀ-ॿ।॥]+/g;
+const DEVANAGARI_RE = /[\u0900-\u097F।॥]+/g;
 const BULLET_PREFIX_RE = /^\s*(?:\d{1,2}\s*[.)\-:]\s*|[•●▪■\-–—]\s*)+/;
 
 const BOILERPLATE_PATTERNS = [
   /^government\s+of\s+india$/i,
   /^ministry\s+of\s+micro,?\s+small\s+and\s+medium\s+enterprises$/i,
+  /^\(?msme\)?$/i,
   /^udyam\s+registration\s+certificate$/i,
   /^certificate\s+of\s+registration$/i,
   /^msme\s+registration\s+certificate$/i,
   /^udyam\s+registration\s+number$/i,
-  /^offical\s+address\s+of\s+enterprise$/i,
-  /^official\s+address\s+of\s+enterprise$/i,
+  /^off?icial\s+address\s+of\s+(?:the\s+)?enterprise$/i,
   /^for\s+availing\s+benefit/i,
   /^for\s+availing\s+beneft/i,
   /^in\s+case\s+of\s+graduation/i,
@@ -30,13 +33,47 @@ const BOILERPLATE_PATTERNS = [
   /^date\s+of\s+printing\b/i,
   /^helpdesk\b/i,
   /^www\.udyamregistration\.gov\.in$/i,
+  /^udyam\s+registration$/i,
+  /^number$/i,
+  /^enterprise$/i,
+  /^entrepreneur$/i,
+  /^incorporation$/i,
+  /^\/\s*registration\s+of$/i,
+  /^production\/?\s*business$/i,
+  /^of$/i,
+  /^of\s+enterprise$/i,
+  /^of\s+udyam$/i,
+  /^classification\s+code\(s\)$/i,
+  /^national\s+industry$/i,
+  /^nic$/i,
+  /^sno\.?$/i,
+  /^s\.?\s*no\.?$/i,
+  /^classification\s+year$/i,
+  /^classification\s+date$/i,
+  /^enterprise\s+type$/i,
+  /^activity$/i,
+  /^name\s+of\s+unit\(s\)$/i,
+  /^name\s+of$/i,
+  /^premises\/?$/i,
+  /^building$/i,
+  /^flat\/?\s*door\/?\s*block$/i,
+  /^no\.?$/i,
+  /^registration$/i,
+  /^centre:?$/i,
+  /^centre$/i,
+  /^2\.\s*msme-?dfo:?$/i,
 ];
 
 const FIELD_HEADER_TOKENS = [
   "udyam\\s+registration\\s+number",
+  "udyam\\s+registration",
   "udyam\\s+no\\.?",
+  "udyam\\s+number",
   "name\\s+of\\s+(?:the\\s+)?enterprise",
   "enterprise\\s+name",
+  "legal\\s+name\\s+of\\s+(?:the\\s+)?business",
+  "legal\\s+name",
+  "trade\\s+name",
   "business\\s+name",
   "name\\s+of\\s+(?:the\\s+)?unit(?:\\(s\\)|s)?",
   "name\\s+of\\s+(?:proprietor|proprietary\\s+concern|owner|entrepreneur|applicant|promoter|partner(?:s)?|karta|director)",
@@ -44,30 +81,44 @@ const FIELD_HEADER_TOKENS = [
   "owner(?:'s)?\\s+name",
   "applicant(?:'s)?\\s+name",
   "off?icial\\s+address(?:\\s+of\\s+(?:the\\s+)?enterprise)?",
+  "principal\\s+place\\s+of\\s+business",
   "address\\s+of\\s+(?:the\\s+)?enterprise",
   "business\\s+address",
   "registered\\s+office\\s+address",
   "office\\s+address",
-  "flat\\s*/?\\s*door\\s*/?\\s*block\\s*no\\.?",
-  "flat\\s*/?\\s*block\\s*no\\.?",
-  "name\\s+of\\s+premises",
+  "flat\\s*/?\\s*door\\s*/?\\s*block(?:\\s*no\\.?)?",
+  "flat\\s*/?\\s*block(?:\\s*no\\.?)?",
+  "house\\s*no\\.?",
+  "door\\s*no\\.?",
+  "building\\s*no\\.?",
+  "name\\s+of\\s+premises(?:\\s*/?\\s*building)?",
+  "premises(?:\\s*/?\\s*building)?",
   "road\\s*/?\\s*street\\s*/?\\s*lane",
+  "street(?:\\s+address)?",
+  "address\\s*line\\s*[12]",
   "village\\s*/?\\s*town",
+  "locality",
   "city(?:\\s*/\\s*district)?",
-  "district",
-  "state",
+  "district(?!\\s+industries)",
+  "\\bblock\\b",
+  "state(?:\\s*/\\s*province)?",
   "pin\\s*code",
-  "pin\\b",
+  "postal\\s*code",
+  "\\bpin\\b",
   "mobile(?:\\s*(?:no\\.?|number))?",
+  "mob\\.?\\s*(?:no\\.?|number)?",
   "phone(?:\\s*(?:no\\.?|number))?",
   "contact\\s*(?:no\\.?|number)?",
   "telephone",
   "e-?mail(?:\\s*(?:id|address))?",
-  "website",
+  "website(?:\\s+url)?",
+  "official\\s+website",
   "type\\s+of\\s+enterprise",
   "enterprise\\s+type",
   "enterprise\\s+classification",
   "constitution(?:\\s+of\\s+(?:the\\s+)?enterprise)?",
+  "type\\s+of\\s+organi[sz]ation",
+  "ownership\\s+type",
   "social\\s+category",
   "date\\s+of\\s+incorporation",
   "date\\s+of\\s+commencement",
@@ -75,18 +126,22 @@ const FIELD_HEADER_TOKENS = [
   "udyam\\s+registration\\s+date",
   "date\\s+of\\s+registration",
   "major\\s+activity",
+  "main\\s+activity",
   "business\\s+activity",
   "nature\\s+of\\s+business",
   "national\\s+industry",
   "nic\\s*2\\s*digit",
   "nic\\s*4\\s*digit",
   "nic\\s*5\\s*digit",
-  "dic\\b",
+  "gstin",
+  "\\bdic\\b",
   "district\\s+industries\\s+centre",
   "msme-?\\s*d[i|f][o|]?\\b",
   "investing\\s+agency",
   "date\\s+of\\s+certification",
   "date\\s+of\\s+printing",
+  "date\\s+of\\s+issue",
+  "date\\s+of\\s+liability",
   "gender",
   "number\\s+of\\s+persons?\\s+employed",
   "enterprises?\\s+type",
@@ -95,6 +150,7 @@ const FIELD_HEADER_TOKENS = [
 ];
 
 const UDYAM_NUMBER_RE = /\bUDYAM\s*[-/]\s*([A-Z]{2})\s*[-/]\s*(\d{2})\s*[-/]\s*(\d{7})\b/i;
+const GSTIN_RE = /\b(\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b/;
 
 let pdfjsLibPromise = null;
 
@@ -104,13 +160,23 @@ async function getPdfJs() {
       const pdfjs = await import("../vendor/pdf.min.mjs");
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
         pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdf.worker.min.mjs");
-      } else {
+      } else if (typeof import.meta !== "undefined" && import.meta.url) {
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
       }
       return pdfjs;
     })();
   }
   return pdfjsLibPromise;
+}
+
+export function arrayBufferToBase64(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
 }
 
 export async function computeSha256(arrayBuffer) {
@@ -122,7 +188,7 @@ export async function computeSha256(arrayBuffer) {
 
 function stripDevanagari(text) {
   const str = String(text || "");
-  if (!/[ऀ-ॿ।॥]/.test(str)) {
+  if (!/[\u0900-\u097F।॥]/.test(str)) {
     return str.replace(/\s{2,}/g, " ").replace(/^[ \t:|\-]+|[ \t:|\-]+$/g, "");
   }
   let cleaned = str.replace(DEVANAGARI_RE, " ");
@@ -131,7 +197,7 @@ function stripDevanagari(text) {
 }
 
 function cleanLine(line) {
-  return String(line || "").replace(/ |​|﻿/g, "").replace(/[ \t]+/g, " ").trim();
+  return String(line || "").replace(/\u00A0|\u200B|\uFEFF/g, " ").replace(/[ \t]+/g, " ").trim();
 }
 
 function isBoilerplate(text) {
@@ -163,6 +229,17 @@ function normalizeUdyamNumber(raw) {
   return `UDYAM-${m[1].toUpperCase()}-${m[2]}-${m[3]}`;
 }
 
+/**
+ * Extract a value by label, cleanly handling:
+ *  - Inline "Label: Value"
+ *  - Wide-space "Label   Value" / "Label | Value"
+ *  - Split multi-line headers like:
+ *      "Flat/Door/Block"
+ *      "No."
+ *      "MISHRPUR"
+ *      "CHAURAHA"
+ *  - Bilingual Hindi + English on same or adjacent lines
+ */
 function extractLabeledValue(lines, labelPatterns, opts = {}) {
   const allowMultiline = Boolean(opts.allowMultiline);
   const maxLines = opts.maxLines || 3;
@@ -184,10 +261,14 @@ function extractLabeledValue(lines, labelPatterns, opts = {}) {
 
     if (standaloneRe.test(engLine)) {
       const collected = [];
-      for (let j = i + 1; j < Math.min(lines.length, i + 1 + maxLines); j++) {
+      for (let j = i + 1; j < Math.min(lines.length, i + 1 + maxLines + 2); j++) {
         const nextEng = stripDevanagari(lines[j]);
         if (!nextEng) {
           if (collected.length) break;
+          continue;
+        }
+        // Skip split label continuation lines like "No." right after "Flat/Door/Block", or "Building" right after "Name of Premises/"
+        if (!collected.length && /^(?:no\.?|building|name|\(s\)|centre:?)$/i.test(nextEng)) {
           continue;
         }
         if (isBoilerplate(nextEng)) continue;
@@ -197,32 +278,64 @@ function extractLabeledValue(lines, labelPatterns, opts = {}) {
         if (/^\[For\s+availing/i.test(cleaned)) break;
         collected.push(cleaned);
         if (!allowMultiline) break;
+        if (collected.length >= maxLines) break;
         if (/\b[1-9]\d{5}\b/.test(cleaned)) break;
       }
       if (collected.length) {
-        return allowMultiline ? collected.join(", ") : collected[0];
+        return allowMultiline ? collected.join(" ") : collected[0];
       }
     }
 
-    // Wide-space same-line value (official Udyam PDF: "NAME OF ENTERPRISE    A J TRADERS",
-    // "MAJOR ACTIVITY | TRADING [For availing...]", "Mobile 9305314868 Email: ...")
     if (!new RegExp(`^(?:${combined})\\s*$`, "i").test(engLine)) {
       const mWs = engLine.match(new RegExp(`^\\s*(?:\\d{1,2}\\s*[.)\\-:]\\s*)?(?:${combined})\\s+(.+)$`, "i"));
       if (mWs) {
         let rawCand = mWs[1];
-        // Stop if another column label follows on the same row (e.g., "Mobile 9305314868 Email: ...")
         if (!opts.allowMultiline && !/e-?mail/i.test(combined) && !/district/i.test(combined)) {
-          rawCand = rawCand.split(/\s+(?:E-?mail\s*:|Block\b|District\b|City\b)/i)[0];
+          rawCand = rawCand.split(/\s+(?:E-?mail\s*:|Block\b|District\b|City\b|State\b|Pin\b)/i)[0];
         }
         const cand = cleanExtractedValue(rawCand);
         if (
-          cand
-          && !isBoilerplate(cand)
-          && !/^\[For\s+availing/i.test(cand)
-          && !/^(?:of\s+enterprise|of\s+the\s+enterprise|\*)$/i.test(cand)
-          && !looksLikeFieldHeader(cand)
+          cand &&
+          !isBoilerplate(cand) &&
+          !/^\[For\s+availing/i.test(cand) &&
+          !/^(?:of\s+enterprise|of\s+the\s+enterprise|no\.?|\*)$/i.test(cand) &&
+          !looksLikeFieldHeader(cand)
         ) {
+          if (allowMultiline) {
+            const parts = [cand];
+            for (let j = i + 1; j < Math.min(lines.length, i + maxLines); j++) {
+              const nxt = stripDevanagari(lines[j]);
+              if (!nxt || isBoilerplate(nxt) || looksLikeFieldHeader(nxt)) break;
+              parts.push(cleanExtractedValue(nxt));
+            }
+            return parts.join(" ");
+          }
           return cand;
+        }
+      }
+    }
+  }
+  return "";
+}
+
+/**
+ * Hindi-label fallback extractor for bilingual / Hindi-first Udyam certificates.
+ */
+function extractHindiLabeled(lines, hindiLabelRe) {
+  for (let i = 0; i < lines.length; i++) {
+    const ln = cleanLine(lines[i]);
+    if (!ln) continue;
+    if (hindiLabelRe.test(ln)) {
+      // First try English remainder on same line
+      const sameLine = stripDevanagari(ln.replace(hindiLabelRe, ""));
+      if (sameLine && sameLine.length >= 3 && !isBoilerplate(sameLine) && !looksLikeFieldHeader(sameLine)) {
+        return cleanExtractedValue(sameLine);
+      }
+      // Otherwise check next 1-2 lines for clean English/value text
+      for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
+        const cand = stripDevanagari(lines[j]);
+        if (cand && cand.length >= 3 && !isBoilerplate(cand) && !looksLikeFieldHeader(cand)) {
+          return cleanExtractedValue(cand);
         }
       }
     }
@@ -234,31 +347,33 @@ function parseAddressFields(lines) {
   const structured = {
     flat_block: extractLabeledValue(lines, [
       "flat\\s*/?\\s*door\\s*/?\\s*block\\s*no\\.?",
+      "flat\\s*/?\\s*door\\s*/?\\s*block",
       "flat\\s*/?\\s*block\\s*no\\.?",
+      "flat\\s*/?\\s*block",
       "house\\s*no\\.?",
       "door\\s*no\\.?",
       "building\\s*no\\.?",
-    ], { allowMultiline: true, maxLines: 2 }),
+    ], { allowMultiline: true, maxLines: 3 }),
     premises: extractLabeledValue(lines, [
       "name\\s+of\\s+premises(?:\\s*/?\\s*building)?",
       "premises\\s*/?\\s*building",
       "building\\s*name",
-    ]),
-    village_town: extractLabeledValue(lines, ["village\\s*/?\\s*town", "locality", "area"]),
-    block_name: extractLabeledValue(lines, ["\\bblock\\b"]),
+    ], { allowMultiline: true, maxLines: 2 }),
+    village_town: extractLabeledValue(lines, ["village\\s*/?\\s*town", "locality", "area"], { allowMultiline: true, maxLines: 2 }),
+    block_name: extractLabeledValue(lines, ["\\bblock\\b"], { allowMultiline: true, maxLines: 2 }),
     road_street: extractLabeledValue(lines, [
       "road\\s*/?\\s*street\\s*/?\\s*lane",
       "street(?:\\s+address)?",
       "address\\s*line\\s*1",
       "address\\s*line\\s*2",
-    ], { allowMultiline: true, maxLines: 2 }),
-    city: extractLabeledValue(lines, ["city\\s*/\\s*district", "city(?:\\s+name)?"]),
-    district: extractLabeledValue(lines, ["district(?!\\s+industries)(?:\\s+name)?"]),
-    state: extractLabeledValue(lines, ["state(?:\\s+name)?", "state\\s*/\\s*province\\s*/\\s*region"]),
-    pin_code: extractLabeledValue(lines, ["pin\\s*code", "postal\\s*code", "\\bpin\\b"]),
+    ], { allowMultiline: true, maxLines: 3 }),
+    city: extractLabeledValue(lines, ["city\\s*/\\s*district", "city(?:\\s+name)?"], { allowMultiline: false, maxLines: 1 }),
+    district: extractLabeledValue(lines, ["district(?!\\s+industries)(?:\\s+name)?"], { allowMultiline: false, maxLines: 1 }),
+    state: extractLabeledValue(lines, ["state(?:\\s+name)?", "state\\s*/\\s*province\\s*/\\s*region"], { allowMultiline: true, maxLines: 2 }),
+    pin_code: extractLabeledValue(lines, ["pin\\s*code", "postal\\s*code", "\\bpin\\b"], { allowMultiline: false, maxLines: 1 }),
   };
 
-  // Clean numeric PIN code (also handle mid-row ', Pin 226026' and 'District LUCKNOW , Pin 226026')
+  // Clean numeric PIN code (also handle mid-row ', Pin 226026' and 'LUCKNOW , Pin 226026')
   if (structured.pin_code) {
     const pm = structured.pin_code.match(/\b([1-9]\d{5})\b/);
     structured.pin_code = pm ? pm[1] : "";
@@ -270,6 +385,15 @@ function parseAddressFields(lines) {
         structured.pin_code = pm[1];
         break;
       }
+    }
+  }
+  if (!structured.pin_code) {
+    // Fallback: find a 6-digit PIN inside address section (NOT dates like 2021/2026 and NOT mobile 9305314868)
+    const addrStart = lines.findIndex((l) => /address\s+of\s+(?:the\s+)?enterprise|principal\s+place\s+of\s+business|registered\s+office/i.test(stripDevanagari(l)));
+    if (addrStart >= 0) {
+      const slice = lines.slice(addrStart, addrStart + 28).map(stripDevanagari).join("\n");
+      const mPin = slice.match(/\b([1-9]\d{5})\b/);
+      if (mPin) structured.pin_code = mPin[1];
     }
   }
   if (!structured.district) {
@@ -292,21 +416,23 @@ function parseAddressFields(lines) {
     structured.district = cleanExtractedValue(structured.district.replace(/,?\s*\bPin\b.*$/i, ""));
   }
 
-  // Clean state if District leaked onto same line OR split across lines ("UTTAR\nState ... District ...\nPRADESH")
+  // Clean state if District leaked onto same line OR split across lines ("State\nUTTAR\nPRADESH")
   if (structured.state !== undefined) {
     let stRaw = (structured.state || "").split(/\bDistrict\b|\bPin\b/i)[0].trim();
-    // First check if a clean full state name appears directly anywhere on a State line
-    const fullStateMatch = lines.join("\n").match(/\bState[\s:\t|-]+(UTTAR\s+PRADESH|MADHYA\s+PRADESH|ANDHRA\s+PRADESH|ARUNACHAL\s+PRADESH|HIMACHAL\s+PRADESH|JAMMU\s+AND\s+KASHMIR)\b/i);
+    const joinedLines = lines.map(stripDevanagari).join("\n");
+    const fullStateMatch = joinedLines.match(
+      /\bState[\s:\t|-]+(UTTAR\s+PRADESH|MADHYA\s+PRADESH|ANDHRA\s+PRADESH|ARUNACHAL\s+PRADESH|HIMACHAL\s+PRADESH|JAMMU\s+AND\s+KASHMIR)\b/i
+    );
     if (fullStateMatch) {
       stRaw = fullStateMatch[1];
     } else {
-      const stIdx = lines.findIndex((l) => /^\s*State\b/i.test(l));
+      const stIdx = lines.findIndex((l) => /^\s*State\b/i.test(stripDevanagari(l)));
       if (stIdx >= 0) {
         const prevTok = stIdx > 0 ? cleanExtractedValue(stripDevanagari(lines[stIdx - 1])) : "";
         const nextTok = stIdx + 1 < lines.length ? cleanExtractedValue(stripDevanagari(lines[stIdx + 1]).split(/\bDistrict\b|\bPin\b/i)[0]) : "";
-        if (!stRaw && /^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)$/i.test(prevTok) && nextTok) {
+        if (!stRaw && /^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)$/i.test(prevTok) && nextTok && !looksLikeFieldHeader(nextTok)) {
           stRaw = nextTok.toUpperCase().startsWith(prevTok.toUpperCase()) ? nextTok : `${prevTok} ${nextTok}`;
-        } else if (/^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)\b/i.test(stRaw) && !/PRADESH|BHARAT|KASHMIR/i.test(stRaw) && nextTok) {
+        } else if (/^(UTTAR|MADHYA|ANDHRA|ARUNACHAL|HIMACHAL|JAMMU|DADRA|DAMAN)\b/i.test(stRaw) && !/PRADESH|BHARAT|KASHMIR/i.test(stRaw) && nextTok && !looksLikeFieldHeader(nextTok)) {
           stRaw = nextTok.toUpperCase().startsWith(stRaw.toUpperCase()) ? nextTok : `${stRaw} ${nextTok}`;
         }
       }
@@ -314,7 +440,6 @@ function parseAddressFields(lines) {
     structured.state = cleanExtractedValue(stRaw);
   }
 
-  // Clean city if District leaked; also check mid-line 'City LUCKNOW' inside multi-column rows
   let explicitCity = structured.city;
   if (!explicitCity) {
     for (const ln of lines) {
@@ -334,11 +459,11 @@ function parseAddressFields(lines) {
   }
 
   const hasStructured = Boolean(
-    structured.flat_block
-    || structured.premises
-    || structured.village_town
-    || structured.road_street
-    || city
+    structured.flat_block ||
+    structured.premises ||
+    structured.village_town ||
+    structured.road_street ||
+    city
   );
 
   let fullAddress = "";
@@ -347,6 +472,7 @@ function parseAddressFields(lines) {
       lines,
       [
         "off?icial\\s+address\\s+of\\s+(?:the\\s+)?enterprise",
+        "principal\\s+place\\s+of\\s+business",
         "address\\s+of\\s+(?:the\\s+)?enterprise",
         "registered\\s+office\\s+address",
         "off?icial\\s+address",
@@ -354,7 +480,7 @@ function parseAddressFields(lines) {
         "enterprise\\s+address",
         "address",
       ],
-      { allowMultiline: true, maxLines: 4 }
+      { allowMultiline: true, maxLines: 5 }
     );
   }
 
@@ -364,14 +490,34 @@ function parseAddressFields(lines) {
     if (pm) pin = pm[1];
   }
 
-  let state = structured.state ? cleanExtractedValue(structured.state) : (extractExplicitStateFromText(fullAddress) || "");
-  if (state && state.toLowerCase() === "india") state = "";
+  let state = "";
+  if (structured.state) {
+    const normSt = normalizeStateLookup(structured.state);
+    state = (normSt || (structured.state.toLowerCase() !== "india" ? cleanExtractedValue(structured.state) : "")).toUpperCase();
+  }
+  if (!state && fullAddress) {
+    const found = extractExplicitStateFromText(fullAddress);
+    if (found && found.toLowerCase() !== "india") {
+      state = (normalizeStateLookup(found) || found).toUpperCase();
+    }
+  }
+  if (!state) {
+    // Check lines near address section for any explicit Indian state (never India itself!)
+    const addrStart = lines.findIndex((l) => /address\s+of\s+(?:the\s+)?enterprise|principal\s+place\s+of\s+business|registered\s+office/i.test(stripDevanagari(l)));
+    if (addrStart >= 0) {
+      const addrSlice = lines.slice(addrStart, addrStart + 26).map(stripDevanagari).join("\n");
+      const found = extractExplicitStateFromText(addrSlice);
+      if (found && found.toLowerCase() !== "india") {
+        state = (normalizeStateLookup(found) || found).toUpperCase();
+      }
+    }
+  }
 
   if (!city && fullAddress) {
     let addrNoPin = fullAddress;
-    if (pin) addrNoPin = addrNoPin.replace(new RegExp(`[\\-–—,\\s]*\\b${escapeRegex(pin)}\\b`), "").replace(/^[ ,\-]+|[ ,\-]+$/g, "");
+    if (pin) addrNoPin = addrNoPin.replace(new RegExp(`[\\-–—,:\\s]*\\b${escapeRegex(pin)}\\b`), "").replace(/^[ ,\-]+|[ ,\-]+$/g, "");
     if (state) {
-      const stateRe = new RegExp(`,\\s*${escapeRegex(state)}\\s*$`, "i");
+      const stateRe = new RegExp(`,?\\s*${escapeRegex(state)}\\s*$`, "i");
       const mState = addrNoPin.match(stateRe);
       if (mState) {
         const beforeState = addrNoPin.slice(0, mState.index).replace(/^[ ,\-]+|[ ,\-]+$/g, "");
@@ -393,13 +539,13 @@ function parseAddressFields(lines) {
     structured.road_street,
   ]
     .map((p) => cleanExtractedValue(p))
-    .filter((p) => p && !/^(nil|na|n\/a)$/i.test(p))
+    .filter((p) => p && !/^(nil|na|n\/a|no\.?)$/i.test(p))
     .filter((p, idx, arr) => idx === 0 || p.toLowerCase() !== arr[idx - 1].toLowerCase());
 
   let addressLine = streetParts.join(", ");
   if (!addressLine && fullAddress) {
     let rem = fullAddress;
-    if (pin) rem = rem.replace(new RegExp(`[\\-–—,\\s]*\\b${escapeRegex(pin)}\\b`), "").replace(/^[ ,\-]+|[ ,\-]+$/g, "");
+    if (pin) rem = rem.replace(new RegExp(`[\\-–—,:\\s]*\\b${escapeRegex(pin)}\\b`), "").replace(/^[ ,\-]+|[ ,\-]+$/g, "");
     if (state) rem = rem.replace(new RegExp(`,?\\s*${escapeRegex(state)}\\s*$`, "i"), "").replace(/^[ ,\-]+|[ ,\-]+$/g, "");
     if (city && rem.toLowerCase().endsWith(city.toLowerCase())) {
       rem = rem.slice(0, rem.length - city.length).replace(/^[ ,\-]+|[ ,\-]+$/g, "");
@@ -424,31 +570,235 @@ function parseAddressFields(lines) {
   };
 }
 
+/**
+ * Parse full NIC 5-digit activity without truncating multi-line descriptions!
+ */
+function extractNic5AndActivity(lines, flat) {
+  let nic5Final = "";
+  let majorFromTable = "";
+
+  for (let idx = 0; idx < lines.length; idx++) {
+    const s = stripDevanagari(lines[idx]);
+    const m5 = s.match(/\b(\d{5})\s*-\s*(.+)$/);
+    if (m5) {
+      const code5 = m5[1];
+      const buf = [`${code5} - ${cleanExtractedValue(m5[2])}`];
+      for (let j = idx + 1; j < Math.min(lines.length, idx + 6); j++) {
+        const nxt = stripDevanagari(lines[j]);
+        if (!nxt || looksLikeFieldHeader(nxt) || isBoilerplate(nxt) || /\b\d{4,5}\s*-/.test(nxt)) break;
+        const mTr = nxt.match(/\b(Trading|Manufacturing|Services)\s*$/i);
+        if (mTr) {
+          const before = nxt.slice(0, mTr.index).trim();
+          if (before) buf.push(cleanExtractedValue(before));
+          if (!majorFromTable) majorFromTable = mTr[1];
+          break;
+        }
+        if (/^(Trading|Manufacturing|Services)$/i.test(nxt)) {
+          if (!majorFromTable) majorFromTable = nxt;
+          break;
+        }
+        if (/^except\s+of\s+motor/i.test(nxt)) break;
+        buf.push(cleanExtractedValue(nxt));
+      }
+      nic5Final = cleanExtractedValue(buf.join(" "));
+      break;
+    }
+  }
+
+  if (!majorFromTable) {
+    const mFlat = flat.match(/\b\d{5}\s*-\s*[^|]+?\s+(Trading|Manufacturing|Services)\b/i);
+    if (mFlat) majorFromTable = mFlat[1];
+  }
+
+  return { nic5Final, majorFromTable };
+}
+
+/**
+ * Column-aware reader for the official Udyam certificate table layout.
+ * Uses PDF.js glyph x/y positions so multi-line cells (e.g. Flat/Door/Block
+ * "MISHRPUR CHAURAHA", wrapped NIC 5-digit "47990 - Other retail sale not in
+ * stores, stalls or markets") are reassembled exactly as printed.
+ * Returns only fields it could read with confidence; {} when layout not found.
+ */
+export function parseUdyamLayout(pagesItems) {
+  const out = {};
+  const pages = Array.isArray(pagesItems) ? pagesItems : [];
+  if (!pages.length) return out;
+  const items = (pages[0] || []).map((it) => ({ x: it.x, y: it.y, s: String(it.s || "").trim() })).filter((it) => it.s);
+
+  const findOne = (re) => items.find((it) => re.test(it.s));
+  const flatAnchor = findOne(/^Flat\/Door\/Block$/i);
+  if (!flatAnchor) return out;
+  const L = flatAnchor.x; // left label column
+  const colLeftVal = [L + 70, L + 135];
+  const colRightLabel = [L + 130, L + 190];
+  const colRightVal = [L + 185, L + 300];
+  const inX = (x, [a, b]) => x >= a && x < b;
+
+  // Read a value cell for one label anchor: value items in column whose y is inside
+  // the band between this label and its neighbours (midpoints), sorted top->bottom.
+  const readBands = (anchors, valCol, yMin, yMax) => {
+    const sorted = anchors.slice().sort((a, b) => b.y - a.y);
+    const res = {};
+    sorted.forEach((a, i) => {
+      const above = i > 0 ? (sorted[i - 1].y + a.y) / 2 : a.y + 9;
+      const below = i < sorted.length - 1 ? (a.y + sorted[i + 1].y) / 2 : yMin - 1;
+      const vals = items
+        .filter((it) => inX(it.x, valCol) && it.y <= Math.min(above, yMax) && it.y > below && it.y >= yMin)
+        .sort((p, q) => q.y - p.y || p.x - q.x)
+        .map((it) => it.s);
+      res[a.key] = vals.join(" ").replace(/\s{2,}/g, " ").trim();
+    });
+    return res;
+  };
+
+  const leftLabelRe = [
+    [/^Flat\/Door\/Block/i, "flat"],
+    [/^Village\/Town/i, "village"],
+    [/^Road\/Street\/Lane/i, "road"],
+    [/^State$/i, "state"],
+    [/^Mobile$/i, "mobile"],
+  ];
+  const rightLabelRe = [
+    [/^Name\s+of$/i, "premises"],
+    [/^Block$/i, "block"],
+    [/^City$/i, "city"],
+    [/^District$/i, "district"],
+    [/^Email:?$/i, "email"],
+  ];
+  const yTop = flatAnchor.y + 12;
+  const yBottom = 150;
+  const leftAnchors = [];
+  for (const [re, key] of leftLabelRe) {
+    const it = items.find((x) => inX(x.x, [L - 3, L + 30]) && re.test(x.s) && x.y <= yTop && x.y >= yBottom);
+    if (it) leftAnchors.push({ key, y: it.y });
+  }
+  const rightAnchors = [];
+  const rightX = items.find((x) => /^Name\s+of$/i.test(x.s) && inX(x.x, colRightLabel) && x.y <= yTop && x.y >= yBottom);
+  if (rightX) rightAnchors.push({ key: "premises", y: rightX.y });
+  for (const [re, key] of rightLabelRe.slice(1)) {
+    const it = items.find((x) => inX(x.x, colRightLabel) && re.test(x.s) && x.y <= yTop && x.y >= yBottom);
+    if (it) rightAnchors.push({ key, y: it.y });
+  }
+  // Need the Flat anchor too (its band starts at the top of the address block)
+  leftAnchors.push({ key: "flat", y: flatAnchor.y });
+
+  const lv = readBands(leftAnchors, colLeftVal, yBottom, yTop + 2);
+  const rv = readBands(rightAnchors, colRightVal, yBottom, yTop + 2);
+  const val = { ...lv, ...rv };
+
+  const cleanCell = (s) => String(s || "").replace(/\s*,\s*$/, "").trim();
+  const flat = cleanCell(val.flat);
+  const premises = cleanCell(val.premises);
+  const village = cleanCell(val.village);
+  const block = cleanCell(val.block);
+  const road = cleanCell(val.road);
+  const parts = [flat, premises, village, block, road].filter((p) => p && !/^(nil|na|n\/a)$/i.test(p));
+  if (parts.length) out.address_line = parts.join(", ");
+
+  const districtCell = cleanCell(val.district);
+  const pinM = districtCell.match(/\b([1-9]\d{5})\b/) || (val.city || "").match(/\b([1-9]\d{5})\b/);
+  if (pinM) out.pin_code = pinM[1];
+  const cityVal = cleanCell(val.city).replace(/,?\s*Pin\b.*$/i, "").trim();
+  const distVal = districtCell.replace(/,?\s*Pin\b.*$/i, "").replace(/\s*\d{6}$/, "").trim();
+  if (cityVal) out.city_district = cityVal;
+  else if (distVal) out.city_district = distVal;
+  if (val.state) out.state = val.state.trim().toUpperCase();
+  if (val.mobile) {
+    const mm = val.mobile.replace(/\s+/g, "").match(/([6-9]\d{9})/);
+    if (mm) out.mobile_number = mm[1];
+  }
+  if (val.email) {
+    const me = val.email.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+    if (me) out.official_email = me[0];
+  }
+
+  const addrParts = [out.address_line, out.city_district, out.state].filter(Boolean);
+  if (addrParts.length) {
+    out.business_address = out.pin_code
+      ? `${addrParts.join(", ")} - ${out.pin_code}`
+      : addrParts.join(", ");
+  }
+
+  // NIC 5 Digit column (wrapped multi-line description) and Activity column
+  const nicHdr = items.find((it) => /^NIC\s*5\s*Digit$/i.test(it.s));
+  const actHdr = items.find((it) => /^Activity$/i.test(it.s) && nicHdr && it.y > nicHdr.y - 2 && it.y < nicHdr.y + 2);
+  if (nicHdr) {
+    const yLo = nicHdr.y - 50;
+    const yHi = nicHdr.y - 1;
+    const nicCol = [nicHdr.x - 30, nicHdr.x + 60];
+    const nicVals = items
+      .filter((it) => inX(it.x, nicCol) && it.y <= yHi && it.y >= yLo && /\S/.test(it.s))
+      .sort((p, q) => q.y - p.y || p.x - q.x)
+      .map((it) => it.s);
+    const nic = nicVals.join(" ").replace(/\s{2,}/g, " ").trim();
+    if (/^\d{5}\s*-/.test(nic)) out.nic_5_digit = nic;
+    if (actHdr) {
+      const actVals = items
+        .filter((it) => it.x >= actHdr.x - 6 && it.y <= yHi && it.y >= yLo && /\S/.test(it.s))
+        .sort((p, q) => q.y - p.y || p.x - q.x)
+        .map((it) => it.s);
+      const act = actVals.join(" ").replace(/\s{2,}/g, " ").trim();
+      const mAct = act.match(/^(Trading|Manufacturing|Services)\b/i);
+      if (mAct) out.major_activity = mAct[1];
+    }
+  }
+  const nic2Hdr = items.find((it) => /^NIC\s*2\s*Digit$/i.test(it.s));
+  if (nic2Hdr && nicHdr) {
+    const nic2Vals = items
+      .filter((it) => inX(it.x, [nic2Hdr.x - 40, nic2Hdr.x + 70]) && it.y <= nicHdr.y - 1 && it.y >= nicHdr.y - 50 && /\S/.test(it.s))
+      .sort((p, q) => q.y - p.y || p.x - q.x)
+      .map((it) => it.s);
+    const n2 = nic2Vals.join(" ").replace(/\s{2,}/g, " ").trim();
+    if (/^\d{2}\s*-/.test(n2)) out.nic_2_digit = n2;
+  }
+  if (out.nic_5_digit || out.major_activity) {
+    out.business_activity = [out.major_activity, out.nic_5_digit].filter(Boolean).join(" — ");
+  }
+  return out;
+}
+
 export function extractUdyamFromText(rawText, visualRowsText = "") {
   const parsePass = (text) => {
     const lines = String(text || "").split(/\r?\n/).map(cleanLine).filter(Boolean);
     const flat = String(text || "").replace(/\s*\|\s*/g, " ").replace(/\s+/g, " ");
     const notes = [];
 
+    // 1. Registration Number (Udyam or GSTIN fallback)
     let udyamNumber = "";
     const mNum = String(text || "").match(UDYAM_NUMBER_RE);
     if (mNum) {
       udyamNumber = `UDYAM-${mNum[1].toUpperCase()}-${mNum[2]}-${mNum[3]}`;
     } else {
-      const labeledNum = extractLabeledValue(lines, ["udyam\\s+registration\\s+number", "udyam\\s+registration\\s+no\\.?", "udyam\\s+no\\.?"]);
-      if (labeledNum) udyamNumber = normalizeUdyamNumber(labeledNum) || cleanExtractedValue(labeledNum);
+      const labeledNum =
+        extractLabeledValue(lines, ["udyam\\s+registration\\s+number", "udyam\\s+registration\\s+no\\.?", "udyam\\s+no\\.?", "udyam\\s+number"]) ||
+        extractHindiLabeled(lines, /उद्यम\s*पंजीकरण\s*(?:संख्या|नं\.?)/);
+      if (labeledNum) {
+        udyamNumber = normalizeUdyamNumber(labeledNum) || cleanExtractedValue(labeledNum);
+      }
+    }
+    if (!udyamNumber) {
+      const mGst = String(text || "").match(GSTIN_RE);
+      if (mGst) udyamNumber = mGst[1].toUpperCase();
     }
 
-    const businessName = extractLabeledValue(lines, [
+    // 2. Business Name (Udyam + Hindi + GST / Trade License / Shop Act fallbacks)
+    let businessName = extractLabeledValue(lines, [
       "name\\s+of\\s+(?:the\\s+)?enterprise",
       "enterprise\\s+name",
       "name\\s+of\\s+(?:the\\s+)?business",
       "legal\\s+name\\s+of\\s+(?:the\\s+)?enterprise",
       "legal\\s+business\\s+name",
       "business\\s+name",
+      "legal\\s+name(?!\\s+of\\s+proprietor)",
+      "trade\\s+name",
     ]);
+    if (!businessName) {
+      businessName = extractHindiLabeled(lines, /(?:उद्यम|इकाई|व्यवसाय|फर्म)\s*का\s*नाम/);
+    }
 
-    const proprietorName = extractLabeledValue(lines, [
+    // 3. Proprietor / Owner Name (strictly if explicitly printed!)
+    let proprietorName = extractLabeledValue(lines, [
       "name\\s+of\\s+proprietor(?:\\s*/?\\s*promoter)?",
       "name\\s+of\\s+(?:the\\s+)?proprietary\\s+concern",
       "proprietor(?:'s)?\\s+name",
@@ -458,11 +808,16 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
       "name\\s+of\\s+(?:the\\s+)?applicant",
       "name\\s+of\\s+(?:the\\s+)?promoter",
       "name\\s+of\\s+(?:the\\s+)?karta",
+      "name\\s+of\\s+(?:the\\s+)?director",
     ]);
+    if (!proprietorName) {
+      proprietorName = extractHindiLabeled(lines, /(?:प्रोपराइटर|स्वामी|आवेदक|उद्यमी)\s*का\s*नाम/);
+    }
 
+    // 4. Address (Structured Udyam + Unstructured / GST fallback)
     const addr = parseAddressFields(lines);
 
-    // Mobile number: strictly ONLY if explicitly printed & labeled
+    // 5. Mobile Number (strictly if printed & labeled, OR GST contact mobile)
     let mobileNumber = "";
     const rawMobile = extractLabeledValue(lines, [
       "mobile\\s*(?:no\\.?|number)?",
@@ -470,7 +825,7 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
       "phone\\s*(?:no\\.?|number)?",
       "contact\\s*(?:no\\.?|number)?(?:\\s+of\\s+enterprise)?",
       "telephone(?:\\s*(?:no\\.?|number))?",
-    ]);
+    ]) || extractHindiLabeled(lines, /मोबाइल\s*(?:नंबर|नं\.?|संख्या)?/);
     if (rawMobile) {
       const m1 = rawMobile.replace(/[\s\-()]+/g, "").match(/(?:\+?91)?([6-9]\d{9})\b/);
       const m2 = rawMobile.match(/(?:\+?91[\-\s]+)?([6-9]\d{4}[\-\s]?\d{5})\b/);
@@ -480,30 +835,32 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
       else if (mGen) mobileNumber = mGen[0].trim();
     }
 
-    // Website: strictly ONLY if explicitly printed & never government portal
+    // 6. Website (strictly ONLY genuine printed URL, never government portals)
     let website = "";
     const rawWeb = extractLabeledValue(lines, ["website(?:\\s+url)?", "official\\s+website", "web\\s*site"]);
     if (rawWeb) {
       const mw = rawWeb.match(/https?:\/\/[^\s,;]+|www\.[^\s,;]+/i);
       if (mw) {
         const u = mw[0].replace(/[.,;)]+$/, "");
-        if (!/udyamregistration\.gov\.in|msme\.gov\.in|dic\.gov\.in|india\.gov\.in/i.test(u)) website = u;
+        if (!/udyamregistration\.gov\.in|msme\.gov\.in|dic\.gov\.in|india\.gov\.in|gst\.gov\.in/i.test(u)) website = u;
       }
     }
     if (!website) {
       const allUrls = String(text || "").match(/https?:\/\/[^\s,;)]+/gi) || [];
       for (const rawU of allUrls) {
         const u = rawU.replace(/[.,;)]+$/, "");
-        if (!/udyamregistration\.gov\.in|msme\.gov\.in|dic\.gov\.in|india\.gov\.in/i.test(u)) {
+        if (!/udyamregistration\.gov\.in|msme\.gov\.in|dic\.gov\.in|india\.gov\.in|gst\.gov\.in/i.test(u)) {
           website = u;
           break;
         }
       }
     }
 
-    // Email
+    // 7. Official Email
     let officialEmail = "";
-    const rawEmail = extractLabeledValue(lines, ["official\\s+e-?mail(?:\\s*(?:id|address))?", "e-?mail(?:\\s*(?:id|address))?"]);
+    const rawEmail =
+      extractLabeledValue(lines, ["official\\s+e-?mail(?:\\s*(?:id|address))?", "e-?mail(?:\\s*(?:id|address))?"]) ||
+      extractHindiLabeled(lines, /ईमेल\s*(?:आईडी|पता)?/);
     if (rawEmail) {
       const me = rawEmail.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
       if (me) officialEmail = me[0];
@@ -520,7 +877,9 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
       }
     }
 
-    let majorActivity = extractLabeledValue(lines, ["major\\s+activity(?:\\s+in\\s+udyam)?"]);
+    // 8. Major Activity & Full NIC 5-Digit Activity (non-truncating!)
+    let majorActivity = extractLabeledValue(lines, ["major\\s+activity(?:\\s+in\\s+udyam)?", "main\\s+activity"]) ||
+      extractHindiLabeled(lines, /मुख्य\s*गतिविधि/);
     if (majorActivity) {
       majorActivity = cleanExtractedValue(majorActivity.replace(/\[For\s+availing.*$/i, ""));
       const mRev = majorActivity.match(/^([A-Za-z]{3,20})\s*(?:\|\s*)+major\s+activity\b/i);
@@ -549,82 +908,68 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
     }
 
     const nic2 = extractLabeledValue(lines, ["nic\\s*2\\s*digit(?:\\s+activity)?"]);
-    const nic5 = extractLabeledValue(lines, ["nic\\s*5\\s+digit(?:\\s+activity)?"]);
     const explicitAct = extractLabeledValue(lines, ["business\\s+activity", "nature\\s+of\\s+business(?:\\s*/\\s*activity)?"]);
-    const activityInTable = (() => {
-      const m = flat.match(/47990\s*-\s*[^|]+\|\s*(Trading|Manufacturing|Services)/i)
-        || flat.match(/\b47990\s*-\s*[^|]+?\s+(Trading|Manufacturing|Services)\b/i);
-      return m ? m[1].trim() : "";
-    })();
-    let nic5Final = nic5;
-    if (!nic5Final) {
-      for (let idx = 0; idx < lines.length; idx++) {
-        const s = stripDevanagari(lines[idx]);
-        if (/\b\d{5}\s*-\s*/.test(s)) {
-          const mStart = s.match(/(\d{5}\s*-\s*[A-Za-z][^|]*?)(?:\s+(?:Trading|Manufacturing|Services))?$/i);
-          const buf = [mStart ? mStart[1].trim() : s.trim()];
-          for (let j = idx + 1; j < Math.min(lines.length, idx + 3); j++) {
-            const nxt = stripDevanagari(lines[j]);
-            if (!nxt || looksLikeFieldHeader(nxt) || /\b\d{4}\s*-|\b\d{5}\s*-/.test(nxt) || /^except\s+of\s+motor/i.test(nxt)) break;
-            buf.push(nxt.replace(/\b(Trading|Manufacturing|Services)\s*$/i, "").trim());
-          }
-          nic5Final = cleanExtractedValue(buf.join(" "));
-          break;
-        }
-      }
+    const { nic5Final, majorFromTable } = extractNic5AndActivity(lines, flat);
+    if (!majorActivity && majorFromTable) {
+      majorActivity = majorFromTable;
     }
+
     let businessActivity = explicitAct;
     if (!businessActivity) {
-      const actLead = activityInTable || majorActivity;
+      const actLead = majorActivity;
       const nicDetail = nic5Final || nic2;
       businessActivity = [actLead, nicDetail].filter(Boolean).join(" — ");
     }
 
-    // Enterprise type: handles both inline and official table row ("1 2026-27 Micro 13/04/2026")
+    // 9. Enterprise Type & Constitution (handles Udyam + Hindi + Proprietary default hint)
     const rawEntType = extractLabeledValue(lines, ["type\\s+of\\s+enterprise", "enterprise\\s+classification", "enterprise\\s+type"]);
     let mEnt = rawEntType.match(/\b(MICRO|SMALL|MEDIUM)\b/i);
-    if (!mEnt) {
-      mEnt = flat.match(/\b20\d{2}-\d{2}\s+(Micro|Small|Medium)\b/i);
-    }
+    if (!mEnt) mEnt = flat.match(/\b20\d{2}-\d{2}\s+(Micro|Small|Medium)\b/i);
     const enterpriseType = mEnt ? mEnt[1][0].toUpperCase() + mEnt[1].slice(1).toLowerCase() : "";
 
-    const constitution = extractLabeledValue(lines, [
+    let constitution = extractLabeledValue(lines, [
       "constitution(?:\\s+of\\s+(?:the\\s+)?enterprise)?",
       "type\\s+of\\s+organisation",
       "type\\s+of\\s+organization",
       "ownership\\s+type",
     ]);
+    if (!constitution && /proprietary|sole\s+proprietor|एकल\s*स्वामित्व/i.test(text)) {
+      constitution = "Proprietary";
+    }
 
+    // 10. Dates (handles split multi-line headers like "DATE OF UDYAM\nREGISTRATION\n12/01/2026")
     const extractDate = (pats, flatPats) => {
       const v = extractLabeledValue(lines, pats);
       if (v) {
-        const md = v.match(/\b(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})\b/);
-        return md ? md[1] : v;
+        const md = v.match(/\b(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})\b/);
+        return md ? md[1] : "";
       }
       for (const fp of flatPats || []) {
-        const mf = flat.match(new RegExp(`${fp}\\s*[:\\-–—]?\\s*(\\d{1,2}[/\\-.]\\d{1,2}[/\\-.]\\d{2,4})`, "i"));
+        const mf = flat.match(new RegExp(`${fp}\\s*[:\\-–—]?\\s*(\\d{1,2}[\\/\\-.]\\d{1,2}[\\/\\-.]\\d{2,4})`, "i"));
         if (mf) return mf[1];
       }
       return "";
     };
 
     const dateOfIncorporation = extractDate(
-      ["date\\s+of\\s+incorporation(?:\\s*/\\s*registration(?:\\s+of\\s+enterprise)?)?"],
-      ["DATE\\s+OF\\s+INCORPORATION\\s*/\\s*REGISTRATION\\s+OF\\s+ENTERPRISE"]
+      ["date\\s+of\\s+incorporation(?:\\s*/\\s*registration(?:\\s+of\\s+enterprise)?)?", "date\\s+of\\s+incorporation"],
+      ["DATE\\s+OF\\s+INCORPORATION\\s*/\\s*REGISTRATION\\s+OF\\s+ENTERPRISE", "DATE\\s+OF\\s+INCORPORATION"]
     );
     const dateOfCommencement = extractDate(
       ["date\\s+of\\s+commencement\\s+of\\s+production\\s*/?\\s*business", "date\\s+of\\s+commencement(?:\\s+of\\s+business)?"],
-      ["DATE\\s+OF\\s+COMMENCEMENT\\s+OF\\s+PRODUCTION\\s*/\\s*BUSINESS"]
+      ["DATE\\s+OF\\s+COMMENCEMENT\\s+OF\\s+PRODUCTION\\s*/\\s*BUSINESS", "DATE\\s+OF\\s+COMMENCEMENT"]
     );
     let dateOfUdyamRegistration = extractDate(
       ["date\\s+of\\s+udyam\\s+registration", "udyam\\s+registration\\s+date", "date\\s+of\\s+registration(?!\\s+of\\s+enterprise)"],
       ["DATE\\s+OF\\s+UDYAM\\s+REGISTRATION", "DATE\\s+OF\\s+UDYAM\\s+\\|?\\s*REGISTRATION"]
     );
     if (!dateOfUdyamRegistration) {
-      const mUd = flat.match(/DATE\s+OF\s+UDYAM\s+(?:REGISTRATION\s+)?(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})\s*(?:REGISTRATION)?/i);
+      // Handle split 3-line block: DATE OF UDYAM \n REGISTRATION \n 12/01/2026
+      const mUd = flat.match(/DATE\s+OF\s+UDYAM\s+(?:REGISTRATION\s+)?(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})\s*(?:REGISTRATION)?/i);
       if (mUd) dateOfUdyamRegistration = mUd[1];
     }
 
+    // 11. DIC & MSME-DI
     let dicName = extractLabeledValue(lines, ["(?:\\d+\\.\\s*)?district\\s+industries\\s+centre(?:\\s*\\(dic\\))?", "(?:\\d+\\.\\s*)?dic(?:\\s+name)?"]);
     if (!dicName) {
       const mDic = flat.match(/(?:\d+\.\s*)?District\s+Industries\s+(?:Centre\s*:?\s*(?:\d+\.\s*)?)?([A-Z][A-Za-z\s]+\([^)]+\))(?:\s*Centre:?)?/i);
@@ -672,18 +1017,23 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
     }
   }
 
+  // Infer Sole Proprietorship constitution hint ONLY if explicitly proprietary OR proprietor printed
+  if (!merged.constitution && merged.proprietor_name) {
+    merged.constitution = "Proprietary";
+  }
+
   const notes = [];
-  if (!merged.udyam_registration_number) notes.push("Udyam Registration Number was not detected automatically; please check raw PDF text or enter manually.");
+  if (!merged.udyam_registration_number) notes.push("Registration Number was not detected automatically; please check raw PDF text or enter manually.");
   if (!merged.business_name) notes.push("Business name was not detected automatically; please enter exact certificate name manually.");
-  if (!merged.proprietor_name) notes.push("Proprietor/Owner name is not printed on this Udyam certificate; enter manually if needed for your records (Meta verifies the enterprise name printed on the certificate).");
+  if (!merged.proprietor_name) notes.push("Proprietor/Owner name is not printed on this certificate; enter manually if needed for your records (Meta verifies the enterprise name printed on the certificate).");
   if (!merged.mobile_number) notes.push("Mobile number was not printed or detected on this PDF; please add your genuine business phone number manually.");
   if (merged.official_email && /@gmal\.com\b/i.test(merged.official_email)) {
     notes.push(`Email printed on certificate is '${merged.official_email}' — verify whether '@gmal.com' is the exact domain on your certificate or a typo before entering in Meta.`);
   }
-  if (!merged.website) notes.push("Business website is not on the Udyam certificate; please add your genuine HTTPS business website manually (never use a fake website).");
+  if (!merged.website) notes.push("Business website is not printed on the Udyam certificate; add your genuine HTTPS business website manually if Meta asks for it (never fabricate a website).");
   if (!merged.state && merged.udyam_registration_number) {
     const hint = getUdyamStateHint(merged.udyam_registration_number);
-    if (hint) notes.push(`State was not explicitly detected in the address text. Informational hint from Udyam prefix: ${hint} (verify against certificate before entering).`);
+    if (hint) notes.push(`State was not explicitly detected in the address text. Informational hint from registration prefix: ${hint} (verify against certificate before entering).`);
   }
 
   return {
@@ -692,13 +1042,37 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
   };
 }
 
+/**
+ * Extract fields directly from pasted certificate text (great fallback for scanned/image-only PDFs!).
+ */
+export function extractUdyamFromPastedText(pastedText, visualRowsText = "") {
+  const cleaned = String(pastedText || "").trim();
+  if (!cleaned) throw new Error("Please paste the certificate text first.");
+  const parsed = extractUdyamFromText(cleaned, visualRowsText);
+  return {
+    metadata: {
+      filename: "pasted_certificate_text",
+      sha256: "",
+      size_bytes: cleaned.length,
+      page_count: 1,
+      text_length: cleaned.length,
+      is_scanned_or_image_only: false,
+      readable: true,
+      extraction_notes: parsed.notes,
+      doc_format: /udyam/i.test(cleaned) ? "Udyam Registration Certificate" : /gstin|form\s+gst/i.test(cleaned) ? "GST Registration Certificate" : "Business Certificate Text",
+      engine_used: "in-browser text parser",
+    },
+    extracted_fields: parsed.extracted_fields,
+    raw_text: cleaned.slice(0, 20000),
+  };
+}
+
 function buildPageTextAndVisualRows(content) {
   const items = (content.items || []).filter((it) => typeof it.str === "string" && it.str.trim() !== "");
-  if (!items.length) return { lineText: "", visualText: "" };
+  const positioned = items.map((it) => ({ x: it.transform ? it.transform[4] : 0, y: it.transform ? it.transform[5] : 0, s: it.str.trim() }));
+  if (!items.length) return { lineText: "", visualText: "", positioned };
 
-  // 1. Tight y-coordinate lines
   const tightRows = new Map();
-  // 2. Wider y-coordinate visual rows joining left label + right value separated by x-gap
   const visualBands = [];
 
   for (const it of items) {
@@ -757,19 +1131,48 @@ function buildPageTextAndVisualRows(content) {
     .filter(Boolean)
     .join("\n");
 
-  return { lineText, visualText };
+  return { lineText, visualText, positioned };
+}
+
+async function tryLocalServerPdfFallback(file) {
+  // Only attempt local Flask server /api/pdf/upload when running on http:// or https:// (Live Preview / Server Mode)
+  if (typeof fetch !== "function" || typeof window === "undefined" || !window.location) return null;
+  if (!/^https?:$/i.test(window.location.protocol || "")) return null;
+  try {
+    const fd = new FormData();
+    fd.append("pdf", file, file.name);
+    const resp = await fetch("/api/pdf/upload", { method: "POST", body: fd });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!data || !data.extracted_fields) return null;
+    return data;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function emptyExtractedFields() {
+  return Object.fromEntries(
+    [
+      "business_name", "udyam_registration_number", "proprietor_name", "business_activity",
+      "business_address", "address_line", "city_district", "state", "pin_code",
+      "mobile_number", "website", "official_email", "enterprise_type", "constitution",
+      "date_of_incorporation", "date_of_commencement", "date_of_udyam_registration",
+      "major_activity", "nic_2_digit", "nic_5_digit", "dic_name", "msme_di",
+    ].map((k) => [k, ""])
+  );
 }
 
 export async function extractUdyamFromPdfFile(file) {
   if (!file) throw new Error("No file selected.");
   const name = file.name || "certificate.pdf";
-  if (!name.toLowerCase().endsWith(".pdf")) {
+  if (!/\.pdf$/i.test(name) && file.type !== "application/pdf") {
     throw new Error(
       `Please upload your original .pdf certificate (received '${name}'). Browser screenshots (.jpg/.png) are NOT valid for Udyam certificate extraction.`
     );
   }
-  if (file.size > 15 * 1024 * 1024) {
-    throw new Error("PDF file exceeds the 15 MB limit.");
+  if (file.size > 20 * 1024 * 1024) {
+    throw new Error("PDF file exceeds the 20 MB limit.");
   }
 
   const arrayBuffer = await file.arrayBuffer();
@@ -780,46 +1183,126 @@ export async function extractUdyamFromPdfFile(file) {
   }
 
   const sha256 = await computeSha256(arrayBuffer);
-  const pdfjs = await getPdfJs();
-  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) });
-  const pdfDoc = await loadingTask.promise;
+  let rawText = "";
+  let visualText = "";
+  let pageCount = 1;
+  let engineUsed = "pdfjs-dist (local in-extension)";
 
-  const pageTexts = [];
-  const pageVisualTexts = [];
-  for (let p = 1; p <= pdfDoc.numPages; p++) {
-    const page = await pdfDoc.getPage(p);
-    const content = await page.getTextContent();
-    const built = buildPageTextAndVisualRows(content);
-    pageTexts.push(built.lineText);
-    pageVisualTexts.push(built.visualText);
+  // Tier 1 & 2: PDF.js with worker -> automatic main-thread retry (resilient in Brave Shields & MV3!)
+  let pdfExtracted = false;
+  let layoutPages = [];
+  try {
+    const pdfjs = await getPdfJs();
+    let pdfDoc = null;
+    try {
+      const loadingTask = pdfjs.getDocument({
+        data: new Uint8Array(arrayBuffer.slice(0)),
+        isEvalSupported: false,
+        useSystemFonts: true,
+        disableFontFace: true,
+        useWorkerFetch: false,
+      });
+      pdfDoc = await loadingTask.promise;
+    } catch (_workerErr) {
+      // Strict Brave / MV3 CSP fallback: disable worker & parse on main thread!
+      pdfjs.GlobalWorkerOptions.workerSrc = "";
+      const loadingTask = pdfjs.getDocument({
+        data: new Uint8Array(arrayBuffer.slice(0)),
+        isEvalSupported: false,
+        disableFontFace: true,
+        useWorkerFetch: false,
+        worker: null,
+      });
+      pdfDoc = await loadingTask.promise;
+      engineUsed = "pdfjs-dist (main-thread fallback)";
+    }
+
+    const pageTexts = [];
+    const pageVisualTexts = [];
+    const pagesItems = [];
+    for (let p = 1; p <= pdfDoc.numPages; p++) {
+      const page = await pdfDoc.getPage(p);
+      const content = await page.getTextContent();
+      const built = buildPageTextAndVisualRows(content);
+      pageTexts.push(built.lineText);
+      pageVisualTexts.push(built.visualText);
+      pagesItems.push(built.positioned || []);
+    }
+    pageCount = pdfDoc.numPages;
+    await pdfDoc.destroy();
+
+    rawText = pageTexts.join("\n").trim();
+    visualText = pageVisualTexts.join("\n").trim();
+    layoutPages = pagesItems;
+    pdfExtracted = true;
+  } catch (pdfjsErr) {
+    // Tier 3: If running inside local Live Preview server, auto-fallback to Python /api/pdf/upload!
+    const srv = await tryLocalServerPdfFallback(file);
+    if (srv && srv.extracted_fields) {
+      const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      return {
+        metadata: {
+          filename: name,
+          sha256: (srv.metadata && srv.metadata.sha256) || sha256,
+          size_bytes: file.size,
+          page_count: (srv.metadata && srv.metadata.page_count) || 1,
+          text_length: (srv.raw_text || "").length,
+          is_scanned_or_image_only: Boolean(srv.metadata && srv.metadata.is_scanned_or_image_only),
+          readable: true,
+          extraction_notes: srv.extraction_notes || (srv.metadata && srv.metadata.extraction_notes) || [],
+          doc_format: /udyam/i.test(srv.raw_text || "") ? "Udyam Registration Certificate" : "Business Certificate PDF",
+          engine_used: "local Python server fallback",
+          uploaded_at: now,
+          last_verified_at: now,
+          hash_verified: true,
+        },
+        extracted_fields: srv.extracted_fields,
+        raw_text: (srv.raw_text || "").slice(0, 20000),
+      };
+    }
+    // Even if PDF.js completely failed in a strict browser, lock the original PDF unmodified and let user paste/enter text!
+    rawText = "";
+    visualText = "";
+    engineUsed = `fallback (${pdfjsErr.message || "pdfjs unavailable"})`;
   }
-  const pageCount = pdfDoc.numPages;
-  await pdfDoc.destroy();
 
-  const rawText = pageTexts.join("\n").trim();
-  const visualText = pageVisualTexts.join("\n").trim();
-  const isScanned = rawText.length < 20;
+  const isScanned = !pdfExtracted || rawText.length < 20;
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
   let extractedFields;
   let notes;
+  let docFormat = "PDF Document";
   if (isScanned) {
-    extractedFields = Object.fromEntries(
-      [
-        "business_name", "udyam_registration_number", "proprietor_name", "business_activity",
-        "business_address", "address_line", "city_district", "state", "pin_code",
-        "mobile_number", "website", "official_email", "enterprise_type", "constitution",
-        "date_of_incorporation", "date_of_commencement", "date_of_udyam_registration",
-        "major_activity", "nic_2_digit", "nic_5_digit", "dic_name", "msme_di",
-      ].map((k) => [k, ""])
-    );
-    notes = [
-      "This PDF appears to be scanned or image-only (no selectable text layer). No information was fabricated. Please enter or edit your genuine details manually.",
-    ];
+    // Try server fallback if available in Live Preview for scanned PDFs!
+    const srv = await tryLocalServerPdfFallback(file);
+    if (srv && srv.extracted_fields && Object.values(srv.extracted_fields).some((v) => String(v || "").trim())) {
+      extractedFields = { ...emptyExtractedFields(), ...srv.extracted_fields };
+      notes = srv.extraction_notes || ["Extracted via local server PDF engine."];
+      docFormat = "Udyam / Business Certificate PDF";
+    } else {
+      extractedFields = emptyExtractedFields();
+      notes = [
+        !pdfExtracted
+          ? `Browser PDF engine error (${engineUsed}). Your original PDF is still locked unmodified — click 'Paste Certificate Text' below or type your genuine details.`
+          : "This PDF appears to be scanned or image-based (no selectable text layer). Your original PDF is locked unmodified — click 'Paste Certificate Text' below or type your printed details.",
+      ];
+    }
   } else {
     const parsed = extractUdyamFromText(rawText, visualText);
     extractedFields = parsed.extracted_fields;
     notes = parsed.notes;
+    const layout = parseUdyamLayout(layoutPages);
+    for (const [k, v] of Object.entries(layout)) {
+      if (v) extractedFields[k] = v;
+    }
+    // Recompute notes after layout overrides
+    notes = notes.filter((n) => !/Mobile number was not|State was not explicitly/i.test(n));
+    if (!extractedFields.mobile_number) notes.push("Mobile number was not printed or detected on this PDF; please add your genuine business phone number manually.");
+    if (/udyam\s+registration\s+certificate/i.test(rawText)) docFormat = "Udyam Registration Certificate";
+    else if (/gstin|form\s+gst\s+reg/i.test(rawText)) docFormat = "GST Registration Certificate";
+    else if (/shop\s+and\s+establishment|trade\s+licen[cs]e/i.test(rawText)) docFormat = "Shop & Establishment / Trade License";
+    else if (/udyam-/i.test(rawText)) docFormat = "Udyam Registration Certificate";
+    else docFormat = "Business Certificate PDF";
   }
 
   return {
@@ -829,10 +1312,11 @@ export async function extractUdyamFromPdfFile(file) {
       size_bytes: file.size,
       page_count: pageCount,
       text_length: rawText.length,
-      is_scanned_or_image_only: isScanned,
+      is_scanned_or_image_only: isScanned && !Object.values(extractedFields).some((v) => String(v || "").trim()),
       readable: true,
       extraction_notes: notes,
-      engine_used: "pdfjs-dist (local in-extension)",
+      doc_format: docFormat,
+      engine_used: engineUsed,
       uploaded_at: now,
       last_verified_at: now,
       hash_verified: true,
@@ -841,3 +1325,6 @@ export async function extractUdyamFromPdfFile(file) {
     raw_text: rawText.slice(0, 20000),
   };
 }
+
+// Backwards-compatible alias so any legacy call site works seamlessly
+export const extractProfileFromPdfFile = extractUdyamFromPdfFile;

@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.0.0).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.1.0).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -47,7 +47,7 @@ function findBestMetaTab() {
 async function ensureContentScriptInjected(tabId) {
   try {
     await chrome.scripting.executeScript({
-      target: { tabId },
+      target: { tabId, allFrames: true },
       files: SCRIPTS,
     });
     return true;
@@ -56,11 +56,41 @@ async function ensureContentScriptInjected(tabId) {
   }
 }
 
+/** Keep ?business_id=... across Stage 1 <-> Stage 2 navigation (Meta needs the same portfolio). */
+function withBusinessId(targetUrl, currentUrl) {
+  try {
+    const target = new URL(targetUrl);
+    const cur = currentUrl ? new URL(currentUrl) : null;
+    const bid = cur ? cur.searchParams.get("business_id") : "";
+    if (bid && !target.searchParams.get("business_id")) target.searchParams.set("business_id", bid);
+    return target.toString();
+  } catch (_err) {
+    return targetUrl;
+  }
+}
+
+/** tabs.sendMessage that never fails silently: reports chrome.runtime.lastError to the caller. */
+function safeSendMessage(tabId, payload, cb) {
+  try {
+    chrome.tabs.sendMessage(tabId, payload, (resp) => {
+      const err = chrome.runtime && chrome.runtime.lastError;
+      if (err) {
+        if (cb) cb({ ok: false, reason: "content_script_not_reachable", error: err.message || String(err) });
+        return;
+      }
+      if (cb) cb(resp || { ok: true });
+    });
+  } catch (err) {
+    if (cb) cb({ ok: false, reason: "send_failed", error: String(err) });
+  }
+}
+
 function waitForTabComplete(tabId, cb) {
   function listener(updatedId, info) {
     if (updatedId === tabId && info.status === "complete") {
       chrome.tabs.onUpdated.removeListener(listener);
-      setTimeout(cb, 500);
+      // Meta is a React SPA: give it time to hydrate before messaging the page
+      setTimeout(cb, 2500);
     }
   }
   chrome.tabs.onUpdated.addListener(listener);
@@ -128,26 +158,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (tab && tab.id && tab.url && tab.url.startsWith("https://business.facebook.com/")) {
         await ensureContentScriptInjected(tab.id);
         if (openFreshPage && navigateUrl && tab.url !== navigateUrl) {
-          chrome.tabs.update(tab.id, { active: true, url: navigateUrl }, () => {
+          chrome.tabs.update(tab.id, { active: true, url: withBusinessId(navigateUrl, tab.url) }, () => {
             waitForTabComplete(tab.id, async () => {
               await ensureContentScriptInjected(tab.id);
-              chrome.tabs.sendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
+              safeSendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
                 sendResponse({ ok: true, launchedOnExistingTab: true, navigated: true });
               });
             });
           });
         } else {
           chrome.tabs.update(tab.id, { active: true });
-          chrome.tabs.sendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, (resp) => {
+          safeSendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, (resp) => {
             sendResponse({ ok: true, launchedOnExistingTab: true, resp: resp || null });
           });
         }
       } else {
-        chrome.tabs.create({ url: navigateUrl }, (created) => {
+        chrome.tabs.create({ url: withBusinessId(navigateUrl, tab && tab.url) }, (created) => {
           if (created && created.id) {
             waitForTabComplete(created.id, async () => {
               await ensureContentScriptInjected(created.id);
-              chrome.tabs.sendMessage(created.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
+              safeSendMessage(created.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
                 sendResponse({ ok: true, openedNewTab: true });
               });
             });
@@ -179,7 +209,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       chrome.tabs.update(tab.id, { active: true });
-      chrome.tabs.sendMessage(tab.id, { type: "SHOW_PANEL_EXPANDED" }, (resp) => {
+      safeSendMessage(tab.id, { type: "SHOW_PANEL_EXPANDED" }, (resp) => {
         sendResponse({ ok: true, injected: true, resp: resp || null });
       });
     });
@@ -278,9 +308,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       await ensureContentScriptInjected(tab.id);
-      chrome.tabs.sendMessage(tab.id, { type: "RUN_AUTOFILL_NOW" }, (resp) => {
+      safeSendMessage(tab.id, { type: "RUN_AUTOFILL_NOW" }, (resp) => {
         sendResponse(resp || { ok: true });
       });
+    });
+    return true;
+  }
+
+  if (msg.type === "TRIGGER_DIAGNOSE_ACTIVE_TAB") {
+    findBestMetaTab().then(async ({ tab }) => {
+      if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
+        sendResponse({ ok: false, not_meta_tab: true, error: "Open business.facebook.com first." });
+        return;
+      }
+      await ensureContentScriptInjected(tab.id);
+      safeSendMessage(tab.id, { type: "DIAGNOSE_PAGE" }, (resp) => sendResponse(resp || { ok: false }));
     });
     return true;
   }
@@ -292,7 +334,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       await ensureContentScriptInjected(tab.id);
-      chrome.tabs.sendMessage(tab.id, { type: "ATTACH_PDF_NOW" }, (resp) => {
+      safeSendMessage(tab.id, { type: "ATTACH_PDF_NOW" }, (resp) => {
         sendResponse(resp || { ok: true });
       });
     });

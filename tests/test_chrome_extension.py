@@ -1,4 +1,4 @@
-"""Automated tests for the Manifest V3 Chrome Extension v3.0.0 (security, syntax,
+"""Automated tests for the Manifest V3 Chrome Extension v3.1.0 (security, syntax,
 official Udyam 2026 extractor, 2-Stage Auto-Pilot engine, 15-screen real Meta DOM
 simulations, safety guardrails, Pro Command Center UI, and download routes).
 """
@@ -23,8 +23,8 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.0.0"
-    assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "scripting", "unlimitedStorage"}
+    assert manifest["version"] == "3.1.0"
+    assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
     assert len(manifest["content_scripts"]) == 1

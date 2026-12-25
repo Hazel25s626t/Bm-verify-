@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.0.0).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.1.0).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -236,7 +236,7 @@
   }
 
   function getActiveFormScope(doc) {
-    return findActiveMetaModal(doc) || (doc && doc.body) || doc;
+    return findBusinessDetailsEditScope(doc) || findActiveMetaModal(doc) || (doc && doc.body) || doc;
   }
 
   /**
@@ -541,39 +541,86 @@
    * Locate the exact "Edit" button for "Business details" on /latest/settings/business_info
    * (screenshot 01-32-00) — NEVER clicks the top Portfolio Name "Edit" button by mistake!
    */
+  const BIZ_EDIT_EXCLUDE_RE = /portfolio|primary\s+page|business\s+portfolio\s+id|user\s+name|profile\s+photo|search|settings\s+search/i;
+
+  /** True when the real Business details editor (dialog OR inline slide-over drawer) is open. */
+  function isBusinessDetailsEditorOpen(doc) {
+    if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return false;
+    const labelRe = /^(legal\s+(business\s+)?name|organi[sz]ation\s+name|address\s+line\s+1|street\s+address|business\s+address)\s*\*?$/i;
+    const labels = Array.from(doc.body.querySelectorAll("label, span, div, p")).filter((el) => {
+      if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+      return labelRe.test(normalizeText(el.textContent || ""));
+    });
+    if (!labels.length) return false;
+    // An open editor shows real, editable inputs next to those labels.
+    return labels.some((lab) => {
+      let cur = lab.parentElement;
+      for (let i = 0; i < 6 && cur && cur !== doc.body; i++) {
+        if (cur.querySelector && cur.querySelector("input, textarea")) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    });
+  }
+
+  /** Locate the editor scope: role=dialog if present, else the inline drawer/container holding the inputs. */
+  function findBusinessDetailsEditScope(doc) {
+    if (!doc || !doc.body || typeof doc.querySelectorAll !== "function") return null;
+    const dialogs = Array.from(doc.querySelectorAll('[role="dialog"], [aria-modal="true"]')).filter(
+      (d) => !isInsideAssistant(d) && isElementVisible(d) && /legal|business|address|website|phone/i.test(d.textContent || "")
+    );
+    if (dialogs.length) return dialogs[dialogs.length - 1];
+    if (!isBusinessDetailsEditorOpen(doc)) return null;
+    const labelRe = /^(legal\s+(business\s+)?name|organi[sz]ation\s+name|address\s+line\s+1|street\s+address)\s*\*?$/i;
+    const lab = Array.from(doc.body.querySelectorAll("label, span, div, p")).find(
+      (el) => !isInsideAssistant(el) && isElementVisible(el) && labelRe.test(normalizeText(el.textContent || ""))
+    );
+    let cur = lab ? lab.parentElement : null;
+    let best = null;
+    for (let i = 0; i < 10 && cur && cur !== doc.body; i++) {
+      const inputs = cur.querySelectorAll ? cur.querySelectorAll("input, textarea, select").length : 0;
+      const txt = normalizeText(cur.textContent || "");
+      if (inputs >= 2 && txt.length <= 2500) best = cur;
+      if (inputs >= 3 && /business\s+details|legal|address/i.test(txt)) return cur;
+      cur = cur.parentElement;
+    }
+    return best || (lab && lab.closest ? lab.closest("form, section, div") : null) || null;
+  }
+
+  /**
+   * Find the "Edit" control for the Business details section (NOT "Edit portfolio", NOT the
+   * portfolio name, NOT Settings search). Returns null instead of guessing.
+   */
   function findBusinessDetailsEditButton(doc) {
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return null;
-    const allBtns = Array.from(doc.body.querySelectorAll('button, [role="button"]')).filter((b) => {
-      if (isInsideAssistant(b) || !isElementVisible(b)) return false;
-      const t = normalizeText([b.innerText, b.textContent, b.getAttribute?.("aria-label")].filter(Boolean).join(" "));
-      return /\bedit\b/i.test(t) && !/portfolio\s+name|user\s+name|profile\s+photo/i.test(t);
-    });
-    if (!allBtns.length) return null;
-
-    // 0. Direct aria-label match ("Edit business details")
-    const directBizEdit = allBtns.find((b) => /edit\s+business\s+details/i.test(b.getAttribute?.("aria-label") || ""));
-    if (directBizEdit) return directBizEdit;
-
-    // 1. Try to find "Business details" heading and locate Edit button inside its section container
-    const headings = Array.from(doc.body.querySelectorAll("span, div, h1, h2, h3, h4")).filter((el) => {
+    const candidates = Array.from(doc.body.querySelectorAll('button, [role="button"], [tabindex="0"], a')).filter((el) => {
       if (isInsideAssistant(el) || !isElementVisible(el)) return false;
-      return normalizeText(el.innerText || el.textContent) === "Business details";
+      const t = normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+      if (!t || t.length > 60) return false;
+      if (BIZ_EDIT_EXCLUDE_RE.test(t) || BIZ_EDIT_EXCLUDE_RE.test(el.getAttribute?.("aria-label") || "")) return false;
+      return /^edit\b/i.test(t) || /\bedit\s+business\s+details\b/i.test(t) || /^edit$/i.test(normalizeText(el.getAttribute?.("aria-label") || ""));
     });
-    for (const h of headings) {
-      let cur = h.parentElement;
-      for (let i = 0; i < 5 && cur && cur !== doc.body; i++) {
-        const txt = normalizeText(cur.innerText || cur.textContent);
-        if (/legal\s+business\s+name/i.test(txt)) {
-          const btn = allBtns.find((b) => cur.contains(b));
-          if (btn) return btn;
+    let best = null;
+    let bestScore = -Infinity;
+    for (const el of candidates) {
+      let score = 0;
+      if (/edit\s+business\s+details/i.test(el.getAttribute?.("aria-label") || "")) score += 6;
+      let cur = el.parentElement;
+      for (let depth = 1; depth <= 7 && cur && cur !== doc.body; depth++) {
+        const txt = normalizeText(cur.innerText || cur.textContent || "");
+        if (BIZ_EDIT_EXCLUDE_RE.test(txt) && !/business\s+details/i.test(txt)) break;
+        if (/business\s+details/i.test(txt) && txt.length <= 1500 && /legal|address|phone|website|business\s+details/i.test(txt)) {
+          score += 10 - depth;
+          break;
         }
         cur = cur.parentElement;
       }
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
     }
-
-    // 2. Fallback: pick the Edit button closest to "Legal business name" (usually the 2nd Edit button!)
-    if (allBtns.length >= 2) return allBtns[1];
-    return allBtns[0];
+    return bestScore >= 3 ? best : null;
   }
 
   /**
@@ -617,7 +664,7 @@
     }
 
     // 3. PIN / Postal / ZIP code (screenshot 01-34-44: "PIN code")
-    if (/pin\s*code|postal\s*code|\bzip\b/.test(textToMatch)) {
+    if (/pin\s*code|postal\s*code|post\s*code|postcode|\bzip\b/.test(textToMatch)) {
       return profile.pin_code
         ? { key: "pin_code", label: "PIN Code", value: profile.pin_code }
         : { missing_key: "pin_code", label: "PIN Code" };
@@ -680,7 +727,7 @@
     }
 
     // 12. Business Name (screenshot 01-34-37 & Business Info)
-    if (/legal\s*business\s*name|business\s*legal\s*name|registered\s*business\s*name|business\s*name|legal\s*entity\s*name|company\s*name/.test(textToMatch)) {
+    if (/legal\s*business\s*name|business\s*legal\s*name|registered\s*business\s*name|business\s*name|legal\s*entity\s*name|company\s*name|legal\s*name|organi[sz]ation\s*name/.test(textToMatch)) {
       return profile.business_name
         ? { key: "business_name", label: "Business name", value: profile.business_name }
         : { missing_key: "business_name", label: "Business name" };
@@ -719,9 +766,11 @@
         // Clear first so Meta React controlled inputs & autocompletes react cleanly
         const proto = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : Object.getPrototypeOf(el);
         const setter = Object.getOwnPropertyDescriptor(proto, "value");
+        if (el._valueTracker && typeof el._valueTracker.setValue === "function") el._valueTracker.setValue("");
         if (setter && typeof setter.set === "function") {
           setter.set.call(el, "");
-          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
+          if (el._valueTracker && typeof el._valueTracker.setValue === "function") el._valueTracker.setValue("");
           setter.set.call(el, value);
         } else {
           el.value = value;
@@ -740,11 +789,10 @@
         el.value = value;
       }
 
-      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, data: String(value || ""), inputType: "insertText" }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
-      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Enter" }));
-      el.dispatchEvent(new Event("blur", { bubbles: true }));
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      el.dispatchEvent(new Event("blur", { bubbles: false }));
 
       if (el.style) {
         el.style.outline = "2px solid #10b981";
@@ -762,6 +810,31 @@
    * In screenshots 01-34-37 / 01-34-44 / 01-34-51, the label sits inside the exact bordered input box
    * 1–3 parent levels above the <input>.
    */
+  /**
+   * Nearest visible label text for a control: prefers the closest PRECEDING label/text leaf in
+   * DOM order at the lowest ancestor level (Meta uses label-above and floating-label layouts).
+   */
+  function findNearestLabelText(el, doc) {
+    const isLeafCandidate = (n) => {
+      if (!n || n === el || n.contains(el) || el.contains(n)) return false;
+      if (/^(INPUT|TEXTAREA|SELECT|BUTTON|SCRIPT|STYLE)$/i.test(n.tagName || "")) return false;
+      if (n.querySelector && n.querySelector("input, textarea, select, button")) return false;
+      const t = normalizeText(n.textContent || "");
+      return t.length >= 2 && t.length <= 65;
+    };
+    let cur = el.parentElement;
+    for (let depth = 0; depth < 5 && cur && cur !== (doc && doc.body); depth++) {
+      const cands = Array.from(cur.querySelectorAll("label, span, div, p, legend, h3, h4")).filter(isLeafCandidate);
+      // compareDocumentPosition(n) from el: DOCUMENT_POSITION_PRECEDING (2) => n is before el
+      const preceding = cands.filter((n) => el.compareDocumentPosition(n) & 2);
+      if (preceding.length) return normalizeText(preceding[preceding.length - 1].textContent);
+      const following = cands.filter((n) => el.compareDocumentPosition(n) & 4);
+      if (following.length) return normalizeText(following[0].textContent);
+      cur = cur.parentElement;
+    }
+    return "";
+  }
+
   function getFieldDescriptor(el, doc) {
     let labelText = "";
     if (el.id && doc && typeof doc.querySelector === "function") {
@@ -785,6 +858,9 @@
       if (parts.length) ariaLabel = parts.join(" ");
     }
 
+    if (!labelText && el.closest && el.closest("label")) {
+      labelText = normalizeText(el.closest("label").textContent || "");
+    }
     let siblingLabel = "";
     if (el.previousElementSibling && el.previousElementSibling.textContent) {
       const t = normalizeText(el.previousElementSibling.textContent);
@@ -822,7 +898,7 @@
         }
         cur = cur.parentElement;
       }
-      if (!labelText) labelText = bestLabel;
+      if (!labelText) labelText = findNearestLabelText(el, doc) || bestLabel;
     }
 
     const currentValue = normalizeText(el.isContentEditable ? el.textContent : el.value);
@@ -857,6 +933,10 @@
       const tag = String(el.tagName || "").toUpperCase();
       const t = String(el.type || "text").toLowerCase();
       if (tag === "INPUT" && (t === "file" || t === "checkbox" || t === "radio" || t === "submit" || t === "button" || t === "image")) continue;
+      // Never touch Settings / site search boxes (Meta "Search settings" etc.)
+      const searchish = t === "search" || el.getAttribute?.("role") === "searchbox" || el.closest?.('[role="search"]') ||
+        /search/i.test((el.getAttribute?.("placeholder") || "") + " " + (el.getAttribute?.("aria-label") || ""));
+      if (searchish) continue;
       if (!isElementVisible(el)) continue;
       seen.add(el);
       controls.push(el);
@@ -866,7 +946,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.0.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.1.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -916,16 +996,33 @@
       };
     }
 
+    const onBizInfoUrl = /\/settings\/business_info/i.test(url);
+    if (onBizInfoUrl && scope === (doc && doc.body) && !isBusinessDetailsEditorOpen(doc)) {
+      return {
+        ok: false,
+        status: "needs_open_business_edit",
+        guardrail_stopped: false,
+        context,
+        filled: [],
+        missing_in_profile: [],
+        skipped: [],
+        unmatchedEmptyFields: [],
+        message: "Business details editor is closed. Click 'Edit' in Business details first (Edit portfolio is NOT the right button), then fill again.",
+      };
+    }
+
     const controls = collectEditableControls(doc, scope);
     const filled = [];
     const missingMap = new Map();
     const skipped = [];
     const unmatchedEmptyFields = [];
+    let matchedCount = 0;
 
     for (let idx = 0; idx < controls.length; idx++) {
       const el = controls[idx];
       const desc = getFieldDescriptor(el, doc);
       const match = matchProfileValueForFieldDescriptor(desc, profile);
+      if (match) matchedCount++;
       if (!match) {
         const curVal = normalizeText(desc.currentValue);
         if (!curVal && !isSkippableInputDescriptor(desc)) {
@@ -974,16 +1071,24 @@
     }
 
     let message;
-    if (filled.length) {
+    let status = "ok";
+    if (!controls.length) {
+      status = "no_inputs_visible";
+      message = "No editable Business info inputs are visible. Open Business details → Edit first (the editor must show Legal name / Address / Phone inputs).";
+    } else if (filled.length) {
       message = `Filled ${filled.length} field(s) from your Udyam PDF.`;
     } else if (unmatchedEmptyFields.length) {
       message = `Found ${unmatchedEmptyFields.length} empty input(s) whose labels were hidden.`;
+    } else if (!matchedCount) {
+      status = "no_matching_fields";
+      message = "Inputs are visible but none match Udyam fields. Check the labels or fill manually.";
     } else {
       message = "All matched fields on this screen are already filled.";
     }
 
     return {
-      ok: true,
+      ok: status !== "no_inputs_visible",
+      status,
       guardrail_stopped: false,
       context,
       filled,
@@ -1389,6 +1494,38 @@
     return { ok: true, findings };
   }
 
+  /** Keep ?business_id=... when moving between Stage 1 (business_info) and Stage 2 (security_center). */
+  function buildMetaUrlPreservingBusinessId(targetUrl, currentUrl) {
+    try {
+      const target = new URL(targetUrl);
+      const cur = currentUrl ? new URL(currentUrl) : null;
+      const bid = (cur && cur.searchParams.get("business_id")) || "";
+      if (bid && !target.searchParams.get("business_id")) target.searchParams.set("business_id", bid);
+      return target.toString();
+    } catch (_err) {
+      return targetUrl;
+    }
+  }
+
+  /** Honest, human-readable diagnosis of why Business Info did or did not edit on this page. */
+  function diagnoseCurrentMetaPage(doc) {
+    const url = (doc && doc.location && doc.location.href) || "";
+    const onBizInfo = /\/settings\/business_info/i.test(url);
+    const onSecCenter = /\/settings\/security_center/i.test(url);
+    const editorOpen = isBusinessDetailsEditorOpen(doc);
+    const editBtn = findBusinessDetailsEditButton(doc);
+    const scope = findBusinessDetailsEditScope(doc);
+    const inputs = scope ? collectEditableControls(doc, scope).length : 0;
+    let hint;
+    if (!onBizInfo && !onSecCenter) hint = "Open business.facebook.com Business settings (Business Info or Security Centre) first.";
+    else if (onBizInfo && !editorOpen && editBtn) hint = "Business details editor is closed. Click '1 · Edit Business Info Now' to open it and fill.";
+    else if (onBizInfo && !editorOpen) hint = "Could not find the Business details 'Edit' button. Open Business details → Edit manually, then click Fill again.";
+    else if (editorOpen && !inputs) hint = "Editor detected but no editable inputs yet. Wait for the form to finish loading, then retry.";
+    else if (editorOpen) hint = "Editor open with inputs — ready to fill.";
+    else if (onSecCenter) hint = "Security Centre page — use the BM Verify step-runner (OTP / CAPTCHA stay manual).";
+    return { url, on_business_info: onBizInfo, on_security_center: onSecCenter, editor_open: editorOpen, edit_button_found: Boolean(editBtn), editable_inputs: inputs, hint };
+  }
+
   const api = {
     ASSISTANT_HOST_ID,
     STAGE1_BUSINESS_INFO_URL,
@@ -1407,6 +1544,10 @@
     detectMetaPageContext,
     detectActivePortfolioName,
     findBusinessDetailsEditButton,
+    isBusinessDetailsEditorOpen,
+    findBusinessDetailsEditScope,
+    buildMetaUrlPreservingBusinessId,
+    diagnoseCurrentMetaPage,
     matchProfileValueForFieldDescriptor,
     setReactInputValue,
     getFieldDescriptor,
