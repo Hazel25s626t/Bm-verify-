@@ -152,3 +152,15 @@ export function getUdyamStateHint(udyamNumber) {
   if (!m) return null;
   return UDYAM_STATE_CODES[m[1].toUpperCase()] || null;
 }
+
+export const INDIAN_STATES = INDIAN_STATES_AND_UTS;
+
+export function formatIndiaPhoneIntl(phoneRaw) {
+  const digits = String(phoneRaw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  let ten = digits;
+  if (digits.length === 12 && digits.startsWith("91")) ten = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith("0")) ten = digits.slice(1);
+  if (ten.length === 10) return `+91${ten}`;
+  return digits.startsWith("91") ? `+${digits}` : `+91${digits}`;
+}

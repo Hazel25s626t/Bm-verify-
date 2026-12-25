@@ -1,4 +1,4 @@
-# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.0.0 PRO)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.1.0 PRO)
 
 **Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
@@ -6,7 +6,7 @@ Version **3.0.0** is a complete ground-up pro overhaul calibrated directly to al
 
 ---
 
-## What's New in v3.0.0 PRO
+## What's New in v3.1.0 PRO
 
 1. **1-Click 2-Stage Visible Auto-Pilot (`js/meta_autopilot_engine.js`):**
    - **Stage 1 — Business Info (`/latest/settings/business_info`):** Targets the exact `Business details → Edit` button (never Portfolio Name `Edit`), overwrites stale entries (like `State: INDIA` and `Website: https://yopmail.com/`) with genuine Udyam details, and saves.

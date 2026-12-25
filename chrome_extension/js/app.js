@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.0.0 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.1.0 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -289,7 +289,7 @@
 
     setBanner(`Reading & extracting '${file.name}' locally (original PDF untouched)…`);
     try {
-      const extracted = await EX.extractProfileFromPdfFile(file);
+      const extracted = await EX.extractUdyamFromPdfFile(file);
       const buf = await file.arrayBuffer();
       const b64 = EX.arrayBufferToBase64(buf);
 
@@ -301,8 +301,8 @@
       appState = await S.ingestPdfFile(appState, extracted, {
         filename: file.name,
         size_bytes: file.size,
-        sha256: extracted.sha256,
-        pages: extracted.pages,
+        sha256: extracted.metadata.sha256,
+        pages: extracted.metadata.page_count,
         base64: b64,
       });
 

@@ -1,5 +1,5 @@
 /**
- * Popup Controller for BM Verify Auto-Pilot v3.0.0.
+ * Popup Controller for BM Verify Auto-Pilot v3.1.0.
  */
 (function () {
   "use strict";
