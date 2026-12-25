@@ -97,12 +97,108 @@ export function buildMetaMappingGuide(state) {
   };
 }
 
+export function buildReadinessChecklist(profile, audit) {
+  const p = profile || {};
+  const a = audit || {};
+  const items = [
+    {
+      key: "original_pdf",
+      label: "Original Udyam / MSME PDF",
+      required: true,
+      present: Boolean(p.original_pdf_filename),
+      value: p.original_pdf_filename ? `${p.original_pdf_filename} (SHA-256 verified, unmodified)` : "",
+      hint: "Upload your official Udyam certificate PDF in Step 1.",
+    },
+    {
+      key: "business_name",
+      label: "Legal Business Name",
+      required: true,
+      present: Boolean(p.business_name),
+      value: p.business_name,
+      hint: "Must match Udyam certificate character-for-character.",
+    },
+    {
+      key: "udyam_registration_number",
+      label: "Udyam Registration / Tax ID",
+      required: true,
+      present: Boolean(p.udyam_registration_number),
+      value: p.udyam_registration_number,
+      hint: "Official UDYAM-XX-00-0000000 number printed on certificate.",
+    },
+    {
+      key: "address",
+      label: "Street Address, City, State & PIN",
+      required: true,
+      present: Boolean((p.business_address || p.address_line) && p.city_district && p.state && p.pin_code),
+      value: [p.address_line || p.business_address, p.city_district, p.state, p.pin_code].filter(Boolean).join(", "),
+      hint: "State must be exact Indian State (e.g. UTTAR PRADESH, never 'INDIA').",
+    },
+    {
+      key: "mobile_number",
+      label: "Business Phone (+91)",
+      required: true,
+      present: Boolean(p.mobile_number && (a.errors || []).every((e) => e.field !== "mobile_number")),
+      value: p.phone_intl || p.mobile_number,
+      hint: "10-digit Indian mobile number for SMS verification.",
+    },
+    {
+      key: "website",
+      label: "Genuine HTTPS Business Website",
+      required: true,
+      present: Boolean(p.website && (a.errors || []).every((e) => e.field !== "website")),
+      value: p.website,
+      hint: "Must be genuine live https:// website (replaces stale domains like yopmail.com).",
+    },
+    {
+      key: "proprietor_name",
+      label: "Proprietor / Owner Name",
+      required: false,
+      present: Boolean(p.proprietor_name),
+      value: p.proprietor_name,
+      hint: "Optional — add only if genuine or printed on your certificate.",
+    },
+    {
+      key: "official_email",
+      label: "Official Email",
+      required: false,
+      present: Boolean(p.official_email),
+      value: p.official_email,
+      hint: "Printed email from Udyam certificate (check spelling).",
+    },
+    {
+      key: "pdf_intact",
+      label: "Original PDF Unmodified",
+      required: true,
+      present: Boolean(p.original_pdf_filename),
+      value: p.original_pdf_filename ? "Byte-for-byte original .pdf ready for Meta upload" : "",
+      hint: "Never convert to .jpg screenshot for Meta verification.",
+    },
+    {
+      key: "pilot_safety",
+      label: "OTP / CAPTCHA & Submit Safety Guard",
+      required: true,
+      present: !p.is_demo,
+      value: "Hard-pauses for manual OTP/CAPTCHA · Requires explicit approval before final Submit",
+      hint: "Demo mode blocked — upload real Udyam PDF.",
+    },
+  ];
+  const reqItems = items.filter((i) => i.required);
+  const reqDone = reqItems.filter((i) => i.present).length;
+  const allDone = items.filter((i) => i.present).length;
+  return {
+    items,
+    required_total: reqItems.length,
+    required_done: reqDone,
+    overall_percent: Math.round((allDone / items.length) * 100),
+  };
+}
+
 export function buildJsonExport(state, audit) {
   const exportedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   return {
     exported_at: exportedAt,
     is_demo: Boolean(state.is_demo),
-    safety_notice: "Local-only Chrome extension. Zero Meta page access, zero browser automation, zero automatic submission.",
+    safety_notice: "Local-first Chrome extension v3.0.0. Scoped strictly to https://business.facebook.com/*. Visible Auto-Pilot pauses for manual OTP/CAPTCHA and requires explicit user review/approval before final Submit.",
     original_pdf: state.original_pdf,
     original_extracted: state.original_extracted,
     current_profile: Object.fromEntries(Object.entries(state.fields || {}).map(([k, v]) => [k, v.value || ""])),

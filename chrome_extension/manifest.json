@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Udyam PDF Extractor & BM Verify Autofill",
-  "short_name": "BM Verify Autofill",
-  "version": "2.1.0",
-  "description": "100% local official Udyam/MSME PDF extractor, unified all-in-one dashboard, and 1-click BM Verify autofill assistant for Meta Business Suite (business.facebook.com). No stealth, no CAPTCHA/OTP bypass, never auto-submits.",
+  "name": "BM Verify Auto-Pilot & Udyam Extractor",
+  "short_name": "BM Verify Pilot",
+  "version": "3.0.0",
+  "description": "Pro-level 100% local Udyam/MSME PDF extractor and 2-stage Meta Business Suite Auto-Pilot (Stage 1: Business Info -> Stage 2: Security Centre BM Verify) for business.facebook.com. Pauses for manual OTP/CAPTCHA and requires user approval before final Submit.",
   "permissions": [
     "storage",
     "sidePanel",
@@ -15,7 +15,7 @@
     "https://business.facebook.com/*"
   ],
   "action": {
-    "default_title": "BM Verify Autofill — Open Panel / Workspace",
+    "default_title": "BM Verify Auto-Pilot — Launch / Status",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -40,6 +40,7 @@
       ],
       "js": [
         "js/meta_autofill_engine.js",
+        "js/meta_autopilot_engine.js",
         "js/content_meta_autofill.js"
       ],
       "run_at": "document_idle"

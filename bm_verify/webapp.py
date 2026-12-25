@@ -86,6 +86,10 @@ def create_app(data_dir: str | Path | None = None) -> Flask:
     def serve_ext_manifest():
         return send_from_directory(str(EXTENSION_DIR), "manifest.json")
 
+    @app.route("/popup.html")
+    def serve_ext_popup():
+        return send_from_directory(str(EXTENSION_DIR), "popup.html")
+
     @app.route("/extension/")
     @app.route("/extension/<path:filename>")
     def serve_extension_ui(filename: str = "index.html"):

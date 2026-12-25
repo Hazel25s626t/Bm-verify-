@@ -151,7 +151,10 @@ function looksLikeFieldHeader(line) {
 }
 
 function cleanExtractedValue(val) {
-  return stripDevanagari(val).replace(/^[ \t:|\-•●*]+|[ \t:|\-•●*]+$/g, "").replace(/\s{2,}/g, " ").trim();
+  return stripDevanagari(String(val || "").replace(/[\r\n]+/g, " "))
+    .replace(/^[ \t:|\-•●*]+|[ \t:|\-•●*]+$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function normalizeUdyamNumber(raw) {
@@ -520,8 +523,9 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
     let majorActivity = extractLabeledValue(lines, ["major\\s+activity(?:\\s+in\\s+udyam)?"]);
     if (majorActivity) {
       majorActivity = cleanExtractedValue(majorActivity.replace(/\[For\s+availing.*$/i, ""));
-      const mRev = majorActivity.match(/^([A-Za-z]{3,20})\s*\|?\s*major\s+activity\b/i);
+      const mRev = majorActivity.match(/^([A-Za-z]{3,20})\s*(?:\|\s*)+major\s+activity\b/i);
       if (mRev) majorActivity = mRev[1].trim();
+      majorActivity = cleanExtractedValue(majorActivity.replace(/\bmajor\s+activity\b.*$/i, ""));
       if (/^social\s+category/i.test(majorActivity) || looksLikeFieldHeader(majorActivity)) {
         majorActivity = "";
       }
@@ -529,7 +533,7 @@ export function extractUdyamFromText(rawText, visualRowsText = "") {
     if (!majorActivity) {
       for (let idx = 0; idx < lines.length; idx++) {
         const ln = stripDevanagari(lines[idx]);
-        const mRev = ln.match(/^([A-Za-z]{3,20})\s*\|?\s*major\s+activity\b/i);
+        const mRev = ln.match(/^([A-Za-z]{3,20})\s*(?:\|\s*)+major\s+activity\b/i);
         if (mRev && !/^(social|major)$/i.test(mRev[1])) {
           majorActivity = mRev[1].trim();
           break;

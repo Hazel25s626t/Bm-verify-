@@ -2,86 +2,123 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>BM Verify Autofill — Udyam Companion</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BM Verify Pilot</title>
   <style>
     * { box-sizing: border-box; }
     body {
-      width: 345px;
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      width: 340px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f8fafc;
       color: #0f172a;
       font-size: 13px;
     }
     .hdr {
-      background: #0f172a; color: #f8fafc; padding: 12px 13px;
-      display: flex; align-items: center; gap: 9px;
+      background: linear-gradient(135deg, #0b1120 0%, #1e1b4b 100%);
+      color: #f8fafc;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
-    .hdr img { width: 26px; height: 26px; border-radius: 6px; }
-    .hdr h1 { margin: 0; font-size: 13.8px; }
-    .hdr p { margin: 2px 0 0; font-size: 11px; color: #94a3b8; }
-    .body { padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; }
-    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 9px 10px; }
-    .lbl { font-size: 10.5px; font-weight: 700; text-transform: uppercase; color: #64748b; }
-    .val { font-weight: 700; font-size: 13.5px; margin-top: 2px; }
-    .sub { font-size: 11.5px; color: #475569; margin-top: 2px; }
-    .stage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .ico {
+      width: 30px; height: 30px; border-radius: 8px;
+      background: linear-gradient(135deg, #4f46e5, #10b981);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 15px; color: #fff;
+    }
+    .title { font-weight: 800; font-size: 14.5px; letter-spacing: -0.01em; }
+    .sub { font-size: 11px; color: #94a3b8; }
+    .badge-v {
+      background: rgba(16, 185, 129, 0.18); color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 700;
+    }
+    .body { padding: 13px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .status-card {
+      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 11px; padding: 10px 12px;
+    }
+    .status-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .biz-name { font-weight: 700; font-size: 14px; color: #0f172a; }
+    .biz-sub { font-size: 11.5px; color: #475569; margin-top: 2px; }
+    .pill {
+      font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+    }
+    .pill-ok { background: #d1fae5; color: #065f46; }
+    .pill-warn { background: #fef3c7; color: #92400e; }
+    .pill-err { background: #fee2e2; color: #991b1b; }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      width: 100%; padding: 8px 9px; border-radius: 7px; font-weight: 700; font-size: 12px;
-      border: 1px solid transparent; cursor: pointer;
+      width: 100%; border-radius: 10px; border: 1px solid transparent;
+      padding: 10px 12px; font-weight: 700; font-size: 13px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     }
-    .btn-green { background: #059669; color: #fff; font-size: 12.5px; padding: 9px 10px; }
-    .btn-green:hover { background: #047857; }
-    .btn-primary { background: #1a56db; color: #fff; }
-    .btn-primary:hover { background: #1444b3; }
-    .btn-secondary { background: #eef2ff; color: #1e40af; border-color: #93c5fd; }
-    .btn-secondary:hover { background: #dbeafe; }
-    .btn-ghost { background: #fff; color: #0f172a; border-color: #cbd5e1; }
-    .btn-ghost:hover { background: #f1f5f9; }
-    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .status-msg {
-      padding: 7px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600;
-      background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe;
+    .btn-green { background: linear-gradient(135deg, #059669, #10b981); color: #fff; box-shadow: 0 4px 12px rgba(16,185,129,0.24); }
+    .btn-green:hover { background: linear-gradient(135deg, #047857, #059669); }
+    .btn-indigo { background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff; }
+    .btn-indigo:hover { background: #4338ca; }
+    .btn-soft { background: #fff; color: #1e293b; border-color: #cbd5e1; padding: 8px 9px; font-size: 12px; }
+    .btn-soft:hover { background: #f1f5f9; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .tab-strip {
+      font-size: 11.5px; color: #475569; background: #f1f5f9;
+      border-radius: 8px; padding: 6px 9px; display: flex; align-items: center; justify-content: space-between;
     }
-    .status-msg.ok { background: #ecfdf5; color: #065f46; border-color: #a7f3d0; }
-    .status-msg.warn { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
-    .foot { font-size: 10.5px; color: #64748b; line-height: 1.35; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+    .msg { font-size: 11.8px; border-radius: 8px; padding: 7px 9px; display: none; }
+    .msg.ok { display: block; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .msg.err { display: block; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+    .foot { font-size: 10.6px; color: #64748b; text-align: center; line-height: 1.4; }
   </style>
 </head>
 <body>
   <div class="hdr">
-    <img src="icons/icon48.png" alt="Logo" />
-    <div>
-      <h1>BM Verify Autofill v2.1</h1>
-      <p>Udyam PDF Extractor · Business Info → BM Verify</p>
+    <div class="brand">
+      <span class="ico">⚡</span>
+      <div>
+        <div class="title">BM Verify Auto-Pilot</div>
+        <div class="sub">Udyam PDF → Business Info → BM Verify</div>
+      </div>
     </div>
+    <span class="badge-v">v3.0.0</span>
   </div>
 
   <div class="body">
-    <div class="card">
-      <div class="lbl">Active MSME / Udyam Profile</div>
-      <div id="pop-biz" class="val">Loading…</div>
-      <div id="pop-sub" class="sub"></div>
+    <div class="status-card" id="profile-card">
+      <div class="status-row">
+        <div>
+          <div class="biz-name" id="p-name">Checking Udyam PDF…</div>
+          <div class="biz-sub" id="p-meta">Loading local profile…</div>
+        </div>
+        <span class="pill pill-warn" id="p-pill">…</span>
+      </div>
     </div>
 
-    <button id="btn-summon-panel" class="btn btn-green" type="button">⚡ Show / Inject BM Verify Panel on Meta Tab</button>
-    <button id="btn-autofill-now" class="btn btn-primary" type="button">🚀 1-Click Autofill Active Meta Page</button>
-
-    <div class="stage-grid">
-      <button id="btn-stage1" class="btn btn-secondary" type="button">1 · Business Info</button>
-      <button id="btn-stage2" class="btn btn-secondary" type="button">2 · BM Verify</button>
+    <div class="tab-strip" id="tab-status">
+      <span><span class="dot" id="tab-dot" style="background:#94a3b8"></span><span id="tab-text">Checking Meta tab…</span></span>
+      <span id="stage-prog" style="font-weight:700;color:#3730a3"></span>
     </div>
 
-    <div class="row2">
-      <button id="btn-attach-pdf" class="btn btn-ghost" type="button">📎 Attach Udyam PDF</button>
-      <button id="btn-open-workspace" class="btn btn-ghost" type="button">📋 Open All-in-One UI</button>
+    <button class="btn btn-green" id="btn-full-auto" type="button">⚡ Launch Full Auto-Verification</button>
+
+    <div class="grid-2">
+      <button class="btn btn-soft" id="btn-stage1" type="button">1 · Business Info</button>
+      <button class="btn btn-soft" id="btn-stage2" type="button">2 · BM Verify</button>
     </div>
 
-    <div id="pop-status" class="status-msg hidden"></div>
+    <div class="grid-2">
+      <button class="btn btn-soft" id="btn-hud" type="button">🛡️ Show HUD on Meta</button>
+      <button class="btn btn-soft" id="btn-attach-pdf" type="button">📎 Attach Orig. PDF</button>
+    </div>
+
+    <button class="btn btn-indigo" id="btn-open-dash" type="button">🚀 Open Pro Dashboard &amp; Upload PDF</button>
+
+    <div class="msg" id="popup-msg"></div>
 
     <div class="foot">
-      Scoped strictly to <strong>business.facebook.com</strong> · Uses your genuine Udyam PDF details · Never bypasses OTP/CAPTCHA · Manual Submit only.
+      Scoped strictly to <strong>business.facebook.com</strong>.<br />
+      Pauses for OTP/CAPTCHA · Manual approval before final Submit.
     </div>
   </div>
 

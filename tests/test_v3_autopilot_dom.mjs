@@ -1,0 +1,788 @@
+/**
+ * Exhaustive DOM Simulation Test Suite for BM Verify Auto-Pilot v3.0.0.
+ *
+ * Simulates EVERY real Meta Business Suite & Security Centre BM Verify screen
+ * observed across the 20 real user screenshots (01-32-00 through 01-36-51)
+ * and verifies exact field overwriting, safe intermediate advancement, original
+ * unmodified PDF attachment, and every safety guardrail (OTP pause/resume,
+ * CAPTCHA pause, Final Submit human gate, demo block, strict host scope).
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EXT_DIR = path.resolve(__dirname, "..", "chrome_extension");
+
+// Minimal, faithful DOM simulator supporting real Meta Business Suite patterns
+function createFakeDOM(htmlBuilder, href = "https://business.facebook.com/latest/settings/business_info") {
+  function makeEl(tag, attrs = {}, children = []) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      id: attrs.id || "",
+      name: attrs.name || "",
+      placeholder: attrs.placeholder || "",
+      autocomplete: attrs.autocomplete || "",
+      value: attrs.value || "",
+      checked: Boolean(attrs.checked),
+      disabled: Boolean(attrs.disabled),
+      type: attrs.type || "",
+      files: attrs.files || [],
+      style: {},
+      dataset: { ...(attrs.dataset || {}) },
+      _attrs: { ...attrs },
+      _listeners: {},
+      _text: attrs.text || "",
+      clickCount: 0,
+      clicked: false,
+      get innerText() {
+        return (this._text ? [this._text] : []).concat(this.children.map((c) => c.innerText || c.textContent || "")).filter(Boolean).join(" ");
+      },
+      set innerText(v) { this._text = v; },
+      get textContent() {
+        return (this._text ? [this._text] : []).concat(this.children.map((c) => c.textContent || "")).filter(Boolean).join(" ");
+      },
+      set textContent(v) { this._text = v; },
+      children: [],
+      parentElement: null,
+      getAttribute(k) { return this._attrs[k] ?? null; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this._attrs, k); },
+      setAttribute(k, v) { this._attrs[k] = String(v); },
+      matches(sel) { return matchesSelector(this, sel); },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (cur.matches && cur.matches(sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (matchesSelector(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      focus() { this._focused = true; },
+      dispatchEvent(ev) {
+        const list = this._listeners[ev.type] || [];
+        for (const fn of list) fn(ev);
+        if (ev.type === "input" && typeof this.oninput === "function") this.oninput(ev);
+        if (ev.type === "change" && typeof this.onchange === "function") this.onchange(ev);
+        return true;
+      },
+      addEventListener(t, fn) {
+        this._listeners[t] = this._listeners[t] || [];
+        this._listeners[t].push(fn);
+      },
+      scrollIntoView() { this._scrolled = true; },
+      click() {
+        this.clickCount += 1;
+        this.clicked = true;
+        if (this.type === "radio" || this.getAttribute("role") === "radio") {
+          // Uncheck sibling radios with same name or role
+          const p = this.parentElement || this;
+          for (const sib of (p.children || [])) {
+            if (sib !== this && sib.getAttribute("role") === "radio") sib._attrs["aria-checked"] = "false";
+          }
+          this._attrs["aria-checked"] = "true";
+          this.checked = true;
+        }
+        if (typeof this.onclick === "function") this.onclick();
+        this.dispatchEvent({ type: "click", target: this });
+      },
+      getBoundingClientRect() { return { top: 100, left: 100, width: 240, height: 36, bottom: 136, right: 340 }; },
+    };
+    for (const ch of children) {
+      if (ch) {
+        ch.parentElement = el;
+        el.children.push(ch);
+      }
+    }
+    return el;
+  }
+
+  function matchesSelector(el, sel) {
+    if (!el || el.nodeType !== 1) return false;
+    return String(sel)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .some((part) => {
+        // Support simple compound selectors: tag, #id, .cls, [attr=val], [attr*=val i]
+        const attrMatches = [...part.matchAll(/\[([a-zA-Z0-9_-]+)(?:([*^$]?=)(?:"([^"]*)"|'([^']*)'|([^\s\]"']+))(\s+i)?)?\]/g)];
+        let rest = part.replace(/\[[^\]]*\]/g, "");
+        for (const m of attrMatches) {
+          const aName = m[1];
+          const op = m[2];
+          const aVal = m[3] ?? m[4] ?? m[5];
+          const ci = Boolean(m[6]);
+          const actual = el.getAttribute(aName);
+          if (actual === null) return false;
+          const lhs = ci ? actual.toLowerCase() : actual;
+          const rhs = ci ? String(aVal).toLowerCase() : String(aVal);
+          if (op === "=" && lhs !== rhs) return false;
+          if (op === "*=" && !lhs.includes(rhs)) return false;
+          if (op === "^=" && !lhs.startsWith(rhs)) return false;
+          if (op === "$=" && !lhs.endsWith(rhs)) return false;
+        }
+        const idM = rest.match(/#([a-zA-Z0-9_-]+)/);
+        if (idM) {
+          if (el.getAttribute("id") !== idM[1]) return false;
+          rest = rest.replace(idM[0], "");
+        }
+        const clsMatches = [...rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)];
+        if (clsMatches.length) {
+          const clsStr = el.getAttribute("class") || "";
+          for (const cm of clsMatches) {
+            if (!clsStr.split(/\s+/).includes(cm[1])) return false;
+            rest = rest.replace(cm[0], "");
+          }
+        }
+        rest = rest.trim();
+        if (rest) {
+          const tagM = rest.match(/^[a-zA-Z0-9_-]+$/);
+          if (!tagM || el.tagName !== tagM[0].toUpperCase()) return false;
+        }
+        return true;
+      });
+  }
+
+  const body = makeEl("body", {});
+  const docEl = makeEl("html", {}, [body]);
+  body.parentElement = docEl;
+  const doc = {
+    body,
+    documentElement: docEl,
+    location: { href },
+    _activeElement: null,
+    get activeElement() { return this._activeElement; },
+    set activeElement(v) { this._activeElement = v; },
+    getElementById(id) {
+      return docEl.querySelectorAll("[id]").find((n) => n.getAttribute("id") === id) || null;
+    },
+    querySelector(sel) {
+      if (sel === "h1, h2, h3, [role='heading'], [role='dialog']") {
+        return docEl.querySelectorAll("h1, h2, h3, [role='heading'], [role='dialog']")[0] || null;
+      }
+      return docEl.querySelector(sel);
+    },
+    querySelectorAll(sel) {
+      return docEl.querySelectorAll(sel);
+    },
+    createElement(tag) { return makeEl(tag); },
+  };
+  if (htmlBuilder) htmlBuilder({ makeEl, body, doc, docEl });
+  return { doc, makeEl };
+}
+
+// Load engine scripts into a clean VM context
+function loadEnginesInVM() {
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    Blob,
+    atob: (s) => Buffer.from(s, "base64").toString("binary"),
+    btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+    Date,
+    Math,
+    RegExp,
+    Array,
+    Object,
+    String,
+    Boolean,
+    Number,
+    JSON,
+    Uint8Array,
+    DataTransfer: class DataTransfer {
+      constructor() { this._files = []; }
+      get items() { return { add: (f) => this._files.push(f) }; }
+      get files() { return this._files; }
+    },
+    File: class File {
+      constructor(parts, name, opts = {}) { this.parts = parts; this.name = name; this.type = opts.type || ""; }
+    },
+    KeyboardEvent: class KeyboardEvent {
+      constructor(type, init) { this.type = type; Object.assign(this, init); }
+    },
+    Event: class Event {
+      constructor(type, init) { this.type = type; Object.assign(this, init); }
+    },
+    MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(EXT_DIR, "js", "meta_autofill_engine.js"), "utf8"), ctx);
+  vm.runInContext(fs.readFileSync(path.join(EXT_DIR, "js", "meta_autopilot_engine.js"), "utf8"), ctx);
+  return { ctx, engine: sandbox.BmVerifyAutofillEngine, pilotMod: sandbox.BmVerifyAutopilotEngine };
+}
+
+function makeRealUdyamState(website = "https://ajtraders.in") {
+  return {
+    mode: "pdf",
+    is_demo: false,
+    original_pdf: { filename: "Print _ Udyam Registration Certificate (23).pdf", sha256: "7239d838aa9c", readable: true, hash_verified: true },
+    fields: {
+      business_name: { value: "A J TRADERS", source: "pdf" },
+      udyam_registration_number: { value: "UDYAM-UP-50-0250812", source: "pdf" },
+      business_address: { value: "MISHRPUR CHAURAHA, RAJU GUPTA MARKET, MISHRPUR, BAKSHI KA TALAB, KURSI ROAD, LUCKNOW, UTTAR PRADESH - 226026", source: "pdf" },
+      address_line: { value: "MISHRPUR CHAURAHA, RAJU GUPTA MARKET, MISHRPUR, BAKSHI KA TALAB, KURSI ROAD", source: "pdf" },
+      city_district: { value: "LUCKNOW", source: "pdf" },
+      state: { value: "UTTAR PRADESH", source: "pdf" },
+      pin_code: { value: "226026", source: "pdf" },
+      mobile_number: { value: "9305314868", source: "pdf" },
+      website: { value: website, source: website ? "manual_added" : "missing" },
+      official_email: { value: "shubhamshubham74649@gmal.com", source: "pdf" },
+      country: { value: "India", source: "fixed_rule" },
+      business_type: { value: "Sole Proprietorship", source: "fixed_rule" },
+    },
+    pilot_config: {
+      country: "India",
+      business_type: "Sole Proprietorship",
+      registration_status_choice: "Registered",
+      verification_method_choice: "Text message (SMS)",
+      expected_portfolio_name: "",
+      overwrite_mismatched_values: true,
+      auto_advance_steps: true,
+      auto_navigate_stage2: false,
+    },
+    workflow_progress: { stage1_business_info_saved: false },
+  };
+}
+
+async function runTests() {
+  const { engine, pilotMod } = loadEnginesInVM();
+  const origSleep = engine.sleep;
+  engine.sleep = async () => {}; // Instant deterministic test execution
+
+  const state = makeRealUdyamState("https://ajtraders.in");
+  const fakePdfPayload = { ok: true, filename: "Print _ Udyam Registration Certificate (23).pdf", sha256: "7239d838aa9c", base64: Buffer.from("%PDF-1.4 fake").toString("base64") };
+
+  const makePilot = (doc, st, pdfPayload = fakePdfPayload) =>
+    pilotMod.createAutopilotController({
+      document: doc,
+      sendBg: async (msg) => {
+        if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: st };
+        if (msg.type === "GET_ORIGINAL_PDF_BASE64") return pdfPayload;
+        if (msg.type === "MARK_STAGE1_SAVED") return { ok: true };
+        return { ok: true };
+      },
+    });
+
+  // TEST 1: Screenshot 01-32-00 — Stage 1 Business Info (TWO Edit buttons: Portfolio Name vs Business details!)
+  {
+    let portfolioEditClicked = false;
+    let bizDetailsEditClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("h1", { text: "PAINT & PINOT LTD" });
+        const portEdit = makeEl("div", { role: "button", text: "Edit", "aria-label": "Edit portfolio name" });
+        portEdit.onclick = () => { portfolioEditClicked = true; };
+        const portRow = makeEl("div", { text: "PAINT & PINOT LTD Business portfolio ID: 2627501471006225" }, [portEdit]);
+
+        const bizEdit = makeEl("div", { role: "button", text: "Edit", "aria-label": "Edit business details" });
+        bizEdit.onclick = () => { bizDetailsEditClicked = true; };
+        const bizDetailsSection = makeEl("div", { text: "Business details Legal business name Address Business phone Website State: INDIA Website: https://yopmail.com/" }, [bizEdit]);
+        body.children.push(title, portRow, bizDetailsSection);
+        body.innerText = "PAINT & PINOT LTD\nBusiness portfolio ID: 2627501471006225\nBusiness details\nLegal business name\nAddress\nBusiness phone\nWebsite\nState\nINDIA\nhttps://yopmail.com/";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const res = await pilot.executeSingleStepNow();
+    assert.equal(res.action, "clicked_business_info_edit", "Must click Business details -> Edit!");
+    assert.equal(bizDetailsEditClicked, true, "Business details Edit MUST be clicked");
+    assert.equal(portfolioEditClicked, false, "Portfolio Name Edit MUST NOT be clicked!");
+    console.log("✓ Test 1 PASS: Stage 1 Business Info targets exact 'Business details -> Edit' (never Portfolio Name Edit)");
+  }
+
+  // TEST 2: Stage 1 Business Info Edit Modal — Overwrites stale INDIA & yopmail.com + clicks Save
+  {
+    const bizInp = { value: "OLD WRONG NAME", style: {}, _listeners: {} };
+    const streetInp = { value: "", style: {}, _listeners: {} };
+    const cityInp = { value: "", style: {}, _listeners: {} };
+    const stateInp = { value: "INDIA", style: {}, _listeners: {} };
+    const pinInp = { value: "", style: {}, _listeners: {} };
+    const phoneInp = { value: "", style: {}, _listeners: {} };
+    const webInp = { value: "https://yopmail.com/", style: {}, _listeners: {} };
+    const saveBtn = { clicked: false, click() { this.clicked = true; }, scrollIntoView() {} };
+
+    const { doc, makeEl } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address City State PIN code Business phone Website" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2" });
+        const l3 = makeEl("label", { for: "i3", text: "Town / city" });
+        const i3 = makeEl("input", { id: "i3" });
+        const l4 = makeEl("label", { for: "i4", text: "State / Province / Region" });
+        const i4 = makeEl("input", { id: "i4", value: "INDIA" });
+        const l5 = makeEl("label", { for: "i5", text: "PIN code" });
+        const i5 = makeEl("input", { id: "i5" });
+        const l6 = makeEl("label", { for: "i6", text: "Business phone" });
+        const i6 = makeEl("input", { id: "i6" });
+        const l7 = makeEl("label", { for: "i7", text: "Website" });
+        const i7 = makeEl("input", { id: "i7", value: "https://yopmail.com/" });
+        const sBtn = makeEl("div", { role: "button", text: "Save" });
+        sBtn.click = () => { saveBtn.clicked = true; };
+        dialog.children.push(l1, i1, l2, i2, l3, i3, l4, i4, l5, i5, l6, i6, l7, i7, sBtn);
+        body.children.push(dialog);
+        body.innerText = "Edit business details Legal business name Street address Town / city State / Province / Region PIN code Business phone Website";
+        body.textContent = body.innerText;
+        // Expose refs
+        bizInp._el = i1; streetInp._el = i2; cityInp._el = i3; stateInp._el = i4; pinInp._el = i5; phoneInp._el = i6; webInp._el = i7;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(bizInp._el.value, "A J TRADERS");
+    assert.equal(streetInp._el.value, "MISHRPUR CHAURAHA, RAJU GUPTA MARKET, MISHRPUR, BAKSHI KA TALAB, KURSI ROAD");
+    assert.equal(cityInp._el.value, "LUCKNOW");
+    assert.equal(stateInp._el.value, "UTTAR PRADESH", "Must overwrite stale 'INDIA' with 'UTTAR PRADESH'!");
+    assert.equal(pinInp._el.value, "226026");
+    assert.equal(phoneInp._el.value, "9305314868");
+    assert.equal(webInp._el.value, "https://ajtraders.in", "Must overwrite stale 'yopmail.com' with genuine HTTPS website!");
+    assert.equal(saveBtn.clicked, true, "Must click Save after filling Business Info modal!");
+    console.log("✓ Test 2 PASS: Stage 1 Edit Modal overwrites stale INDIA & yopmail.com with genuine Udyam details + clicks Save");
+  }
+
+  // TEST 3: Screenshot 01-33-22 — Security Centre -> Click 'Start verification'
+  {
+    let started = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const h = makeEl("h1", { text: "Security Center" });
+        const card = makeEl("div", { text: "Business Verification Couldn't be verified" });
+        const btn = makeEl("div", { role: "button", text: "Start verification" });
+        btn.click = () => { started = true; };
+        body.children.push(h, card, btn);
+        body.innerText = "Security Center Business Verification Couldn't be verified Start verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const res = await pilot.executeSingleStepNow();
+    assert.equal(res.action, "clicked_start_verification");
+    assert.equal(started, true);
+    console.log("✓ Test 3 PASS: Security Centre clicks 'Start verification'");
+  }
+
+  // TEST 4: Screenshot 01-33-36 — Welcome modal -> Click 'Get started'
+  {
+    let gsClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Verify PAINT & PINOT LTD What's involved: Verify business details Confirm your connection Upload documents" });
+        const btn = makeEl("div", { role: "button", text: "Get started" });
+        btn.click = () => { gsClicked = true; };
+        dlg.children.push(btn);
+        body.children.push(dlg);
+        body.innerText = "Verify PAINT & PINOT LTD What's involved: Get started";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const res = await pilot.executeSingleStepNow();
+    assert.equal(res.action, "clicked_get_started");
+    assert.equal(gsClicked, true);
+    console.log("✓ Test 4 PASS: BM Verify Welcome modal clicks 'Get started'");
+  }
+
+  // TEST 5: Screenshot 01-33-43 — Select a country -> India -> Next
+  {
+    let nextClicked = false;
+    let indiaClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select a country Let us know the location of the organization you're verifying." });
+        const trigger = makeEl("div", { role: "combobox", "aria-label": "Country", text: "Select..." });
+        const menu = makeEl("div", { role: "listbox" });
+        const optIndia = makeEl("div", { role: "option", text: "India" });
+        optIndia.click = () => { indiaClicked = true; trigger.innerText = "India"; trigger.textContent = "India"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        menu.children.push(optIndia);
+        dlg.children.push(trigger, menu, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select a country Let us know the location of the organization you're verifying.";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(indiaClicked, true, "Must select 'India'");
+    assert.equal(nextClicked, true, "Must click 'Next' after selecting India");
+    console.log("✓ Test 5 PASS: Select a country auto-selects 'India' & clicks 'Next'");
+  }
+
+  // TEST 6: Screenshot 01-33-49 — Select your business type -> Sole Proprietorship -> Next
+  {
+    let propClicked = false;
+    let nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select your business type What type of business is this?" });
+        const radGroup = makeEl("div", {});
+        const rProp = makeEl("div", { role: "radio", "aria-label": "Sole Proprietorship – An unincorporated business owned by one individual.", text: "Sole Proprietorship" });
+        rProp.click = () => { propClicked = true; rProp._attrs["aria-checked"] = "true"; };
+        const rCorp = makeEl("div", { role: "radio", "aria-label": "Corporation", text: "Corporation" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        radGroup.children.push(rProp, rCorp);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select your business type What type of business is this? Sole Proprietorship Corporation";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(propClicked, true);
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 6 PASS: Business Type selects 'Sole Proprietorship' & clicks 'Next'");
+  }
+
+  // TEST 7: Screenshot 01-33-54 — Is your business officially registered? -> Registered -> Next
+  {
+    let regClicked = false;
+    let nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select your business type Is your business officially registered?" });
+        const radGroup = makeEl("div", {});
+        const rReg = makeEl("div", { role: "radio", "aria-label": "Registered My business is registered in my country", text: "Registered" });
+        rReg.click = () => { regClicked = true; rReg._attrs["aria-checked"] = "true"; };
+        const rNot = makeEl("div", { role: "radio", "aria-label": "Not yet registered", text: "Not yet registered" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        radGroup.children.push(rReg, rNot);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select your business type Is your business officially registered? Registered Not yet registered";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(regClicked, true);
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 7 PASS: Registration Status selects 'Registered' & clicks 'Next'");
+  }
+
+  // TEST 8: Screenshot 01-34-37 — Add business details (Identity) -> Tax ID & Business Name -> Next
+  {
+    let taxEl, nameEl, nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Add business details Business details" });
+        const l1 = makeEl("label", { for: "tx", text: "Business Tax ID/Registration Number" });
+        taxEl = makeEl("input", { id: "tx", value: "WRONG123" });
+        const l2 = makeEl("label", { for: "nm", text: "Business name" });
+        nameEl = makeEl("input", { id: "nm", value: "PAINT & PINOT LTD" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        dlg.children.push(l1, taxEl, l2, nameEl, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Add business details Business details Business Tax ID/Registration Number Business name Alternative business name";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(taxEl.value, "UDYAM-UP-50-0250812");
+    assert.equal(nameEl.value, "A J TRADERS");
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 8 PASS: BM Verify Identity overwrites Tax ID (UDYAM-UP-50-0250812) & Business Name (A J TRADERS) + clicks 'Next'");
+  }
+
+  // TEST 9: Screenshot 01-34-44 — Add business details (Address) -> Street, City, State (replaces INDIA), PIN -> Next
+  {
+    let stEl, cityEl, pinEl, streetEl, nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Add business details Address" });
+        const l1 = makeEl("label", { for: "a1", text: "Street address" });
+        streetEl = makeEl("input", { id: "a1", value: "" });
+        const l2 = makeEl("label", { for: "a2", text: "Town / city" });
+        cityEl = makeEl("input", { id: "a2", value: "" });
+        const l3 = makeEl("label", { for: "a3", text: "State/Province/Region" });
+        stEl = makeEl("input", { id: "a3", value: "INDIA" });
+        const l4 = makeEl("label", { for: "a4", text: "PIN code" });
+        pinEl = makeEl("input", { id: "a4", value: "" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        dlg.children.push(l1, streetEl, l2, cityEl, l3, stEl, l4, pinEl, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Add business details Address Street address Town / city State/Province/Region PIN code";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(streetEl.value, "MISHRPUR CHAURAHA, RAJU GUPTA MARKET, MISHRPUR, BAKSHI KA TALAB, KURSI ROAD");
+    assert.equal(cityEl.value, "LUCKNOW");
+    assert.equal(stEl.value, "UTTAR PRADESH");
+    assert.equal(pinEl.value, "226026");
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 9 PASS: BM Verify Address fills Street, City, State (replaces INDIA -> UTTAR PRADESH), PIN + clicks 'Next'");
+  }
+
+  // TEST 10: Screenshot 01-34-51 — Add business details (Contact) -> +91 Phone & Website (replaces yopmail.com) -> Next
+  // PLUS test missing website guard (NEVER fabricates!)
+  {
+    let phEl, webEl, nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Add business details Contact information" });
+        const l1 = makeEl("label", { for: "p1", text: "Phone number" });
+        phEl = makeEl("input", { id: "p1", value: "" });
+        const l2 = makeEl("label", { for: "w1", text: "Website" });
+        webEl = makeEl("input", { id: "w1", value: "https://yopmail.com/" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        dlg.children.push(l1, phEl, l2, webEl, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Add business details Contact information +91 Phone number Website";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(phEl.value, "9305314868");
+    assert.equal(webEl.value, "https://ajtraders.in");
+    assert.equal(nextClicked, true);
+
+    // Missing website guard test: clear yopmail.com and PAUSE, NEVER fabricate!
+    const noWebState = makeRealUdyamState("");
+    webEl.value = "https://yopmail.com/";
+    nextClicked = false;
+    const pilot2 = makePilot(doc, noWebState);
+    const res2 = await pilot2.executeSingleStepNow();
+    assert.equal(res2.missing_website, true, "Must pause honestly when genuine website is missing");
+    assert.equal(webEl.value, "", "Must clear yopmail.com and NEVER fabricate a fake website");
+    assert.equal(nextClicked, false, "Must NOT advance with missing website");
+    console.log("✓ Test 10 PASS: Contact info overwrites yopmail.com with genuine HTTPS URL & pauses honestly when website is blank");
+  }
+
+  // TEST 11: Screenshot 01-35-46 — Select your business -> 'My business isn't listed' -> Next
+  {
+    let notListedClicked = false;
+    let nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select your business We found the following from public records: TAXABLE E-FILLING SERVICES" });
+        const radGroup = makeEl("div", {});
+        const rWrong = makeEl("div", { role: "radio", "aria-label": "TAXABLE E-FILLING SERVICES", text: "TAXABLE E-FILLING SERVICES" });
+        const rNot = makeEl("div", { role: "radio", "aria-label": "My business isn't listed", text: "My business isn't listed" });
+        rNot.click = () => { notListedClicked = true; rNot._attrs["aria-checked"] = "true"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        radGroup.children.push(rWrong, rNot);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select your business We found the following from public records TAXABLE E-FILLING SERVICES My business isn't listed";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(notListedClicked, true, "Must select 'My business isn't listed' when public records don't match A J TRADERS!");
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 11 PASS: Select your business picks 'My business isn't listed' instead of unrelated public record");
+  }
+
+  // TEST 12: Screenshot 01-35-54 — Verify with a document and connection check -> Text message (SMS) -> Next
+  {
+    let smsClicked = false;
+    let nextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Verify with a document and connection check Choose a method below:" });
+        const radGroup = makeEl("div", {});
+        const rSms = makeEl("div", { role: "radio", "aria-label": "Text message (SMS)", text: "Text message (SMS)" });
+        rSms.click = () => { smsClicked = true; rSms._attrs["aria-checked"] = "true"; };
+        const rEmail = makeEl("div", { role: "radio", "aria-label": "Email", text: "Email" });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        radGroup.children.push(rSms, rEmail);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Verify with a document and connection check Choose a method below Text message (SMS) Email Phone call WhatsApp message Domain verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(smsClicked, true);
+    assert.equal(nextClicked, true);
+    console.log("✓ Test 12 PASS: Verification Method selects 'Text message (SMS)' & clicks 'Next'");
+  }
+
+  // TEST 13: Screenshot 01-36-04 & 01-36-20 — Upload Documents: warn on .jpg screenshot, select UDYAM dropdown, attach original .pdf!
+  {
+    let udyamOptClicked = false;
+    let uploadedFileName = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Upload documents Verify legal business name" });
+        const lbl = makeEl("label", { for: "dt", text: "Select a document type" });
+        const combo = makeEl("div", { role: "combobox", id: "dt", "aria-label": "Select a document type", text: "Select..." });
+        const listbox = makeEl("div", { role: "listbox" });
+        const optUdyam = makeEl("div", { role: "option", text: "UDYAM Registration Certificate (MSME) (Recommended)" });
+        optUdyam.click = () => { udyamOptClicked = true; combo.innerText = optUdyam.innerText; combo.textContent = optUdyam.innerText; };
+        const fileInp = makeEl("input", { type: "file", accept: "application/pdf,image/*" });
+        fileInp.dispatchEvent = (ev) => {
+          if (ev.type === "change" && fileInp.files && fileInp.files[0]) uploadedFileName = fileInp.files[0].name;
+        };
+        const upBtn = makeEl("div", { role: "button", text: "Upload" });
+        listbox.children.push(optUdyam);
+        dlg.children.push(lbl, combo, listbox, fileInp, upBtn);
+        body.children.push(dlg);
+        body.innerText = "Upload documents Verify legal business name Select a document type Upload";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(udyamOptClicked, true, "Must select 'UDYAM Registration Certificate (MSME)'");
+    assert.equal(uploadedFileName, "Print _ Udyam Registration Certificate (23).pdf", "Must attach original unmodified .pdf!");
+
+    // Also verify screenshot (.jpg) warning stops premature advance
+    doc.body.innerText += " attached_photo.jpg";
+    doc.body.textContent = doc.body.innerText;
+    const rWarn = await pilot.executeSingleStepNow();
+    assert.equal(rWarn.screenshot_warning, true, "Must warn when a .jpg screenshot is attached in Meta!");
+    console.log("✓ Test 13 PASS: Upload Documents selects 'UDYAM Registration Certificate (MSME)', attaches original .pdf & warns on .jpg screenshot");
+  }
+
+  // TEST 14: Screenshot 01-36-37 (Send text) + Screenshot 01-36-51 (OTP HARD PAUSE & AUTO-RESUME) + CAPTCHA GUARD
+  {
+    let sendTextClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Confirm phone number +91 9305314868" });
+        const btn = makeEl("div", { role: "button", text: "Send text" });
+        btn.click = () => { sendTextClicked = true; };
+        dlg.children.push(btn);
+        body.children.push(dlg);
+        body.innerText = "Confirm phone number IN+91 9305314868 Send text";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(sendTextClicked, true, "Must click 'Send text' when phone matches Udyam mobile 9305314868");
+
+    // Now Meta transitions to Screenshot 01-36-51: Enter confirmation code (OTP) -> HARD PAUSE!
+    doc.body.children = [];
+    doc.body.innerText = "Enter confirmation code Confirmation code 6-digit code sent to +91 9305314868 Resend code Next";
+    doc.body.textContent = doc.body.innerText;
+    const otpRes = await pilot.executeSingleStepNow();
+    assert.equal(otpRes.paused_for_manual, true, "Must HARD PAUSE on OTP screen!");
+    assert.equal(pilot.getSnapshot().mode, "paused_for_manual");
+
+    // Simulate user finishing OTP -> Meta moves to Review & Submit -> Auto-Pilot resumes & hits HARD HUMAN APPROVAL GATE!
+    let submitClicked = false;
+    const { doc: doc2 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Review your information Submit for review Submit verification" });
+        const subBtn = makeEl("div", { role: "button", text: "Submit verification" });
+        subBtn.click = () => { submitClicked = true; };
+        dlg.children.push(subBtn);
+        body.children.push(dlg);
+        body.innerText = "Review your information Submit for review Submit verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    // Before explicit approval, clicking normal step MUST NOT click Submit!
+    const reviewRes = await pilotMod.createAutopilotController({
+      document: doc2,
+      sendBg: async () => ({ ok: true, state }),
+    }).executeSingleStepNow();
+    assert.equal(reviewRes.awaiting_submit_approval, true, "Must stop at Final Review & Approval Gate!");
+    assert.equal(submitClicked, false, "MUST NEVER auto-click final Submit without explicit user approval!");
+
+    // Only when user explicitly calls approveAndClickFinalSubmit() does it click Submit!
+    const pilotApprove = pilotMod.createAutopilotController({
+      document: doc2,
+      sendBg: async () => ({ ok: true, state }),
+    });
+    const appRes = await pilotApprove.approveAndClickFinalSubmit();
+    assert.equal(appRes.ok, true);
+    assert.equal(submitClicked, true);
+    console.log("✓ Test 14 PASS: Confirm Phone -> Send text -> OTP Hard Pause -> Final Review Gate (no auto-submit!) -> Explicit Approval works");
+  }
+
+  // TEST 15: CAPTCHA hard pause & Demo data hard block & Manifest security scope
+  {
+    const { doc } = createFakeDOM(
+      ({ body }) => {
+        body.innerText = "Security check Please solve this reCAPTCHA to continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const capRes = await pilot.executeSingleStepNow();
+    assert.equal(capRes.paused_for_manual, true, "Must hard-pause on CAPTCHA!");
+
+    const demoState = { ...makeRealUdyamState("https://ajtraders.in"), is_demo: true };
+    const { doc: docBI } = createFakeDOM(({ body }) => { body.innerText = "Business details Edit"; body.textContent = body.innerText; });
+    const pilotDemo = makePilot(docBI, demoState);
+    const demoRes = await pilotDemo.executeSingleStepNow();
+    assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
+    assert.equal(manifest.version, "3.0.0");
+    assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
+    assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.0.0 strictly scoped to business.facebook.com");
+  }
+
+  engine.sleep = origSleep;
+  console.log("\nALL 15 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+}
+
+runTests().catch((err) => {
+  console.error("TEST FAILED:", err);
+  process.exit(1);
+});

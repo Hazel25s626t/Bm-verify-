@@ -406,7 +406,8 @@ def _extract_labeled_value(
 
 
 def _clean_extracted_value(val: str) -> str:
-    """Trim stray punctuation and bilingual artifacts without altering original wording."""
+    """Trim stray punctuation, embedded newlines, and bilingual artifacts without altering original wording."""
+    val = re.sub(r"[\r\n]+", " ", val or "")
     val = _strip_devanagari(val)
     val = val.strip(" \t:|-•●*")
     val = re.sub(r"\s{2,}", " ", val)
@@ -909,10 +910,11 @@ def _extract_activity_fields(
     )
     if raw_major:
         cleaned_major = re.sub(r"\[For\s+availing.*$", "", raw_major, flags=re.IGNORECASE).strip(" :-|")
-        # Handle vertical-centering layout where right value sits immediately before label ("TRADING MAJOR ACTIVITY")
-        m_rev = re.match(r"^([A-Za-z]{3,20})\s+\|?\s*major\s+activity\b", cleaned_major, flags=re.IGNORECASE)
+        # Handle vertical-centering layout where right value sits immediately before label ("TRADING MAJOR ACTIVITY" or "TRADING\nMAJOR ACTIVITY")
+        m_rev = re.match(r"^([A-Za-z]{3,20})\s*(?:\|\s*)+major\s+activity\b", cleaned_major, flags=re.IGNORECASE)
         if m_rev:
             cleaned_major = m_rev.group(1).strip()
+        cleaned_major = _clean_extracted_value(re.sub(r"\bmajor\s+activity\b.*$", "", cleaned_major, flags=re.IGNORECASE))
         if (
             cleaned_major
             and not _looks_like_field_header(cleaned_major)
@@ -958,10 +960,14 @@ def _extract_activity_fields(
         if m_n2:
             nic_2 = _clean_extracted_value(m_n2.group(1))
     if not nic_5:
-        for ln in lines:
-            m_n5 = re.search(r"\b(\d{5}\s*-\s*[A-Za-z][^|\n]+?)(?:\s+(?:Trading|Manufacturing|Services))?$", _strip_devanagari(ln), flags=re.IGNORECASE)
+        for idx_ln, ln in enumerate(lines):
+            m_n5 = re.search(r"\b(\d{5}\s*-\s*[A-Za-z][^|\n]+?)(?:\s+(Trading|Manufacturing|Services))?$", _strip_devanagari(ln), flags=re.IGNORECASE)
             if m_n5:
-                nic_5 = _clean_extracted_value(m_n5.group(1))
+                part = m_n5.group(1).strip()
+                nxt = _strip_devanagari(lines[idx_ln + 1]) if idx_ln + 1 < len(lines) else ""
+                if nxt and re.match(r"^[a-z][a-z\s,&/-]{1,35}$", nxt) and not _looks_like_field_header(nxt):
+                    part = f"{part} {nxt}"
+                nic_5 = _clean_extracted_value(part)
                 m_act_tail = re.search(r"\b(Trading|Manufacturing|Services)\s*$", _strip_devanagari(ln), flags=re.IGNORECASE)
                 if m_act_tail and not nic_activity_label:
                     nic_activity_label = m_act_tail.group(1)
