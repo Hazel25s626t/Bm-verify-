@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.7 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.8 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -474,6 +474,32 @@
       const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
       setBanner(r.ok ? "▶ Opened Stage 2: Security Centre BM Verify Auto-Pilot on Meta." : r.error || "Install extension to launch.", r.ok ? "ok" : "warn");
       setTimeout(refreshMetaTabIndicator, 1500);
+    });
+
+    $("btn-launch-whatsapp").addEventListener("click", async () => {
+      await savePilotConfigFromUI();
+      const prof = S.toProfileDict(appState);
+      if (prof.is_demo || !prof.business_name) {
+        setBanner("Upload your real Udyam PDF first — WhatsApp account name comes from the PDF business name.", "warn");
+        return;
+      }
+      const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+      setBanner(
+        r.ok ? "💬 Creating WhatsApp Account on Meta (business name · Professional Services · Display name only)…" : r.error || "Install extension to launch.",
+        r.ok ? "ok" : "warn"
+      );
+      setTimeout(refreshMetaTabIndicator, 1500);
+    });
+
+    $("btn-stop-all").addEventListener("click", async () => {
+      const r = await sendBg({ type: "STOP_AUTOPILOT_ALL" });
+      setBanner(
+        r && r.ok && r.stopped
+          ? "🛑 All Auto-Pilot process stopped on the Meta tab."
+          : (r && r.message) || "Nothing was running — Auto-Pilot is stopped.",
+        "ok"
+      );
+      setTimeout(refreshMetaTabIndicator, 800);
     });
 
     $("btn-attach-pdf-meta").addEventListener("click", async () => {

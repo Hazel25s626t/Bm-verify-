@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.7).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.8).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -175,7 +175,7 @@
             ? "Auto-Pilot started for Stage 1 (Business Info)."
             : mode === "running_whatsapp"
               ? "Auto-Pilot started for WhatsApp Business account creation (business name · Professional Services · Display name only)."
-              : "Auto-Pilot started for Stage 2 (BM Verify Security Centre).",
+              : "Auto-Pilot started for Business Verification (Security Centre — taps Start verification / Continue / primary blue button).",
         "ok"
       );
       tick(true);
@@ -702,54 +702,44 @@
         // STAGE 2: SECURITY CENTRE MAIN PAGE (Screenshot 01-33-22)
         // =========================================================
         if (ctx.screen_id === "security_center_home") {
-          const vStatus = ctx.verification_status || "";
-          // Already VERIFIED in Meta -> never restart verification.
-          if (vStatus === "verified") {
-            if (mode !== "completed_stage2") {
-              mode = "completed_stage2";
-              addLog("✓ Meta shows your business is already VERIFIED — Auto-Pilot will not restart verification. BM verification is complete for this portfolio.", "ok");
+          // BUTTON-FIRST (no BM-verification status guessing — removed per user
+          // report: page text containing "verified" wrongly claimed
+          // submitted/verified while Meta offered a Continue button).
+          // Tap the primary blue button Meta actually shows: "Start
+          // verification", "Continue", or any other primary blue action.
+          // While Meta is still loading (button present but disabled, e.g.
+          // skeleton sheet), wait with random human delays and re-check a
+          // few times instead of concluding anything from page text.
+          let lastPrimary = null;
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const primary =
+              (typeof ENGINE.findPrimaryMetaButton === "function" && ENGINE.findPrimaryMetaButton(doc, doc.body)) || null;
+            if (primary) lastPrimary = primary;
+            if (primary && !primary.disabled && primary.element) {
+              await humanTapDelay();
+              try {
+                if (typeof MouseEvent !== "undefined" && typeof primary.element.dispatchEvent === "function") {
+                  primary.element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+                  primary.element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+                }
+              } catch (_e) {}
+              primary.element.click();
+              addLog(`Stage 2: Clicked '${primary.text}' (primary blue button) in Security Centre...`, "ok");
+              const action = /^start\s+verification$/i.test(primary.text)
+                ? "clicked_start_verification"
+                : /^continue/i.test(primary.text)
+                  ? "clicked_continue_verification"
+                  : "clicked_primary_button";
+              return { ok: true, action, button_text: primary.text, context: ctx };
             }
-            notify();
-            return { ok: true, already_verified: true, context: ctx };
+            if (attempt < 5) await ENGINE.sleep(randomTapDelayMs());
           }
-          // Submitted and waiting for Meta's review -> wait, don't restart.
-          if (vStatus === "pending_review") {
-            mode = "paused";
-            addLog("⏳ Meta shows verification as submitted / pending review. There is nothing to fill right now — Auto-Pilot paused here (run it again later and it will recognise 'Verified' once Meta finishes).", "info");
-            notify();
-            return { ok: true, pending_review: true, context: ctx };
+          if (lastPrimary && lastPrimary.disabled) {
+            addLog(`Stage 2: Found Meta's blue '${lastPrimary.text}' button but it is still disabled/loading — Auto-Pilot will keep retrying as soon as Meta enables it (or tap it yourself once it turns solid blue).`, "warn");
+          } else {
+            addLog("Stage 2: Could not find a primary blue button ('Start verification' / 'Continue' / other blue action) in Security Centre yet — scroll to Business Verification in Meta, or tap its blue button once; Auto-Pilot then continues from the next screen.", "warn");
           }
-          // Find (without clicking yet) which entry button Meta is offering.
-          const visibleBtns = ENGINE.findVisibleMetaButtons(doc, doc.body);
-          const hasStart = visibleBtns.some((b) => /^start\s+verification$/i.test(b.text) && !b.disabled);
-          const hasContinue = visibleBtns.some((b) => /^continue(\s+verification)?$/i.test(b.text) && !b.disabled);
-          // Partially completed ("Pending submission") or a resumed flow
-          // (Continue shown instead of Start) -> Continue opens the next step.
-          if (hasContinue && (vStatus === "pending_submission" || !hasStart)) {
-            const contRes = await clickMetaButtonDelayed(/^continue(\s+verification)?$/i, { scope: doc.body });
-            if (contRes.clicked) {
-              addLog(
-                vStatus === "pending_submission"
-                  ? "Stage 2: Meta shows 'Pending submission' (verification partly completed) — clicked 'Continue' to resume from the remaining step."
-                  : "Stage 2: Meta shows 'Continue' here (an earlier verification step was left incomplete) — clicked it to resume verification.",
-                "ok"
-              );
-              return { ok: true, action: "clicked_continue_verification" };
-            }
-          }
-          if (vStatus === "pending_submission") {
-            mode = "paused";
-            addLog("Meta shows 'Pending submission' but Auto-Pilot could not find a Continue button. Click 'Continue' (or the Pending submission item) in Meta once — Auto-Pilot then continues automatically from the next screen.", "warn");
-            notify();
-            return { ok: false, reason: "pending_submission_no_continue", context: ctx };
-          }
-          const res = await clickMetaButtonDelayed(/^start\s+verification$/i, { scope: doc.body });
-          if (res.clicked) {
-            addLog("Stage 2: Clicked 'Start verification' under Business Verification...", "ok");
-            return { ok: true, action: "clicked_start_verification" };
-          }
-          addLog("Stage 2: Could not find 'Start verification' or 'Continue' button automatically — scroll to Business Verification in Meta (its status there — Verified / Pending submission / Start verification — is what Auto-Pilot follows).", "warn");
-          return { ok: false, reason: "no_start_verification_btn" };
+          return { ok: false, reason: "no_primary_button", context: ctx };
         }
 
         // =========================================================

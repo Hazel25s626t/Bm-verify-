@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.7).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.8).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -96,7 +96,7 @@
     if (!snap.hasProfile) return { label: "Setup Required", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
     if (snap.mode === "paused_for_manual") return { label: "Your Turn (OTP / CAPTCHA)", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
     if (snap.mode === "awaiting_submit_approval") return { label: "Ready for Final Review", dot: "#3b82f6", pillBg: "#dbeafe", pillFg: "#1e40af" };
-    if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+    if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2" || snap.mode === "running_whatsapp") {
       return { label: "Auto-Pilot Active", dot: "#10b981", pulse: true, pillBg: "#d1fae5", pillFg: "#065f46" };
     }
     if (snap.mode === "completed_stage2") return { label: "Submitted to Meta", dot: "#10b981", pillBg: "#d1fae5", pillFg: "#065f46" };
@@ -173,6 +173,7 @@
           <p>${escHtml(liveCtx.guide)}</p>
           <div class="otp-note">Auto-Pilot will automatically resume the moment you finish this step in Meta.</div>
         </div>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
       `;
     } else if (snap.mode === "awaiting_submit_approval" || liveCtx.must_confirm_manual_submit) {
       heroActionHtml = `
@@ -196,6 +197,7 @@
           <strong>${escHtml(snap.logs[0]?.text || "Opening next stage...")}</strong>
         </div>
         <button class="btn btn-ghost" id="hud-cancel-cd" type="button">⏸ Pause Auto-Navigation</button>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
       `;
     } else if (
       snap.mode === "running_full" ||
@@ -210,8 +212,9 @@
         </div>
         <div class="grid-2">
           <button class="btn btn-amber" id="hud-pause" type="button">⏸ Pause Auto-Pilot</button>
-          <button class="btn btn-slate" id="hud-step-now" type="button">⏭ Run This Step Now</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
         </div>
+        <button class="btn btn-slate" id="hud-step-now" type="button">⏭ Run This Step Now</button>
       `;
     } else if (snap.mode === "completed_stage1") {
       heroActionHtml = `
@@ -219,7 +222,7 @@
           <strong>✓ Stage 1 (Business Info) Saved!</strong>
           <p>Ready to proceed to Stage 2: BM Verify in Security Centre using the exact same Udyam PDF details.</p>
         </div>
-        <button class="btn btn-green" id="hud-start-stage2" type="button">🚀 Start Stage 2: Auto-Run BM Verify</button>
+        <button class="btn btn-green" id="hud-start-stage2" type="button">🛡️ Start Business Verification</button>
         <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account First (Stage 1.5)</button>
       `;
     } else if (snap.mode === "completed_stage2") {
@@ -237,11 +240,14 @@
             ? `<div class="callout callout-err"><strong>Portfolio Check:</strong> ${escHtml(snap.portfolioWarning)}</div>`
             : ""
         }
-        <button class="btn btn-green" id="hud-start-auto" type="button">
-          ${isStage2 ? "▶ Auto-Run BM Verify From Here" : isStage1 ? "▶ Auto-Run Full Flow (Business Info → BM Verify)" : "▶ Start Full 2-Stage Auto-Pilot"}
+        <button class="btn btn-indigo" id="hud-fill-business-info" type="button">📋 Fill Business Information</button>
+        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account</button>
+        <button class="btn btn-green" id="hud-start-bm-verify" type="button">🛡️ Start Business Verification</button>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+        <button class="btn btn-ghost" id="hud-start-auto" type="button">
+          ${isStage2 ? "⚡ Full Auto-Flow From Here (rest of BM Verify)" : isStage1 ? "⚡ Full Auto-Flow (Business Info → WhatsApp → BM Verify)" : "⚡ Start Full Auto-Flow (All Steps)"}
         </button>
         <button class="btn btn-indigo-soft" id="hud-step-now" type="button">⏭ Run Current Meta Screen Only</button>
-        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account (Stage 1.5)</button>
       `;
     }
 
@@ -298,8 +304,8 @@
           <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 1 · Edit Business Info Now</button>
             <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit? (Diagnose Page)</button>
-            <button class="btn btn-slate sm" id="tl-stage1" type="button">1 · Business Info</button>
-            <button class="btn btn-slate sm" id="tl-stage2" type="button">2 · BM Verify</button>
+            <button class="btn btn-slate sm" id="tl-stage1" type="button">📋 Fill Business Info Page</button>
+            <button class="btn btn-slate sm" id="tl-stage2" type="button">🛡️ Business Verification Page</button>
           </div>
           <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
@@ -308,6 +314,7 @@
           <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
             <button class="btn btn-slate sm" id="tl-audit" type="button">🔍 Audit Screen vs PDF</button>
+            <button class="btn btn-red sm hud-stop-btn" type="button">🛑 Stop All Process</button>
           </div>
         </div>
       `;
@@ -388,6 +395,8 @@
         .btn-indigo-soft { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; }
         .btn-indigo-soft:hover { background: #e0e7ff; }
         .btn-amber { background: #d97706; color: #fff; }
+        .btn-red { background: linear-gradient(135deg, #dc2626, #ef4444); color: #fff; box-shadow: 0 4px 12px rgba(220,38,38,0.22); }
+        .btn-red:hover { background: #b91c1c; }
         .btn-slate { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
         .btn-slate:hover { background: #e2e8f0; }
         .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
@@ -558,6 +567,47 @@
         }
       });
     }
+
+    const fillBizBtn = shadow.getElementById("hud-fill-business-info");
+    if (fillBizBtn) {
+      fillBizBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (/business_info/.test(location.href) && pilot) {
+          pilot.startPilot("running_stage1");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage1", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok ? "📋 Opening Business Information — filling starts automatically there." : (r && r.error) || "Could not open Business Information.";
+          render();
+        }
+      });
+    }
+
+    const startBmBtn = shadow.getElementById("hud-start-bm-verify");
+    if (startBmBtn) {
+      startBmBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (/security_center/.test(location.href) && pilot) {
+          pilot.startPilot("running_stage2");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "🛡️ Opening Security Centre — verification starts automatically there (Start verification / Continue / primary blue button)."
+              : (r && r.error) || "Could not open Security Centre.";
+          render();
+        }
+      });
+    }
+
+    shadow.querySelectorAll(".hud-stop-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (pilot) pilot.stopPilot();
+        manualStatusMsg = "🛑 All Auto-Pilot process stopped. Use the separate buttons above whenever you want to run a task again.";
+        panelExpanded = true;
+        render();
+      });
+    });
 
     const stepNowBtn = shadow.getElementById("hud-step-now");
     if (stepNowBtn) {
@@ -757,6 +807,14 @@
           else render();
           sendResponse({ ok: true });
         });
+        return true;
+      }
+      if (msg.type === "STOP_AUTOPILOT_ON_TAB") {
+        panelExpanded = true;
+        if (pilot) pilot.stopPilot();
+        manualStatusMsg = "🛑 All Auto-Pilot process stopped.";
+        render();
+        sendResponse({ ok: true, stopped: true });
         return true;
       }
       if (msg.type === "RUN_AUTOFILL_NOW") {

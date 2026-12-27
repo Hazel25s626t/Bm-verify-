@@ -889,21 +889,22 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.7");
+    assert.equal(manifest.version, "3.2.8");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.7 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.8 strictly scoped to business.facebook.com");
   }
 
 
-  // TEST 16: Security Centre already VERIFIED -> recognised, never restarts verification
+  // TEST 16: Security Centre — BM-verification STATUS feature removed (user report):
+  //          even when page text contains "verified", a visible Continue button WINS
   {
     let continueClicked = false;
     const { doc } = createFakeDOM(
       ({ makeEl, body }) => {
         const contBtn = makeEl("div", { role: "button", text: "Continue" });
         contBtn.click = () => { continueClicked = true; };
-        body.children.push(contBtn);
+        body.children.push(contBtn); contBtn.parentElement = body;
         body.innerText = "Security Centre Business Verification Verified Your business is verified";
         body.textContent = body.innerText;
       },
@@ -911,20 +912,20 @@ async function runTests() {
     );
     const pilot = makePilot(doc, state);
     const r = await pilot.executeSingleStepNow();
-    assert.equal(r.already_verified, true, "Must recognise already-verified business in Security Centre");
-    assert.equal(continueClicked, false, "Must not click anything / restart when already verified");
-    assert.equal(pilot.getSnapshot().mode, "completed_stage2");
-    console.log("✓ Test 16 PASS: Security Centre 'already verified' recognised — verification is NOT restarted");
+    assert.equal(continueClicked, true, "Visible Continue must be tapped even if page text says 'verified' somewhere (status guessing removed)");
+    assert.equal(r.action, "clicked_continue_verification");
+    assert.notEqual(pilot.getSnapshot().mode, "completed_stage2", "Must NOT falsely show Submitted-to-Meta from page text");
+    console.log("✓ Test 16 PASS: no status guessing — visible Continue button tapped despite 'verified' page text");
   }
 
-  // TEST 17: Security Centre 'Pending submission' -> Continue resumes; 'Pending review' -> waits
+  // TEST 17: Security Centre 'Pending submission' -> Continue resumes; no button -> honest wait, no fake status
   {
     let continueClicked = false;
     const { doc } = createFakeDOM(
       ({ makeEl, body }) => {
         const contBtn = makeEl("div", { role: "button", text: "Continue" });
         contBtn.click = () => { continueClicked = true; };
-        body.children.push(contBtn);
+        body.children.push(contBtn); contBtn.parentElement = body;
         body.innerText = "Security Centre Business Verification Pending submission Continue your verification";
         body.textContent = body.innerText;
       },
@@ -944,9 +945,79 @@ async function runTests() {
     );
     const pilot2 = makePilot(doc2, state);
     const r2 = await pilot2.executeSingleStepNow();
-    assert.equal(r2.pending_review, true, "Must recognise submitted/pending-review state and wait");
-    assert.equal(pilot2.getSnapshot().mode, "paused");
-    console.log("✓ Test 17 PASS: 'Pending submission' resumes via Continue; 'Pending review' waits instead of restarting");
+    assert.equal(r2.ok, false, "With no primary button on screen, pilot must not invent a submitted/verified status");
+    assert.equal(r2.reason, "no_primary_button");
+    assert.notEqual(pilot2.getSnapshot().mode, "completed_stage2");
+    console.log("✓ Test 17 PASS: 'Pending submission' resumes via Continue; no button -> honest 'no_primary_button', no fake Submitted status");
+  }
+
+  // TEST 28: Security Centre primary-blue-button priority — Resume/Proceed/other blue labels work;
+  //          Cancel never tapped; disabled (loading) Continue is retried until Meta enables it
+  {
+    // (a) "Resume verification" wins over Cancel, despite 'verified' text on page
+    let resumeClicked = false, cancelClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const resumeBtn = makeEl("button", { text: "Resume verification", class: "primary" });
+        resumeBtn.click = () => { resumeClicked = true; };
+        const cancelBtn = makeEl("button", { text: "Cancel" });
+        cancelBtn.click = () => { cancelClicked = true; };
+        body.children.push(cancelBtn, resumeBtn);
+        cancelBtn.parentElement = body; resumeBtn.parentElement = body;
+        body.innerText = "Security Centre Business Verification Your business is verified Cancel Resume verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const ra = await pilot.executeSingleStepNow();
+    assert.equal(resumeClicked, true, "Must tap the primary 'Resume verification' blue button");
+    assert.equal(cancelClicked, false, "Must never tap Cancel");
+    assert.equal(ra.button_text, "Resume verification");
+
+    // (b) Unknown blue primary label ("Proceed", primary class) also works
+    let proceedClicked = false;
+    const { doc: docB } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const goBtn = makeEl("button", { text: "Proceed", class: "btn primary" });
+        goBtn.click = () => { proceedClicked = true; };
+        body.children.push(goBtn); goBtn.parentElement = body;
+        body.innerText = "Security Centre Business Verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotB = makePilot(docB, state);
+    const rb = await pilotB.executeSingleStepNow();
+    assert.equal(proceedClicked, true, "Any other primary blue button must be tapped too");
+    assert.equal(rb.action, "clicked_primary_button");
+
+    // (c) Continue present but disabled while Meta loads (skeleton sheet) -> retry until enabled
+    let loadingContinueClicked = false;
+    const { doc: docC } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const contBtn = makeEl("button", { text: "Continue" });
+        // Disabled for the first reads, then Meta "finishes loading" and enables it.
+        // (Getter-based because the harness stubs ENGINE.sleep to instant, so a
+        // real setTimeout would never fire between retry attempts.)
+        let disabledReads = 0;
+        Object.defineProperty(contBtn, "disabled", {
+          configurable: true,
+          get() { disabledReads += 1; return disabledReads <= 3; },
+        });
+        contBtn.click = () => { loadingContinueClicked = true; };
+        body.children.push(contBtn); contBtn.parentElement = body;
+        body.innerText = "Security Centre Business Verification";
+        body.textContent = body.innerText;
+
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotC = makePilot(docC, state);
+    const rc = await pilotC.executeSingleStepNow();
+    assert.equal(loadingContinueClicked, true, "Disabled-while-loading Continue must be retried until Meta enables it, not abandoned");
+    assert.equal(rc.action, "clicked_continue_verification");
+    console.log("✓ Test 28 PASS: Resume/Proceed/other blue buttons tapped, Cancel untouched, loading-disabled Continue retried until enabled");
   }
 
   // TEST 18: Country step — Next stays disabled briefly after India selection (React settle) -> retry taps it
@@ -1471,7 +1542,7 @@ async function runTests() {
   }
 
   engine.sleep = origSleep;
-  console.log("\nALL 27 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 28 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

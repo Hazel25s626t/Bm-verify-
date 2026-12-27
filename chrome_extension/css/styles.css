@@ -284,6 +284,8 @@ code {
 .btn-outline:hover { background: var(--surface-2); border-color: #94a3b8; }
 .btn-outline-sm { background: #fff; color: var(--ink); border-color: var(--border-strong); padding: 7px 11px; font-size: 12.2px; border-radius: 8px; }
 .btn-outline-sm:hover { background: var(--surface-2); }
+.btn-red { background: #dc2626; color: #fff; }
+.btn-red:hover { background: #b91c1c; }
 .btn-xs { background: #fff; color: var(--ink); border: 1px solid var(--border-strong); padding: 5px 10px; font-size: 12px; border-radius: 7px; }
 .btn-xs:hover { background: var(--surface-2); }
 .btn-ghost-xs { background: transparent; color: var(--indigo-dark); border: 1px solid transparent; padding: 4px 8px; font-size: 12px; border-radius: 6px; font-weight: 600; }

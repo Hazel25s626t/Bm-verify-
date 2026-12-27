@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.7).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.8).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -152,6 +152,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         tabId: isMeta ? tab.id : null,
         url: isMeta ? tab.url : "",
         title: isMeta ? tab.title : "",
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "STOP_AUTOPILOT_ALL") {
+    // Stop everything: cancel any pending auto-start (so a page still loading
+    // cannot restart the pilot after the user pressed Stop), then tell the
+    // Meta tab's pilot to stop (observer + countdowns cleared there).
+    try {
+      chrome.storage.local.remove([PENDING_AUTOSTART_KEY]);
+    } catch (_e) {}
+    findBestMetaTab().then(async ({ tab }) => {
+      if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
+        sendResponse({ ok: true, stopped: false, message: "No Meta tab open — nothing is running." });
+        return;
+      }
+      await ensureContentScriptInjected(tab.id);
+      safeSendMessage(tab.id, { type: "STOP_AUTOPILOT_ON_TAB" }, (resp) => {
+        if (resp && resp.ok === false && resp.reason === "content_script_not_reachable") {
+          sendResponse({ ok: true, stopped: false, message: "Meta tab found but Auto-Pilot panel is not loaded there — reload the Meta tab once." });
+          return;
+        }
+        sendResponse({ ok: true, stopped: true, resp: resp || null });
       });
     });
     return true;

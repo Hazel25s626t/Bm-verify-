@@ -23,7 +23,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.7"
+    assert manifest["version"] == "3.2.8"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -37,7 +37,7 @@ def test_manifest_v3_security_and_files() -> None:
     assert (EXT_DIR / manifest["action"]["default_popup"]).exists()
     csp = manifest.get("content_security_policy", {}).get("extension_pages", "")
     # Chrome MV3 rejects the whole manifest if extension_pages CSP contains
-    # insecure values such as "blob:" (v3.2.7 load failure on Android/Helium).
+    # insecure values such as "blob:" (v3.2.8 load failure on Android/Helium).
     assert "blob:" not in csp, csp
     # Some Chromium builds (Android Helium) also reject a worker-src directive
     # in MV3 extension_pages (v3.2.2 still failed to load). Keep the exact
@@ -78,8 +78,18 @@ def test_manifest_v3_security_and_files() -> None:
 
     popup_html = (EXT_DIR / "popup.html").read_text(encoding="utf-8")
     assert "btn-full-auto" in popup_html
-    assert "btn-stage1" in popup_html
-    assert "btn-stage2" in popup_html
+    assert "btn-fill-business-info" in popup_html, "Popup needs its separate Fill Business Information button"
+    assert "btn-start-bm-verify" in popup_html, "Popup needs its separate Start Business Verification button"
+    assert "btn-stop-all" in popup_html, "Popup needs its separate Stop All Process button"
+    assert "STOP_AUTOPILOT_ALL" in (EXT_DIR / "js" / "popup.js").read_text(encoding="utf-8")
+    assert "STOP_AUTOPILOT_ALL" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "hud-fill-business-info" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Fill button"
+    assert "hud-start-bm-verify" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Start Verification button"
+    assert "hud-stop-btn" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs Stop All Process buttons"
+    assert "STOP_AUTOPILOT_ON_TAB" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "findPrimaryMetaButton" in (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    assert "btn-launch-whatsapp" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs separate WhatsApp button"
+    assert "btn-stop-all" in (EXT_DIR / "index.html").read_text(encoding="utf-8")
     assert "btn-whatsapp" in popup_html, "Popup must expose the Create WhatsApp Account option"
     assert "running_whatsapp" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
     assert "WHATSAPP_URL" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
@@ -290,15 +300,15 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
         check=False,
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "ALL 27 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+    assert "ALL 28 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.7 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.8 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.7"
+    assert root_manifest["version"] == "3.2.8"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

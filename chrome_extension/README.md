@@ -1,11 +1,21 @@
-# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.7 PRO)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.8 PRO)
 
 **Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
-Version **3.2.7** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
+Version **3.2.8** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
 
 
-### v3.2.7 — Visible 💬 WhatsApp button + pencil-Edit auto-tap hardening
+### v3.2.8 — Separate task buttons (Fill / WhatsApp / Verify / Stop) + Security Centre Continue fix, BM-status guessing removed
+
+- **Separate buttons for separate things** (toolbar popup, on-page panel, and dashboard):
+  - 📋 **Fill Business Information** — opens Business Info and fills it (Stage 1 only).
+  - 💬 **Create WhatsApp Account** — opens WhatsApp accounts and creates the account (Stage 1.5 only).
+  - 🛡️ **Start Business Verification** — opens Security Centre and starts/resumes BM verification (Stage 2 only).
+  - 🛑 **Stop All Process** — red button everywhere (popup, panel while running/OTP-paused/countdown, tools drawer, dashboard): cancels any pending auto-start and stops the pilot immediately. The one-click Full Auto-Flow button remains as a secondary option.
+- **Security Centre fix (reported screenshot):** the BM-verification *status* feature is **removed** — page text containing "verified" no longer makes Auto-Pilot claim "already verified / submitted" and refuse to move. It now works **button-first, like Start verification always did**: it taps the primary blue button Meta actually shows — **Start verification**, **Continue** (incl. "Continue verification"), Resume/Restart/Get started labels, or **any other primary blue button** via the new `findPrimaryMetaButton` (blue-styled detection; Cancel/Back/Edit/Add-type labels are never picked). If the blue button is still disabled while Meta loads (skeleton sheet), it retries with random human delays until Meta enables it, instead of giving up from page text.
+- Tests: DOM suite **28** (Continue tapped despite "verified" page text; Resume/Proceed blue buttons; Cancel untouched; loading-disabled Continue retried), pytest asserts for the separate popup/panel/dashboard buttons + stop wiring.
+
+### v3.2.8 — Visible 💬 WhatsApp button + pencil-Edit auto-tap hardening
 
 - **WhatsApp creation is now a visible, standalone option** (previously only reachable inside the full auto-run / dashboard toggle, so users reported not seeing it):
   - Toolbar popup gains **"💬 Create WhatsApp Account"** — opens WhatsApp accounts in the current portfolio (business_id preserved) and starts creation automatically there.
@@ -14,19 +24,19 @@ Version **3.2.7** is calibrated directly to all real Meta Business Suite & BM Ve
 - **Pencil-icon Edit auto-tap hardened** (users still had to tap it manually on some layouts): the Business-details Edit finder now also accepts aria-less icon-only controls (svg pencil on button/role=button/tabindex elements), any element whose accessible name contains "Edit", and link/tabindex/aria-labelled clickables inside the section card; the tap fires a full mousedown→mouseup→click pointer sequence (Comet handlers on the svg path can miss a bare `.click()`), with bounded auto-retry (3 attempts, then an honest pause telling the user to tap the pencil once — filling still starts automatically when the editor opens).
 - Tests: DOM suite **27** (standalone WhatsApp mode + wrong-page guidance, aria-less pencil button), pytest visibility asserts for popup/background/panel WhatsApp entry points.
 
-### v3.2.7 — Human-like random button-tap delay (0.2–1s) + 10-digit-only phone filling
+### v3.2.8 — Human-like random button-tap delay (0.2–1s) + 10-digit-only phone filling
 
 - **Buttons are never tapped instantly:** every Auto-Pilot button tap now waits a **random 200–1000ms** first — advance buttons (Next/Continue/Send text/Save across Country, Business Type, Registration, Identity/Address/Contact, picker, method, upload, WhatsApp wizard), plus Start verification / Continue / Get started / Edit / WhatsApp Add / final Submit. Waits between retries while Meta keeps a button disabled are randomised too. (Navigation countdowns and manual OTP/CAPTCHA pauses are unaffected.)
 - **Phone fields get only the 10-digit number:** Meta's phone inputs carry a separate +91 country-code selector, so the number box now always receives the bare 10-digit mobile (e.g. `8059856874`) — never `+91...`, even when the field is prefilled with a +91 number (Business Info/portfolio and BM Verify contact steps).
 
-### v3.2.7 — Business Info editor auto-open, Country selection-list method, WhatsApp wizard matched to real screens
+### v3.2.8 — Business Info editor auto-open, Country selection-list method, WhatsApp wizard matched to real screens
 
 - **Stage 1 editor now auto-opens** (previously the user had to tap Edit manually): editor detection is scoped to the actual dialog/drawer container with >=2 inputs (the old page-wide heuristic misfired on the closed Settings page), and the Edit button is found **heading-anchored** — nearest Edit-like button (text *or icon-only pencil*) inside the "Business details" card, never the Portfolio edit. The old ancestor-text-length scoring failed on real cards (>1500 chars of summary text).
 - **Country is a selection list, tapped — never typed** (user-confirmed from the Edit-business-details screenshot): if Country is not already India, the dropdown is opened and the **India radio row is tapped**, scrolling the list when the row is virtualised out of the DOM. Already-India is recognised without opening the list — including floating-label triggers reading "Country India". Applied in both the BM Verify country step and the Stage 1 editor Country dropdown. Option rows with radio roles are now recognised and tapped as whole rows.
 - **WhatsApp wizard matched to the real screenshots:** list page **"+ Add"** → "Choose an account setup option" → tap **"Create a new WhatsApp account"** row (never "Link...") → Details (**WhatsApp Business display name** = business name, **Category = Professional Services** recognised even when pre-selected) → Next → **"Use a display name only"** → Continue → Messaging account (**Account name** = business name) → **Finish** (success screens confirmed with Done/Continue). An already-listed account with the same display name is detected on the list page so no duplicate is created.
 - Tests: DOM suite extended to **24** (WhatsApp wizard screenshot flow, editor auto-open with icon Edit on a long card, Country scroll-and-select without typing, Stage 1 Country selection).
 
-### v3.2.7 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
+### v3.2.8 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
 
 - **Security Centre now recognises every state Meta shows** (previously it only looked for "Start verification" and stopped otherwise):
   - **Already verified** → logs success and completes; verification is *not* restarted.
@@ -38,15 +48,15 @@ Version **3.2.7** is calibrated directly to all real Meta Business Suite & BM Ve
 - **Contact step:** a blank website (not printed on the Udyam PDF; stale yopmail.com is still cleared, never fabricated) now **taps Next once** instead of pausing; it pauses honestly only if Meta bounces back to that screen requiring a website.
 - Tests: DOM suite extended to **20** (verified no-restart, pending-submission Continue, pending-review wait, India Next-after-retry, WhatsApp creation + completion, Stage1→WhatsApp navigation, contact blank-website behaviour).
 
-### v3.2.7 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
+### v3.2.8 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
 
 v3.2.2 (`worker-src 'self'`) still failed to load on Android Helium ("same problem"). MV3 `extension_pages` CSP only safely customizes `script-src`/`object-src`; the bundled PDF.js worker is same-origin and is covered by the `script-src 'self'` fallback, so the policy is now byte-identical to v3.2.0's known-good string. Regression test asserts this exact value.
 
-### v3.2.7 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+### v3.2.8 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
 
 Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
 
-### v3.2.7 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.8 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -89,7 +99,7 @@ Earlier versions:
 
 ## Installation Steps (`chrome://extensions` / `brave://extensions`)
 
-1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.7's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
+1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.8's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
 2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer (or skip the ZIP and select this `chrome_extension/` folder — or the repo root — directly).
 3. Open `chrome://extensions` (or `brave://extensions`) → enable **Developer mode** (top-right).
 4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder (or this `chrome_extension/` folder, or the repo root).

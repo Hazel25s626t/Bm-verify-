@@ -94,16 +94,24 @@ $("btn-full-auto").addEventListener("click", async () => {
   else showMsg((r && r.error) || "Failed to launch Auto-Pilot.", false);
 });
 
-$("btn-stage1").addEventListener("click", async () => {
+$("btn-fill-business-info").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage1", openFreshPage: true });
-  if (r && r.ok) showMsg("▶ Stage 1 (Business Info) launched!", true);
-  else showMsg((r && r.error) || "Could not launch Stage 1.", false);
+  if (r && r.ok) showMsg("▶ Fill Business Information launched (opens Business Info in Meta)!", true);
+  else showMsg((r && r.error) || "Could not launch Fill Business Information.", false);
 });
 
-$("btn-stage2").addEventListener("click", async () => {
+$("btn-start-bm-verify").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
-  if (r && r.ok) showMsg("▶ Stage 2 (BM Verify Security Centre) launched!", true);
-  else showMsg((r && r.error) || "Could not launch Stage 2.", false);
+  if (r && r.ok)
+    showMsg("▶ Start Business Verification launched — opens Security Centre and taps Start verification / Continue / the primary blue button.", true);
+  else showMsg((r && r.error) || "Could not launch Business Verification.", false);
+});
+
+$("btn-stop-all").addEventListener("click", async () => {
+  const r = await sendBg({ type: "STOP_AUTOPILOT_ALL" });
+  if (r && r.ok && r.stopped) showMsg("🛑 All Auto-Pilot process stopped on Meta tab.", true);
+  else if (r && r.ok) showMsg(r.message || "Nothing was running — Auto-Pilot is stopped.", true);
+  else showMsg((r && r.error) || "Could not stop Auto-Pilot.", false);
 });
 
 $("btn-whatsapp").addEventListener("click", async () => {

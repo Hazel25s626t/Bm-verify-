@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.7).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.8).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -479,25 +479,14 @@
     }
 
     // 13. Security Center Main Page (screenshot 01-33-22)
-    //     Recognises the states Meta actually shows here: already VERIFIED,
-    //     "Pending submission" (partially completed -> Continue resumes it),
-    //     submitted / pending review, or not started yet (Start verification).
-    if (/security_center/.test(lowUrl) || (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified/.test(fullPageText))) {
-      const fpt = fullPageText;
-      const negative = /couldn'?t\s+be\s+verified|not\s+(yet\s+)?verified|verification\s+(required|needed|incomplete)/i.test(fpt);
-      let verificationStatus = "";
-      if (
-        !negative &&
-        !/start\s+verification/i.test(fpt) &&
-        (/your\s+business\s+is\s+verified|business\s+is\s+verified|business\s+verified|verification\s+(complete|completed|successful)|identity\s+verified|you'?re\s+verified|status\s*[:\-]?\s*verified|\bverified\s+on\b/i.test(fpt) ||
-          /(^|\s)verified($|\s)/i.test(fpt))
-      ) {
-        verificationStatus = "verified";
-      } else if (/pending\s+submission/i.test(fpt)) {
-        verificationStatus = "pending_submission";
-      } else if (/pending\s+review|in\s+review|under\s+review|submitted\s+for\s+review|verification\s+submitted/i.test(fpt)) {
-        verificationStatus = "pending_review";
-      }
+    //     NO status guessing (removed per user report): the word "verified"
+    //     somewhere on this busy page previously made Auto-Pilot claim
+    //     "already verified / submitted" while Meta was offering a Continue
+    //     button. Now the screen is only recognised; the pilot taps the
+    //     PRIMARY (blue) button Meta actually shows — "Start verification",
+    //     "Continue", or any other primary blue action (see
+    //     findPrimaryMetaButton).
+    if (/security_center/.test(lowUrl) || (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified|continue/.test(fullPageText))) {
       return {
         stage: 2,
         screen_id: "security_center_home",
@@ -505,15 +494,8 @@
         title: "Stage 2 — Security Centre (BM Verify)",
         must_stop_manual: false,
         can_autofill: true,
-        verification_status: verificationStatus,
         guide:
-          verificationStatus === "verified"
-            ? "Meta shows this business is already verified — Auto-Pilot will not restart verification."
-            : verificationStatus === "pending_submission"
-              ? "Meta shows a partially completed verification ('Pending submission') — Auto-Pilot clicks 'Continue' to resume it."
-              : verificationStatus === "pending_review"
-                ? "Meta shows the verification as submitted / pending review — Auto-Pilot waits instead of restarting."
-                : "Auto-Pilot will locate and click 'Start verification' under Business Verification.",
+          "Auto-Pilot clicks the primary blue button Meta shows here — 'Start verification', 'Continue', or the next blue action button.",
       };
     }
 
@@ -1072,7 +1054,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.7: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.8: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1808,6 +1790,96 @@
     return results;
   }
 
+  function isVisuallyPresented(el) {
+    if (!el) return false;
+    if (el.type === "hidden") return false;
+    if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return false;
+    if (typeof window !== "undefined" && window.getComputedStyle) {
+      try {
+        const st = window.getComputedStyle(el);
+        if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+      } catch (_e) {}
+    }
+    if (typeof el.getBoundingClientRect === "function") {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && rect.width === 0 && rect.height === 0) return false;
+      } catch (_e) {}
+    }
+    return true;
+  }
+
+  function isPrimaryStyledButton(el) {
+    try {
+      const cls = `${el.className || ""} ${el.getAttribute?.("class") || ""}`;
+      if (/primary/i.test(cls)) return true;
+      const variant = el.getAttribute?.("data-variant") || el.getAttribute?.("data-color-scheme");
+      if (variant && /primary|blue|accent/i.test(String(variant))) return true;
+      if (typeof window !== "undefined" && window.getComputedStyle) {
+        const st = window.getComputedStyle(el);
+        const bg = (st && (st.backgroundColor || st.background)) || "";
+        const m = String(bg).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (m) {
+          const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+          // Meta primary blue (#1877f2 / #0064d1 family): blue channel dominant.
+          if (b >= 110 && b > r * 1.35 && b > g * 1.15) return true;
+        }
+      }
+    } catch (_e) {}
+    return false;
+  }
+
+  /**
+   * Find Meta's PRIMARY (blue) action button on Security Centre home.
+   * Priority: "Start verification" > "Continue" > resume/restart/get-started
+   * style labels > any other blue primary-styled button. Negative/secondary
+   * labels (Cancel, Back, Close, Edit, Add, Learn more...) are never chosen,
+   * and final Submit is never returned. Disabled buttons ARE returned (with
+   * disabled=true) so the pilot can wait/retry while Meta finishes loading
+   * instead of wrongly concluding anything from page text.
+   */
+  function findPrimaryMetaButton(doc, customScope) {
+    const scope = customScope || (doc && doc.body) || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return null;
+    const els = Array.from(scope.querySelectorAll('button, [role="button"], a[role="button"], a[href]'));
+    let best = null;
+    for (const el of els) {
+      if (!el || isInsideAssistant(el) || !isVisuallyPresented(el)) continue;
+      const txt = normalizeText(
+        el.innerText || el.textContent || el.getAttribute?.("aria-label") || el.getAttribute?.("title") || ""
+      );
+      if (!txt || txt.length > 65) continue;
+      const low = txt.toLowerCase();
+      if (isFinalSubmitButtonText(txt)) continue;
+      if (
+        /^(cancel|back|close|dismiss|skip|not now|remind me later|learn more|see more|show less|manage|settings|help|edit\b|delete|remove|add\b|\+\s*add\b|upload|download|share|copy|log out|sign out)/.test(low) ||
+        /\b(cancel|dismiss)\b/.test(low)
+      ) {
+        continue;
+      }
+      let score = 0;
+      if (/^start\s+verification$/i.test(txt)) score = 100;
+      else if (/^continue(\s+verification)?$/i.test(txt)) score = 92;
+      else if (/^(resume|restart|retry)\b/i.test(txt) || /\b(resume|restart|retry)\b[^.]{0,24}\bverif/i.test(txt)) score = 88;
+      else if (/^get\s+started$/i.test(txt)) score = 82;
+      else if (/\b(verify now|start now|begin|proceed)\b/i.test(txt)) score = 72;
+      else if (/\b(verify|verification|continue|resume|start)\b/i.test(txt)) score = 64;
+      const primaryStyled = isPrimaryStyledButton(el);
+      if (primaryStyled) score += 40;
+      if (String(el.tagName || "").toUpperCase() === "BUTTON") score += 3;
+      if (!(score >= 64 || (primaryStyled && score >= 40))) continue;
+      const cand = {
+        text: txt,
+        element: el,
+        disabled: Boolean(el.disabled || el.getAttribute?.("aria-disabled") === "true"),
+        primary_styled: primaryStyled,
+        score,
+      };
+      if (!best || cand.score > best.score) best = cand;
+    }
+    return best;
+  }
+
   /**
    * Safely click a specific visible Meta navigation button matching pattern.
    * HARD GUARD: Refuses to click any final Submit button unless allowFinalSubmit === true!
@@ -2009,6 +2081,7 @@
     removeScreenshotPreviews,
     scanAttachedImageFilenames,
     findVisibleMetaButtons,
+    findPrimaryMetaButton,
     clickSafeMetaButton,
     highlightSafeChoices,
     auditVisiblePageAgainstProfile,
