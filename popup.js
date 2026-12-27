@@ -194,23 +194,119 @@ async function sendToContent(tabId, msg, retry = 30, interval = 400) {
   throw new Error('Content script not reachable on the Business Suite tab. Is the tab on business.facebook.com?');
 }
 
+/* All open Business Suite tabs. Queries every tab and filters by URL as a
+ * fallback, because some Chromium forks (e.g. mobile Helium) handle the
+ * {url} query filter unreliably. */
+async function allFacebookTabs() {
+  const seen = new Map();
+  try {
+    const byUrl = await chrome.tabs.query({ url: 'https://business.facebook.com/*' });
+    byUrl.forEach((t) => seen.set(t.id, t));
+  } catch (e) { /* fall back to full query below */ }
+  try {
+    const all = await chrome.tabs.query({});
+    all.filter((t) => /business\.facebook\.com/.test(t.url || ''))
+      .forEach((t) => seen.set(t.id, t));
+  } catch (e) { /* ignore */ }
+  return Array.from(seen.values());
+}
+
+/* Read business_id (preferred) or asset_id from a tab URL — works even when
+ * the content script is not injected yet, because it only needs tab.url. */
+function portfolioFromTabUrl(tab) {
+  const url = (tab && tab.url) || '';
+  const m = url.match(/[?&]business_id=(\d{10,20})/) || url.match(/[?&]asset_id=(\d{10,20})/);
+  if (!m) return null;
+  const fromAsset = !/[?&]business_id=/.test(url);
+  return { name: fromAsset ? 'Current tab portfolio (asset_id)' : 'Current tab portfolio', business_id: m[1] };
+}
+
+async function currentTabPortfolio() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    return portfolioFromTabUrl(tabs && tabs[0]);
+  } catch (e) { return null; }
+}
+
+async function pingTab(tabId, retries = 4) {
+  try {
+    await sendToContent(tabId, { cmd: 'ping' }, retries, 300);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function injectContentScript(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+    return true;
+  } catch (e) {
+    log('warn', 'Could not inject into the open Facebook tab (' + String(e && e.message ? e.message : e).slice(0, 120) + ').');
+    return false;
+  }
+}
+
+/* Find a reachable Business Suite tab WITHOUT opening a new one if possible:
+ * 1) ping every open Facebook tab
+ * 2) reload the first one (tabs opened before install/update have no script)
+ * 3) inject content.js directly as a last resort
+ * Only creates a new tab when no Facebook tab is open at all. */
 async function getTargetTab() {
-  let tabs = await chrome.tabs.query({ url: 'https://business.facebook.com/*' });
-  if (tabs.length) {
-    try {
-      await sendToContent(tabs[0].id, { cmd: 'ping' });
-      TAB = tabs[0];
-      markConnected(true);
-      return tabs[0];
-    } catch (e) {
-      /* still loading, fall through */
+  const tabs = await allFacebookTabs();
+
+  for (const t of tabs) {
+    if (await pingTab(t.id)) {
+      TAB = t; markConnected(true);
+      return t;
     }
   }
-  const t = await chrome.tabs.create({ url: 'https://business.facebook.com/latest/home', active: true });
-  await sendToContent(t.id, { cmd: 'ping' }); // waits until injected & ready
+
+  if (tabs.length) {
+    const first = tabs[0];
+    log('warn', 'Facebook tab found but extension script is not running in it (tab was open before install/update) — refreshing that tab…');
+    try { await chrome.tabs.reload(first.id); } catch (e) { /* ignore */ }
+    if (await pingTab(first.id, 40)) {
+      TAB = first; markConnected(true);
+      return first;
+    }
+    log('warn', 'Still unreachable after refresh — injecting the script directly into the tab…');
+    if (await injectContentScript(first.id) && await pingTab(first.id, 10)) {
+      TAB = first; markConnected(true);
+      return first;
+    }
+    for (const t of tabs.slice(1)) {
+      if (await injectContentScript(t.id) && await pingTab(t.id, 10)) {
+        TAB = t; markConnected(true);
+        return t;
+      }
+    }
+    throw new Error('Found your Facebook tab but could not start the helper script in it. In that tab, refresh the page once (pull down / reload), then press Scan again.');
+  }
+
+  // No Facebook tab open at all — only then open one. Reuse the saved
+  // portfolio id (if any) so Meta doesn't redirect to a random asset.
+  const saved = await getStore(SELECTED_KEY, null);
+  const url = 'https://business.facebook.com/latest/home' +
+    (saved && saved.business_id ? `?business_id=${encodeURIComponent(saved.business_id)}` : '');
+  const t = await chrome.tabs.create({ url, active: true });
+  await sendToContent(t.id, { cmd: 'ping' }, 40, 400); // waits until injected & ready
   TAB = t;
   markConnected(true);
   return t;
+}
+
+/* Merge an item into the stored portfolio list, select it, and persist. */
+async function adoptPortfolio(item, sourceLabel) {
+  if (!item || !/^\d{10,20}$/.test(String(item.business_id || ''))) return false;
+  const items = await getStore(PORTFOLIO_KEY, []);
+  if (!items.some((x) => x.business_id === item.business_id)) items.push(item);
+  await setStore(PORTFOLIO_KEY, items);
+  await setStore(SELECTED_KEY, item);
+  rebuildPortfolioSelect(items);
+  $('portfolioSel').value = item.business_id;
+  $('portfolioInfo').textContent = `Locked to: ${item.name} (${item.business_id})`;
+  log('ok', `Selected portfolio (${sourceLabel}): ${item.name} (${item.business_id})`);
+  refreshActionState();
+  return true;
 }
 
 function markConnected(ok) {
@@ -337,6 +433,13 @@ function wire() {
         res = await sendToContent(tab.id, { cmd: 'scan' });
         items = (res && res.items) || [];
       }
+      // Popup-side fallback that needs no content script: read business_id /
+      // asset_id straight from the tab URL and include that portfolio too.
+      const tabPortfolio = portfolioFromTabUrl(tab);
+      if (tabPortfolio && !items.some((x) => x.business_id === tabPortfolio.business_id)) {
+        items.push(tabPortfolio);
+        log('sys', `Also detected from tab URL: ${tabPortfolio.name} (${tabPortfolio.business_id})`);
+      }
       await setStore(PORTFOLIO_KEY, items);
       rebuildPortfolioSelect(items);
       log('ok', `✓ Found ${items.length} portfolio(s).`);
@@ -352,10 +455,34 @@ function wire() {
       }
     } catch (e) {
       log('err', String(e.message || e));
+      // Even if the in-tab script is unreachable, the tab URL alone is enough
+      // to select the portfolio and unlock the buttons.
+      const tp = await currentTabPortfolio().catch(() => null);
+      if (tp) {
+        log('warn', 'Falling back to the portfolio in the tab URL so you can still proceed:');
+        await adoptPortfolio(tp, 'current tab URL');
+      }
     } finally {
       btn.disabled = false;
     }
   });
+
+  // manual business_id entry — instant unlock, no scanning needed.
+  // The id is in any Business Suite URL: ?business_id=123... or ?asset_id=123...
+  async function useManualId() {
+    const raw = ($('manualBid').value || '').trim();
+    const m = raw.match(/\d{10,20}/);
+    if (!m) {
+      log('err', 'Paste a valid numeric business_id (10–20 digits) from the Business Suite URL — e.g. the number after business_id= or asset_id=.');
+      return;
+    }
+    const id = m[0];
+    const known = (await getStore(PORTFOLIO_KEY, [])).find((x) => x.business_id === id);
+    await adoptPortfolio(known || { name: 'Manual portfolio', business_id: id }, 'manual ID');
+    $('manualBid').value = '';
+  }
+  $('manualBtn').addEventListener('click', useManualId);
+  $('manualBid').addEventListener('keydown', (e) => { if (e.key === 'Enter') useManualId(); });
 
   // portfolio select
   $('portfolioSel').addEventListener('change', async () => {
@@ -487,8 +614,18 @@ async function init() {
   refreshActionState();
   // mark connected if a matching tab already exists
   try {
-    const tabs = await chrome.tabs.query({ url: 'https://business.facebook.com/*' });
-    if (tabs.length) markConnected(true);
+    const fbTabs = await allFacebookTabs();
+    if (fbTabs.length) markConnected(true);
+    // Instant unlock: if nothing is selected yet, adopt the portfolio id from
+    // the current tab URL (business_id= or asset_id=) — no scan needed.
+    const selObj = await getStore(SELECTED_KEY, null);
+    if (!selObj || !selObj.business_id) {
+      const tp = await currentTabPortfolio();
+      if (tp) {
+        await adoptPortfolio(tp, 'current tab URL');
+        log('sys', 'Tip: press Scan Portfolios to also list your other portfolios.');
+      }
+    }
   } catch (e) { /* ignore */ }
   log('sys', 'BM Verify ready. Upload a Udyam PDF to begin.');
 }

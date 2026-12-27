@@ -687,9 +687,13 @@ async function domSwitcherScan(known, errors) {
     if (menuOpen && found.length >= 2) break;
     if (menuOpen && Date.now() - start > 2500) break;
   }
-  // close menu WITHOUT clicking any portfolio (context must not change)
+  // close menu WITHOUT clicking any portfolio (context must not change);
+  // only re-click the trigger if Escape didn't close it (avoid re-opening).
   try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
-  try { clickEl(trigger); } catch (e) {}
+  await sleep(250);
+  if (document.querySelector('[role="menu"], [role="listbox"]')) {
+    try { clickEl(trigger); } catch (e) {}
+  }
   return found;
 }
 
