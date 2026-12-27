@@ -1,4 +1,4 @@
-# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.2 PRO — Chrome/Brave Extension + Local Web UI + CLI)
+# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.3 PRO — Chrome/Brave Extension + Local Web UI + CLI)
 
 A **100% local-first** automation toolkit engineered to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, allow instant manual add/edit of genuine details, and run a **visible 2-stage Auto-Pilot** on Meta Business Suite (`https://business.facebook.com/*`):
 
@@ -21,11 +21,15 @@ These Meta choices are **permanent defaults** — everything else is filled from
 | Upload documents → Verify legal business name | **UDYAM Registration Certificate (MSME)** + your original unmodified `.pdf` |
 
 
-### v3.2.2 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+### v3.2.3 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
+
+v3.2.2 (`worker-src 'self'`) still failed to load on Android Helium ("same problem"). MV3 `extension_pages` CSP only safely customizes `script-src`/`object-src`; the bundled PDF.js worker is same-origin and is covered by the `script-src 'self'` fallback, so the policy is now byte-identical to v3.2.0's known-good string. Regression test asserts this exact value.
+
+### v3.2.3 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
 
 Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
 
-### v3.2.2 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.3 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -44,7 +48,7 @@ Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` c
   - **3-Step Command Center (`chrome_extension/index.html`):** `1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`.
   - **Floating On-Page Auto-Pilot HUD (`chrome_extension/js/content_meta_autofill.js`):** Shadow DOM HUD mounted cleanly on `document.documentElement` with live activity feed, 2-stage tracker, quick edit/copy/PDF tools, and clear OTP / Final Review banners.
   - **Compact 320px Command Popup (`chrome_extension/popup.html`).**
-- **How to install (all three load the identical v3.2.2 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.2 — saved profiles are migrated automatically (see Permanent Selections below).
+- **How to install (all three load the identical v3.2.3 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.3 — saved profiles are migrated automatically (see Permanent Selections below).
 
 ---
 

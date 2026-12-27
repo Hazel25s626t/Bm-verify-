@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.2).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.3).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -951,7 +951,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.2: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.3: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {

@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.2 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.3 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
