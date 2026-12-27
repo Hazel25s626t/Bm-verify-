@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.16).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.17).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -246,6 +246,29 @@
       if (expand) panelExpanded = true;
       render();
     };
+    // Mini panel / Tools se direct portfolio scan (is Facebook account ke saare BMs)
+    const scanPortfoliosNow = async () => {
+      manualStatusMsg = "🔍 Portfolios scan kar raha hoon — is Facebook account ke saare Business Portfolios dhundh raha hoon…";
+      panelExpanded = true;
+      render();
+      try {
+        const res = await ENGINE.scanBusinessPortfolios(document);
+        const found = (res && res.candidates) || [];
+        const cur = await sendBg({ type: "GET_PORTFOLIO_STATE" }).catch(() => null);
+        const existing = (cur && cur.portfolios) || [];
+        const setRes = await sendBg({ type: "SET_PORTFOLIOS", portfolios: [...found, ...existing] });
+        if (!((cur && cur.active)) && res.current && res.current.id) {
+          await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: res.current.name || "", id: String(res.current.id) } });
+        }
+        const total = (setRes && setRes.portfolios) || [...found, ...existing];
+        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}). Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.`;
+      } catch (e) {
+        manualStatusMsg = `Scan fail: ${String((e && e.message) || e)} — Meta tab reload karke dobara try karein.`;
+      }
+      await refreshState().catch(() => {});
+      render();
+    };
+
     const tapPencilOnly = async () => {
       manualStatusMsg = "✏️ Business details wala pencil (Edit) tap kar raha hoon…";
       panelExpanded = true;
@@ -310,6 +333,7 @@
             <button class="mini-chip chip-master hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀 MASTER</button>
             <button class="mini-chip hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋 Fill Info</button>
             <button class="mini-chip" id="hud-pencil-mini" type="button" title="Business details wala pencil (Edit) tap karo">✏️ Pencil</button>
+            <button class="mini-chip" id="hud-pf-mini" type="button" title="Saare Business Portfolios (BMs) scan karo aur select karo">🏢 Portfolios</button>
             <button class="mini-chip hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬 WhatsApp</button>
             <button class="mini-chip hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️ BM Verify</button>
             <button class="mini-chip hud-show-tab" type="button" title="Show Active Tab — extension wala tab saamne lao">📺 Tab</button>
@@ -333,6 +357,13 @@
         miniPencil.addEventListener("click", (ev) => {
           ev.stopPropagation();
           tapPencilOnly();
+        });
+      }
+      const miniPf = shadow.getElementById("hud-pf-mini");
+      if (miniPf) {
+        miniPf.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          scanPortfoliosNow();
         });
       }
       const miniStop = shadow.getElementById("hud-mini-stop");
@@ -541,6 +572,7 @@
           <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 Edit Business Info Now</button>
             <button class="btn btn-slate sm" id="tl-pencil-tap" type="button">✏️ Tap Business Details Pencil</button>
+            <button class="btn btn-slate sm" id="tl-scan-pf" type="button">🔍 Scan Portfolios (BMs)</button>
             <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
             <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
             <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
@@ -997,6 +1029,8 @@
       });
       const pencilToolBtn = shadow.getElementById("tl-pencil-tap");
       if (pencilToolBtn) pencilToolBtn.addEventListener("click", () => tapPencilOnly());
+      const scanPfBtn = shadow.getElementById("tl-scan-pf");
+      if (scanPfBtn) scanPfBtn.addEventListener("click", () => scanPortfoliosNow());
       shadow.getElementById("tl-diagnose").addEventListener("click", () => {
         const d = ENGINE.diagnoseCurrentMetaPage(document);
         manualStatusMsg = d.hint;

@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.16).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.17).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -48,6 +48,7 @@
     let contactBlankWebsiteNextAttempts = 0;
     let stage1EditAttempts = 0;
     let whatsappCreationStarted = false;
+    let waAddVerifyAttempts = 0;
     let whatsappFinishClicked = false;
     let whatsappStageDone = false;
     let whatsappNavigatedToStage2 = false;
@@ -319,6 +320,7 @@
       // ---- Creation dialog open: fill the visible step, then advance ----
       if (modal) {
         whatsappCreationStarted = true;
+        waAddVerifyAttempts = 0;
         const dlgLow = ENGINE.normalizeText(modal.innerText || modal.textContent || "").toLowerCase();
 
         // Success screen after Finish -> tap Done/Continue and finish the stage.
@@ -487,8 +489,22 @@
         return proceedToStage2(`✓ WhatsApp account for '${bizName}' is now created/listed in Meta.`);
       }
       if (whatsappCreationStarted && !listsBusiness) {
-        const addBtn = ENGINE.findVisibleMetaButtons(doc, doc.body).find((b) => /add|create/i.test(b.text) && !b.disabled);
-        if (addBtn) {
+        const waBtn = typeof ENGINE.findWhatsAppAddButton === "function" ? ENGINE.findWhatsAppAddButton(doc) : null;
+        const addBtn =
+          (waBtn && waBtn.element ? { text: waBtn.text, element: waBtn.element } : null) ||
+          ENGINE.findVisibleMetaButtons(doc, doc.body).find((b) => /^\+?\s*add\b/i.test(b.text) && !b.disabled);
+        if (addBtn && addBtn.element) {
+          // VERIFY: pehle wala Add tap dialog nahi khola (slow net) — bounded
+          // re-tap karke dobara check karenge, loop-create nahi karenge.
+          waAddVerifyAttempts += 1;
+          if (waAddVerifyAttempts <= 2) {
+            await humanTapDelay();
+            if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(addBtn.element, { pointer: waAddVerifyAttempts >= 2 });
+            else addBtn.element.click();
+            addLog(`Stage 1.5 (WhatsApp) verify: 'Add' tap ke baad creation dialog nahi khula — dobara tap kiya (attempt ${waAddVerifyAttempts})...`, "warn");
+            notify();
+            return { ok: true, action: "clicked_add_whatsapp_retry" };
+          }
           mode = "paused";
           addLog("WhatsApp creation seems unfinished (no account for your business is listed yet). Click 'Add'/'Create WhatsApp account' in Meta once more, or resume Auto-Pilot — it will not loop-create duplicates.", "warn");
           notify();
@@ -496,8 +512,9 @@
         }
       }
       // Start creation from the list page — the CORRECT "+ Add" button
-      // (engine finder: exact "+ Add"/"Add" text after the WhatsApp accounts
-      // heading, robust tap on button + inner span).
+      // (engine finder: scoring-based — "+ Add"-prefix label (duplicated
+      // sr-text safe), after WhatsApp accounts heading / near the phone
+      // search box, primary-styled; existing-account rows blacklisted).
       const waAdd = typeof ENGINE.findWhatsAppAddButton === "function" ? ENGINE.findWhatsAppAddButton(doc) : null;
       if (waAdd && waAdd.element) {
         await humanTapDelay();
@@ -508,14 +525,7 @@
         notify();
         return { ok: true, action: "clicked_add_whatsapp" };
       }
-      const addRes = await clickMetaButtonDelayed(/add.*whatsapp|create.*whatsapp|whatsapp.*account/i, { scope: doc.body });
-      if (addRes.clicked) {
-        whatsappCreationStarted = true;
-        addLog(`Stage 1.5 (WhatsApp): Clicked '${addRes.text}' to start creating your WhatsApp Business account (name: ${bizName || "business name from PDF"}).`, "ok");
-        notify();
-        return { ok: true, action: "clicked_add_whatsapp" };
-      }
-      const genericAdd = await clickMetaButtonDelayed(/^\+?\s*add(\s+account)?$/i, { scope: doc.body });
+      const genericAdd = await clickMetaButtonDelayed(/^\+?\s*add\b/i, { scope: doc.body });
       if (genericAdd.clicked) {
         whatsappCreationStarted = true;
         addLog("Stage 1.5 (WhatsApp): Clicked 'Add' — choose 'Create a new WhatsApp Business account' in Meta; Auto-Pilot then fills it.", "ok");
@@ -1253,7 +1263,7 @@
             doc,
             /verify\s+phone\s+number/i,
             /verify\s+legal\s+business\s+name/i,
-            /business\s+registration\s+or\s+license\s+document/i,
+            /business\s+registration\s+or\s+licen[cs]e\s+document/i,
             modalScope
           );
           if (zone2Res.selected) {

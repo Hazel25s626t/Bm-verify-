@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.16).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.17).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -672,6 +672,10 @@
               if (inner) id = idFromText(inner.getAttribute("href") || "");
             } catch (_e) {}
           }
+          if (!id && el.getAttribute) {
+            const dv = String(el.getAttribute("data-business-id") || el.getAttribute("data-business_id") || el.getAttribute("data-id") || "").replace(/\D/g, "");
+            if (/^\d{10,25}$/.test(dv)) id = dv;
+          }
           if (id) add(txt, id, "menu");
         }
       } catch (_e) {}
@@ -692,10 +696,10 @@
           if (/portfolio|switch/i.test(txt)) s += 25;
           try {
             const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
-            if (r && r.top < 200) s += 10;
+            if (r && r.top < 250) s += 10;
           } catch (_e) {}
           try {
-            if (typeof el.querySelector === "function" && el.querySelector("img")) s += 5;
+            if (typeof el.querySelector === "function" && el.querySelector("img")) s += 10;
           } catch (_e) {}
           if (/settings|search|sign out|log out/i.test(txt) && s < 30) s -= 20;
           if (s > bestScore) { bestScore = s; best = el; }
@@ -719,7 +723,11 @@
     collectLinks();
     collectMenuItems();
 
-    if (byId.size < 2 || !curName) {
+    // Hamesha (best-effort) portfolio switcher kholkar dekho taaki Facebook
+    // account ke SAARE portfolios mil jayein — menu virtualised/scrollable
+    // ho sakta hai, isliye scroll karke step-by-step collect karte hain.
+    // Kuch select NAHI karte; Escape se band kar dete hain.
+    {
       const trig = findSwitcherTrigger(curName);
       if (trig) {
         try {
@@ -728,6 +736,38 @@
           try { trig.click(); } catch (_e2) {}
         }
         await sleep(1200);
+        collectLinks();
+        collectMenuItems();
+        try {
+          const menuRoot = doc.body.querySelector('[role="listbox"], [role="menu"]') || doc.body;
+          const scrollables = [];
+          const consider = (c) => {
+            try {
+              if (
+                c &&
+                typeof c.scrollHeight === "number" &&
+                typeof c.clientHeight === "number" &&
+                c.scrollHeight > c.clientHeight + 10 &&
+                !scrollables.includes(c)
+              ) {
+                scrollables.push(c);
+              }
+            } catch (_e) {}
+          };
+          consider(menuRoot);
+          if (menuRoot && typeof menuRoot.querySelectorAll === "function") {
+            Array.from(menuRoot.querySelectorAll("div, ul")).slice(0, 60).forEach(consider);
+          }
+          for (const c of scrollables.slice(0, 3)) {
+            for (let sstep = 0; sstep < 8; sstep++) {
+              try {
+                c.scrollTop = (c.scrollTop || 0) + Math.max(200, Math.floor((c.clientHeight || 300) * 0.8));
+              } catch (_e) {}
+              await sleep(250);
+              collectMenuItems();
+            }
+          }
+        } catch (_e) {}
         collectLinks();
         collectMenuItems();
         try {
@@ -2444,23 +2484,56 @@
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return null;
     const heading = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, div, span"))
       .find((el) => !isInsideAssistant(el) && isElementVisible(el) && /^whats\s*app\s+accounts?$/i.test(normalizeText(el.textContent || ""))) || null;
+    // Screenshot layout: "Search by phone number" box with the blue +Add at its right end.
+    let searchRect = null;
+    try {
+      const searchInput = Array.from(doc.body.querySelectorAll('input[type="search"], input[placeholder], input[aria-label]')).find(
+        (el) =>
+          !isInsideAssistant(el) &&
+          isElementVisible(el) &&
+          /search by phone/i.test(
+            normalizeText([el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" "))
+          )
+      );
+      if (searchInput && typeof searchInput.getBoundingClientRect === "function") searchRect = searchInput.getBoundingClientRect();
+    } catch (_e) {}
+
     let best = null;
-    const els = Array.from(doc.body.querySelectorAll('button, [role="button"], a[role="button"], a[href]'));
+    const els = Array.from(
+      doc.body.querySelectorAll('button, [role="button"], a[role="button"], a[href], div[tabindex], span[tabindex]')
+    );
     for (const el of els) {
       if (!el || isInsideAssistant(el) || !isVisuallyPresented(el)) continue;
-      const txt = normalizeText(
+      const txtRaw = normalizeText(
         el.innerText || el.textContent || el.getAttribute?.("aria-label") || el.getAttribute?.("title") || ""
       );
-      if (!txt || txt.length > 40) continue;
-      if (!(/^\+\s*add$/i.test(txt) || /^add$/i.test(txt) || /^add\s+account$/i.test(txt) || /add\s+whatsapps?/i.test(txt) || /^\+\s*add\s+whatsapps?/i.test(txt))) continue;
-      if (/add\s+(people|person|admin|payment|user|partner|page|number)/i.test(txt)) continue;
-      const afterHeading = heading ? isAfterInDocument(doc, heading, el) : false;
-      const primaryStyled = isPrimaryStyledButton(el);
-      const score = (afterHeading ? 50 : 0) + (primaryStyled ? 20 : 0) + (/whats/i.test(txt) ? 30 : 0);
-      const cand = { text: txt, element: el, primary_styled: primaryStyled, after_heading: afterHeading, score };
+      if (!txtRaw || txtRaw.length > 90) continue;
+      const txt = txtRaw.toLowerCase();
+      // Never an existing account's row/action (Details/Assign/Edit...) — those taps open account info.
+      if (/\b(assign|details|people|partners|access|remove|delete|edit|manage|disconnect)\b/.test(txt)) continue;
+      // Must look like an ADD action at the START of its label. Prefix match (not
+      // anchored end): Meta buttons often duplicate hidden text ("+ Add + Add").
+      let score = 0;
+      if (/^\+?\s*add\b/.test(txt)) score += 40;
+      else if (/\badd\s+(a\s+)?whatsapps?\b/.test(txt)) score += 35;
+      else if (/^create\b/.test(txt) && /whats/.test(txt)) score += 30;
+      else continue;
+      if (/whats/.test(txt)) score += 10;
+      try {
+        if (heading && isAfterInDocument(doc, heading, el)) score += 20;
+      } catch (_e) {}
+      if (isPrimaryStyledButton(el)) score += 15;
+      try {
+        const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+        if (r && searchRect && Math.abs(r.top - searchRect.top) < 70 && r.left >= searchRect.left - 5) score += 25;
+      } catch (_e) {}
+      try {
+        if (typeof el.closest === "function" && el.closest('tr, [role="row"]')) score -= 40;
+      } catch (_e) {}
+      const cand = { text: txtRaw, element: el, score };
       if (!best || cand.score > best.score) best = cand;
     }
-    return best;
+    return best && best.score >= 40 ? best : null;
   }
 
   /**

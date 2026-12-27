@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.16");
+    assert.equal(manifest.version, "3.2.17");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.16 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.17 strictly scoped to business.facebook.com");
   }
 
 
@@ -2509,8 +2509,102 @@ async function runTests() {
     console.log("✓ Test 45 PASS: BM scan finds current portfolio + opens switcher + collects other portfolios (link + menu ID)");
   }
 
+
+  // TEST 46: WhatsApp accounts page EXACTLY like the user screenshot
+  //          (02:16): blue "+ Add" next to "Search by phone number", and an
+  //          ALREADY-CREATED account row below (Full access / 1 person /
+  //          Details). Meta duplicates the button's text ("+ Add + Add") —
+  //          the finder must still click the correct +Add, and must NEVER
+  //          open the existing account's row/Details.
+  {
+    let addClicked46 = false, detailsClicked46 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const heading46 = makeEl("span", { text: "WhatsApp accounts" });
+        const search46 = makeEl("input", { id: "wa-search-46", placeholder: "Search by phone number", value: "" });
+        const addBtn46 = makeEl("button", {}, [
+          makeEl("span", { text: "+ Add" }),
+          makeEl("span", { text: "+ Add", "aria-hidden": "true" }),
+        ]);
+        addBtn46.click = () => { addClicked46 = true; };
+        const header46 = makeEl("div", {}, [heading46, search46, addBtn46]);
+        const detBtn46 = makeEl("button", { text: "Details" });
+        detBtn46.click = () => { detailsClicked46 = true; };
+        const row46 = makeEl("div", { role: "row" }, [
+          makeEl("div", { text: "+91 99999 88888" }),
+          makeEl("div", { text: "Sharma Traders" }),
+          makeEl("div", { text: "Full access 1 person 0 people 0 partners" }),
+          detBtn46,
+        ]);
+        body.children.push(header46, row46);
+        header46.parentElement = body; row46.parentElement = body;
+        body.innerText = "WhatsApp accounts Search by phone number + Add + Add +91 99999 88888 Sharma Traders Full access 1 person 0 people 0 partners Details";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const pilot46 = makePilot(doc, state);
+    const r46 = await pilot46.executeSingleStepNow();
+    assert.equal(addClicked46, true, "Duplicated '+ Add + Add' text must still click the correct blue +Add");
+    assert.equal(detailsClicked46, false, "Existing account row's Details must NEVER be opened");
+    assert.equal(r46.action, "clicked_add_whatsapp");
+    console.log("✓ Test 46 PASS: screenshot layout — duplicated '+ Add + Add' clicked, existing account row/Details untouched");
+  }
+
+  // TEST 47: Portfolio scan ALWAYS opens the switcher (even when 2+
+  //          portfolios are already visible) and harvests the scrollable
+  //          menu completely — data-business-id options + options that only
+  //          appear after scrolling must all be listed.
+  {
+    let trigClicked47 = false, added47 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig47 = makeEl("button", { text: "Acme Traders" });
+        trig47.click = () => {
+          trigClicked47 = true;
+          const menu47 = makeEl("div", { role: "listbox" });
+          menu47.scrollHeight = 1200;
+          menu47.clientHeight = 200;
+          let st47 = 0;
+          Object.defineProperty(menu47, "scrollTop", {
+            get() { return st47; },
+            set(v) {
+              st47 = v;
+              if (!added47) {
+                added47 = true;
+                const opt4 = makeEl("div", { role: "option", text: "Delta Enterprises ID: 4444444444444" });
+                opt4.parentElement = menu47;
+                menu47.children.push(opt4);
+              }
+            },
+          });
+          const opt3 = makeEl("div", { role: "option", text: "Gamma Holdings", "data-business-id": "3333333333333" });
+          opt3.parentElement = menu47;
+          menu47.children.push(opt3);
+          menu47.parentElement = body;
+          body.children.push(menu47);
+        };
+        const link47 = makeEl("a", { href: "/latest/settings/business_info?business_id=2222222222222", text: "Beta Ventures" });
+        body.children.push(trig47, link47);
+        trig47.parentElement = body; link47.parentElement = body;
+        body.innerText = "Acme Traders Business portfolio ID: 1111111111111 Beta Ventures Business details Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res47 = await engine.scanBusinessPortfolios(doc);
+    const ids47 = (res47.candidates || []).map((c) => c.id).sort();
+    assert.equal(trigClicked47, true, "Switcher must ALWAYS be opened so ALL account portfolios are listed");
+    assert.deepEqual(ids47, ["1111111111111", "2222222222222", "3333333333333", "4444444444444"], `Scan must list every portfolio incl. data-attr + scrolled-in ones (got ${JSON.stringify(ids47)})`);
+    const byId47 = {};
+    for (const c of res47.candidates) byId47[c.id] = c;
+    assert.ok(/Gamma Holdings/i.test(byId47["3333333333333"].name || ""), "data-business-id option name must be kept");
+    assert.ok(/Delta Enterprises/i.test(byId47["4444444444444"].name || ""), "Scrolled-in option name must be kept");
+    console.log("✓ Test 47 PASS: scan always opens switcher, scrolls menu, lists ALL account portfolios (link + data-id + scrolled-in)");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 45 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 47 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
