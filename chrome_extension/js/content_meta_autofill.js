@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.24).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.25).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -286,6 +286,25 @@
         manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}).${hintsNow.length ? ` Switcher me ${hintsNow.length} aur naam mile jinka BM ID nahi mila (${hintsNow.slice(0, 3).join(", ")}) — Dashboard → 🏢 Portfolios me hints se unke ID add karo.` : ""} Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.`;
       } catch (e) {
         manualStatusMsg = `Scan fail: ${String((e && e.message) || e)} — Meta tab reload karke dobara try karein.`;
+      }
+      await refreshState().catch(() => {});
+      render();
+    };
+
+    // Panel Tools / dashboard se: PDF details se NAYA Business Portfolio banao
+    const createPortfolioNow = async () => {
+      panelExpanded = true;
+      manualStatusMsg = "🏢 Naya Business Portfolio (PDF se) bana raha hoon — switcher me Create option dhundh raha hoon…";
+      render();
+      try {
+        if (!pilot || typeof pilot.requestCreatePortfolio !== "function") {
+          manualStatusMsg = "Pilot load nahi hua — Meta tab reload karke dobara try karein.";
+        } else {
+          const r = await pilot.requestCreatePortfolio();
+          manualStatusMsg = (r && r.message) || "🏢 Create Portfolio flow chala — panel logs me details dekho.";
+        }
+      } catch (e) {
+        manualStatusMsg = `Create Portfolio fail: ${String((e && e.message) || e)}`;
       }
       await refreshState().catch(() => {});
       render();
@@ -635,6 +654,7 @@
             <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 Edit Business Info Now</button>
             <button class="btn btn-slate sm" id="tl-pencil-tap" type="button">✏️ Tap Business Details Pencil</button>
             <button class="btn btn-slate sm" id="tl-scan-pf" type="button">🔍 Scan Portfolios (BMs)</button>
+            <button class="btn btn-slate sm" id="tl-create-pf" type="button">➕ Create Portfolio from PDF</button>
             <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
             <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
             <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
@@ -1093,6 +1113,8 @@
       if (pencilToolBtn) pencilToolBtn.addEventListener("click", () => tapPencilOnly());
       const scanPfBtn = shadow.getElementById("tl-scan-pf");
       if (scanPfBtn) scanPfBtn.addEventListener("click", () => scanPortfoliosNow());
+      const createPfBtn = shadow.getElementById("tl-create-pf");
+      if (createPfBtn) createPfBtn.addEventListener("click", () => createPortfolioNow());
       shadow.getElementById("tl-diagnose").addEventListener("click", () => {
         const d = ENGINE.diagnoseCurrentMetaPage(document);
         manualStatusMsg = d.hint;
@@ -1180,6 +1202,17 @@
           try {
             const res = await ENGINE.scanBusinessPortfolios(document);
             sendResponse({ ok: true, current: res.current, candidates: res.candidates, nameHints: res.nameHints || [] });
+          } catch (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+          }
+        })();
+        return true;
+      }
+      if (msg.type === "CREATE_PORTFOLIO_FROM_PDF") {
+        (async () => {
+          try {
+            await createPortfolioNow();
+            sendResponse({ ok: true });
           } catch (e) {
             sendResponse({ ok: false, error: String((e && e.message) || e) });
           }

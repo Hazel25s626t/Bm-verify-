@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.24).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.25).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -398,8 +398,40 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "SET_ACTIVE_PORTFOLIO") {
     const clean = sanitizePortfolios(msg.portfolio ? [msg.portfolio] : [])[0] || null;
-    setStorage({ [ACTIVE_PORTFOLIO_KEY]: clean }).then((ok) => {
+    (async () => {
+      const toSave = { [ACTIVE_PORTFOLIO_KEY]: clean };
+      // Selected portfolio stored list me bhi aa jaye (dashboard cards me
+      // dikhega — khaas taur par abhi-abhi banaya gaya naya portfolio).
+      if (clean && clean.id) {
+        const store = await getStorage([PORTFOLIOS_KEY]);
+        const existing = sanitizePortfolios(store[PORTFOLIOS_KEY] || []);
+        toSave[PORTFOLIOS_KEY] = sanitizePortfolios([clean, ...existing]);
+      }
+      const ok = await setStorage(toSave);
       sendResponse({ ok, active: clean });
+    })();
+    return true;
+  }
+
+  if (msg.type === "START_CREATE_PORTFOLIO") {
+    findBestMetaTab().then(async ({ tab }) => {
+      let targetTab = tab;
+      if (!targetTab || !targetTab.id || !targetTab.url || !targetTab.url.startsWith("https://business.facebook.com/")) {
+        targetTab = await new Promise((res) => {
+          try {
+            chrome.tabs.create({ url: "https://business.facebook.com/latest/", active: true }, (t) => res(t || null));
+          } catch (_e) { res(null); }
+        });
+      }
+      if (!targetTab || !targetTab.id) {
+        sendResponse({ ok: false, error: "Meta tab nahi khul paya — pehle business.facebook.com kholo, phir dobara Create Portfolio dabao." });
+        return;
+      }
+      try { chrome.tabs.update(targetTab.id, { active: true }); } catch (_e) {}
+      await ensureContentScriptInjected(targetTab.id);
+      safeSendMessage(targetTab.id, { type: "CREATE_PORTFOLIO_FROM_PDF" }, (resp) => {
+        sendResponse(resp && resp.ok ? resp : { ok: false, error: "Create Portfolio panel tak nahi pahuncha — Meta tab reload karke dobara try karo." });
+      });
     });
     return true;
   }
@@ -421,14 +453,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let allCandidates = [...(resp.candidates || [])];
         let allHints = [...(resp.nameHints || [])];
         let wideUsed = false;
-        if (allCandidates.length < 2) {
-          const seedUrl = withBusinessId("https://business.facebook.com/latest/settings/business_info", tab.url);
-          const wide = await wideScanViaTempTab(seedUrl);
-          if (wide && ((wide.candidates || []).length || (wide.nameHints || []).length)) {
-            wideUsed = true;
-            allCandidates = [...allCandidates, ...(wide.candidates || [])];
-            allHints = [...allHints, ...(wide.nameHints || [])];
+        // Tagda wide scan (v3.2.25): current tab se 3 se kam mile, ya 2 se
+        // kam naam wale mile, to temp tabs me 3 pages (Business Info / Home /
+        // WhatsApp accounts) par switcher + harvest dobara chalao aur sab
+        // merge karo — account ke SAARE portfolios pakadne ke liye. User ka
+        // asal tab disturb nahi hota; har page par timeout hai.
+        const namedCountNow = () => allCandidates.filter((c) => c && c.name).length;
+        if (allCandidates.length < 3 || namedCountNow() < 2) {
+          const seedUrls = [
+            withBusinessId("https://business.facebook.com/latest/settings/business_info", tab.url),
+            withBusinessId("https://business.facebook.com/latest/", tab.url),
+            withBusinessId("https://business.facebook.com/latest/settings/whatsapp_accounts", tab.url),
+          ];
+          const seenIds = new Set(allCandidates.map((c) => String((c && c.id) || "")));
+          const hintSetWide = new Set(allHints);
+          for (const seedUrl of seedUrls) {
+            if (seenIds.size >= 10 && namedCountNow() >= 3) break;
+            const wide = await wideScanViaTempTab(seedUrl);
+            if (!wide) continue;
+            for (const c of wide.candidates || []) {
+              if (!c || !c.id) continue;
+              const cid = String(c.id);
+              if (!seenIds.has(cid)) {
+                seenIds.add(cid);
+                allCandidates.push(c);
+              } else {
+                const prev = allCandidates.find((x) => String(x.id) === cid);
+                if (prev && !prev.name && c.name) prev.name = c.name;
+              }
+            }
+            for (const h of wide.nameHints || []) hintSetWide.add(h);
+            if ((wide.candidates || []).length || (wide.nameHints || []).length) wideUsed = true;
           }
+          allHints = [...hintSetWide];
         }
         const store = await getStorage([PORTFOLIOS_KEY, ACTIVE_PORTFOLIO_KEY]);
         const merged = sanitizePortfolios([...allCandidates, ...(store[PORTFOLIOS_KEY] || [])]);

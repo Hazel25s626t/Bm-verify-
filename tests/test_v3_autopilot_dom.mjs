@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.24");
+    assert.equal(manifest.version, "3.2.25");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.24 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.25 strictly scoped to business.facebook.com");
   }
 
 
@@ -3131,8 +3131,198 @@ async function runTests() {
     console.log("✓ Test 59 PASS: unset registration choice defaults to 'Registered' (dashboard default)");
   }
 
+
+  // TEST 60: Tagda scan — virtualized switcher menu sirf pehle 3 portfolios
+  //          render karta hai; neeche scroll karne par agle batches aate
+  //          hain. Scan ko scroll karke SAARE (8) portfolios pakadne hain.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "Current Trader", text: "Current Trader" });
+        const lb = makeEl("div", { role: "listbox" });
+        lb.scrollHeight = 900;
+        lb.clientHeight = 300;
+        let scrollTop60 = 0;
+        let batch60 = 1;
+        const renderBatch60 = (n) => {
+          lb.children = [];
+          const items =
+            n === 1
+              ? [["Batch One A", "1111111111111"], ["Batch One B", "2222222222222"], ["Batch One C", "3333333333333"]]
+              : n === 2
+                ? [["Batch Two D", "4444444444444"], ["Batch Two E", "5555555555555"], ["Batch Two F", "6666666666666"]]
+                : [["Batch Three G", "7777777777777"], ["Batch Three H", "8888888888888"]];
+          for (const [nm, bid] of items) {
+            const o = makeEl("div", { role: "option", text: `${nm} ${bid}` });
+            o.parentElement = lb;
+            lb.children.push(o);
+          }
+        };
+        Object.defineProperty(lb, "scrollTop", {
+          configurable: true,
+          get() { return scrollTop60; },
+          set(v) {
+            scrollTop60 = v;
+            if (scrollTop60 >= 200 && batch60 === 1) { batch60 = 2; renderBatch60(2); }
+            else if (scrollTop60 >= 450 && batch60 === 2) { batch60 = 3; renderBatch60(3); }
+          },
+        });
+        trig.click = () => {
+          trig.parentElement = body;
+          lb.parentElement = body;
+          if (!body.children.includes(lb)) body.children.push(lb);
+          renderBatch60(1);
+        };
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "Current Trader\nBusiness portfolio ID: 1111111111111\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res60 = await engine.scanBusinessPortfolios(doc);
+    const ids60 = (res60.candidates || []).map((c) => c.id).sort();
+    assert.deepEqual(
+      ids60,
+      ["1111111111111", "2222222222222", "3333333333333", "4444444444444", "5555555555555", "6666666666666", "7777777777777", "8888888888888"],
+      `Virtualized switcher scroll-harvest must find ALL 8 portfolios (got ${JSON.stringify(ids60)})`
+    );
+    console.log("✓ Test 60 PASS: virtualized switcher — scroll karke saare 8 portfolios harvest hue");
+  }
+
+  // TEST 61: Tagda scan — switcher sirf current portfolio dikhata hai, baaki
+  //          portfolios page ke data-attributes aur <script> JSON me chhupe
+  //          hain. Scan un sab ko bhi pakadne chahiye (attr + script harvest).
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "Current Trader", text: "Current Trader" });
+        trig.click = () => {
+          const menu = makeEl("div", { role: "menu" });
+          const only = makeEl("div", { role: "menuitem", text: "Current Trader 1111111111111" });
+          only.parentElement = menu;
+          menu.children.push(only);
+          menu.parentElement = body;
+          body.children.push(menu);
+        };
+        trig.parentElement = body;
+        body.children.push(trig);
+        const attrEl = makeEl("div", { "data-business-id": "6666666666666", text: "Attr Six Traders" });
+        attrEl.parentElement = body;
+        body.children.push(attrEl);
+        const s1 = makeEl("script", {});
+        s1.textContent = '{"businesses":[{"business_id":"7777777777777","name":"Script Seven Traders"},{"business_id":8888888888888,"name":"Script Eight Traders"}]}';
+        s1.parentElement = body;
+        body.children.push(s1);
+        body.innerText = "Current Trader\nBusiness portfolio ID: 1111111111111\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res61 = await engine.scanBusinessPortfolios(doc);
+    const ids61 = (res61.candidates || []).map((c) => c.id).sort();
+    assert.deepEqual(
+      ids61,
+      ["1111111111111", "6666666666666", "7777777777777", "8888888888888"],
+      `Attr + script harvest must find hidden portfolios too (got ${JSON.stringify(ids61)})`
+    );
+    const cand777 = (res61.candidates || []).find((c) => c.id === "7777777777777");
+    assert.equal(cand777 && cand777.name, "Script Seven Traders", "Script JSON se naam bhi pair hona chahiye");
+    const cand666 = (res61.candidates || []).find((c) => c.id === "6666666666666");
+    assert.ok(cand666 && /Attr Six/.test(cand666.name || ""), "data-business-id element se naam aana chahiye");
+    console.log("✓ Test 61 PASS: switcher ke bahar chhupe portfolios (data-attr + script JSON) bhi mile naam samet");
+  }
+
+  // TEST 62: Create Portfolio from PDF — switcher kholkar "Create a business
+  //          portfolio" tap, wizard me Portfolio name = PDF business name,
+  //          First/Last name = proprietor (PDF), Email = PDF official email,
+  //          phir Create dabna chahiye.
+  {
+    let trigClicked62 = false, createItemClicked62 = false, createBtnClicked62 = false;
+    let pfNameEl62 = null, firstEl62 = null, lastEl62 = null, emailEl62 = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "OLD PORTFOLIO", text: "OLD PORTFOLIO" });
+        trig.click = () => {
+          trigClicked62 = true;
+          const menu = makeEl("div", { role: "menu" });
+          const item = makeEl("div", { role: "menuitem", text: "Create a business portfolio" });
+          item.click = () => {
+            createItemClicked62 = true;
+            const dlg = makeEl("div", { role: "dialog" });
+            const h = makeEl("h2", { text: "Create a business portfolio" });
+            const l1 = makeEl("label", { for: "pf62-name", text: "Business name" });
+            pfNameEl62 = makeEl("input", { id: "pf62-name", value: "" });
+            const l2 = makeEl("label", { for: "pf62-first", text: "First name" });
+            firstEl62 = makeEl("input", { id: "pf62-first", value: "" });
+            const l3 = makeEl("label", { for: "pf62-last", text: "Last name" });
+            lastEl62 = makeEl("input", { id: "pf62-last", value: "" });
+            const l4 = makeEl("label", { for: "pf62-email", text: "Email address" });
+            emailEl62 = makeEl("input", { id: "pf62-email", type: "email", value: "" });
+            const createBtn = makeEl("button", { text: "Create" });
+            createBtn.click = () => { createBtnClicked62 = true; };
+            dlg.children.push(h, l1, pfNameEl62, l2, firstEl62, l3, lastEl62, l4, emailEl62, createBtn);
+            [h, l1, pfNameEl62, l2, firstEl62, l3, lastEl62, l4, emailEl62, createBtn].forEach((c) => { c.parentElement = dlg; });
+            dlg.parentElement = body;
+            body.children.push(dlg);
+          };
+          item.parentElement = menu;
+          menu.children.push(item);
+          menu.parentElement = body;
+          body.children.push(menu);
+        };
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "OLD PORTFOLIO\nBusiness portfolio ID: 9999999999999\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=9999999999999"
+    );
+    const st62 = makeRealUdyamState("https://ajtraders.in");
+    st62.fields.proprietor_name = { value: "Raju Gupta", source: "pdf" };
+    const pilot62 = makePilot(doc, st62);
+    const r62 = await pilot62.requestCreatePortfolio();
+    assert.equal(r62.ok, true, `Create Portfolio must succeed (got ${JSON.stringify(r62)})`);
+    assert.equal(r62.stage, "created");
+    assert.equal(trigClicked62, true, "Switcher trigger khulna chahiye");
+    assert.equal(createItemClicked62, true, "'Create a business portfolio' item tap hona chahiye");
+    assert.equal(pfNameEl62.value, "A J TRADERS", "Portfolio name = PDF business name");
+    assert.equal(firstEl62.value, "Raju", "First name = proprietor pehla naam");
+    assert.equal(lastEl62.value, "Gupta", "Last name = proprietor aakhri naam");
+    assert.equal(emailEl62.value, "shubhamshubham74649@gmal.com", "Email = PDF official email");
+    assert.equal(createBtnClicked62, true, "Create button dabna chahiye");
+    console.log("✓ Test 62 PASS: Create Portfolio from PDF — wizard fill (naam/proprietor/email) + Create tap");
+  }
+
+  // TEST 63: Create Portfolio guard — PDF/profile me official email hi nahi
+  //          to switcher kholna hi nahi chahiye; pehle email mangna chahiye
+  //          (kuch fabricate nahi hota).
+  {
+    let trigClicked63 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "OLD PORTFOLIO", text: "OLD PORTFOLIO" });
+        trig.click = () => { trigClicked63 = true; };
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "OLD PORTFOLIO\nBusiness portfolio ID: 9999999999999\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=9999999999999"
+    );
+    const st63 = makeRealUdyamState("https://ajtraders.in");
+    st63.fields.official_email = { value: "", source: "missing" };
+    const pilot63 = makePilot(doc, st63);
+    const r63 = await pilot63.requestCreatePortfolio();
+    assert.equal(r63.ok, false);
+    assert.equal(r63.stage, "missing_email", "Bina email ke create aage nahi badhna chahiye");
+    assert.equal(trigClicked63, false, "Email missing ho to switcher kholna hi nahi chahiye (guard)");
+    assert.ok(String(r63.message || "").includes("email nahi mila"), "User ko saaf wajah dikhni chahiye");
+    console.log("✓ Test 63 PASS: Create Portfolio email guard — bina genuine email switcher nahi khulta");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 59 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 63 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

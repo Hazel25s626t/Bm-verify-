@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.24).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.25).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -120,6 +120,110 @@
     async function fetchOriginalPdfPayload() {
       const res = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
       return res && res.ok ? res : null;
+    }
+
+    // ===== CREATE PORTFOLIO FROM PDF (v3.2.25) =====
+    // Naya Business Portfolio banana: engine wizard fill karega (PDF naam/
+    // proprietor/email). Create ke baad Meta email-confirm mang sakta hai ya
+    // naye portfolio par redirect kar sakta hai — pending flag (localStorage,
+    // pages par yaad rehta hai) redirect detect karke naya portfolio
+    // AUTO-SELECT kar deta hai, chahe page reload ho jaye. Kuch fabricate
+    // nahi hota: values na hon to pehle hi rok dete hain.
+    const PF_CREATE_PENDING_KEY = "bm_verify_pf_create_pending_v1";
+    const PF_CREATE_LIMIT_RE = /reached\s+the\s+limit|you\s+can\s+(personally\s+)?create\s+up\s+to\s+2|maximum\s+of\s+2\s+(business|portfolios)|limit\s+for\s+the\s+number\s+of\s+businesses/i;
+    function getPendingCreatePortfolio() {
+      try {
+        const raw = localStorage.getItem(PF_CREATE_PENDING_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_e) { return null; }
+    }
+    function setPendingCreatePortfolio(v) {
+      try {
+        if (v) localStorage.setItem(PF_CREATE_PENDING_KEY, JSON.stringify(v));
+        else localStorage.removeItem(PF_CREATE_PENDING_KEY);
+      } catch (_e) {}
+    }
+    async function checkPendingCreatePortfolio() {
+      const pend = getPendingCreatePortfolio();
+      if (!pend) return;
+      const now = Date.now();
+      if (!pend.ts || now - pend.ts > 30 * 60 * 1000) { setPendingCreatePortfolio(null); return; }
+      const href = (doc.location && doc.location.href) || "";
+      const m = href.match(/[?&]business_id=(\d{5,25})/);
+      const curId = m ? m[1] : "";
+      const bodyText = (doc.body && (doc.body.innerText || doc.body.textContent)) || "";
+      if (curId && pend.preId && curId !== pend.preId) {
+        setPendingCreatePortfolio(null);
+        addLog(`✓ Naya Business Portfolio ban gaya${pend.name ? ` (${pend.name})` : ""} · ID ${curId} — isi par aage ka kaam hoga.`, "ok");
+        try { await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: pend.name || "", id: curId } }); } catch (_e) {}
+        try { await sendBg({ type: "SCAN_PORTFOLIOS" }); } catch (_e) {}
+        notify();
+        return;
+      }
+      if (PF_CREATE_LIMIT_RE.test(bodyText)) {
+        setPendingCreatePortfolio(null);
+        addLog("⚠️ Meta portfolio limit: ek login se sirf 2 business portfolios create ho sakte hain. Naya banana hai to pehle koi purana portfolio delete karo (24 ghante pending ke baad slot khulta hai).", "warn");
+        if (isRunningMode()) mode = "paused";
+        notify();
+        return;
+      }
+      if (isRunningMode() && /confirm\s+(your\s+)?(business\s+)?e-?mail|check\s+your\s+(e-?mail|inbox)|we\s+sent\s+you\s+an\s+e-?mail/i.test(bodyText)) {
+        mode = "paused";
+        addLog("⏸️ Naye portfolio ke liye Meta email-confirmation mang raha hai — apna inbox kholo, Meta ki email par confirm link dabao, phir Resume dabao. Naya portfolio auto-detect hokar select ho jayega.", "warn");
+        notify();
+      }
+    }
+
+    async function requestCreatePortfolio() {
+      await refreshProfileState();
+      const profile = ENGINE.flattenProfileForAutofill(currentState);
+      if (!profile || !profile.business_name) {
+        const message = "🏢 Pehle dashboard me Udyam PDF attach karo — naya portfolio PDF wale naam/email se banega.";
+        addLog(`⚠️ Create Portfolio: ${message}`, "warn");
+        notify();
+        return { ok: false, stage: "no_profile", message };
+      }
+      if (!profile.official_email) {
+        const message = "🏢 PDF me official email nahi mila — dashboard Edit Details me sahi business email daalo, phir Create Portfolio dabao (Meta email-confirm bhi mangega).";
+        addLog(`⚠️ Create Portfolio: ${message}`, "warn");
+        notify();
+        return { ok: false, stage: "missing_email", message };
+      }
+      addLog(`🏢 Naya Business Portfolio bana raha hoon: '${profile.business_name}' (PDF naam/email se) — switcher me Create option dhundh raha hoon…`, "info");
+      notify();
+      let res;
+      try {
+        res = await ENGINE.createBusinessPortfolioFromPdf(doc, profile);
+      } catch (e) {
+        res = { ok: false, stage: "error", reason: String((e && e.message) || e) };
+      }
+      if (res && (res.stage === "created" || res.stage === "needs_manual")) {
+        setPendingCreatePortfolio({ preId: res.preId || "", name: profile.business_name, ts: Date.now() });
+      }
+      if (res && res.stage === "created") {
+        const message = `🏢 '${profile.business_name}' portfolio ka Create daba diya — Meta email-confirm/redirect par le jayega. Email aaye to confirm karke Resume dabao; naya portfolio auto-select ho jayega.`;
+        addLog(`✓ Create Portfolio: ${message}`, "ok");
+        notify();
+        return { ok: true, stage: "created", message };
+      }
+      if (res && res.stage === "limit") {
+        if (isRunningMode()) mode = "paused";
+        const message = res.reason || "Meta portfolio limit hit ho gayi (ek login = max 2 portfolios).";
+        addLog(`⚠️ Create Portfolio: ${message}`, "warn");
+        notify();
+        return { ok: false, stage: "limit", message };
+      }
+      if (res && res.stage === "needs_manual") {
+        if (isRunningMode()) mode = "paused";
+        const message = `${res.reason || "Kuch fields khaali reh gayi."} Dialog me khud bhar kar Create dabao, phir Resume karo — naya portfolio auto-detect hokar select ho jayega.`;
+        addLog(`⏸️ Create Portfolio: ${message}`, "warn");
+        notify();
+        return { ok: false, stage: "needs_manual", message };
+      }
+      const message = (res && res.reason) || "Create Portfolio shuru nahi ho paya — Meta tab reload karke dobara try karo.";
+      addLog(`⚠️ Create Portfolio: ${message}`, "warn");
+      notify();
+      return { ok: false, stage: (res && res.stage) || "error", message };
     }
 
     function computeFingerprint(ctx, modal) {
@@ -633,6 +737,7 @@
       busy = true;
       try {
         await refreshProfileState();
+        await checkPendingCreatePortfolio();
         const scope = ENGINE.getActiveFormScope(doc);
         const fullPageText = (doc.body && doc.body.innerText) || "";
         const ctx = ENGINE.detectMetaPageContext(fullPageText, (doc.location && doc.location.href) || "", doc);
@@ -1634,6 +1739,7 @@
       resumePilot,
       stopPilot,
       executeSingleStepNow,
+      requestCreatePortfolio,
       approveAndClickFinalSubmit,
       refreshProfileState,
       getSnapshot,

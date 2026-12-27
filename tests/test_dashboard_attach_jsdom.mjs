@@ -32,12 +32,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // --- In-memory chrome.* stubs shared across simulated page loads ---
 function makeChromeStub() {
   const mem = {};
+  const sent = [];
   return {
     _mem: mem,
+    _sent: sent,
     runtime: {
       id: "test-extension-id",
       getURL: (p) => `chrome-extension://test-extension-id/${p}`,
       sendMessage: (msg, cb) => {
+        sent.push(msg);
         const resp = { ok: true, hasMetaTab: false, url: "" };
         if (typeof cb === "function") cb(resp);
       },
@@ -180,6 +183,16 @@ async function main() {
     console.log(`  restore state: wrapVisible=${wrapVisible} meta=${JSON.stringify(metaTxt.slice(0, 60))}`);
     check("after reload: preview wrap restored from stored PDF", wrapVisible === true);
     check("after reload: preview meta shows the stored filename", /MANU|\.pdf/i.test(metaTxt), metaTxt.slice(0, 60));
+  }
+
+  console.log("=== F. Create Portfolio button: exists + START_CREATE_PORTFOLIO bhejta hai ===");
+  {
+    const btn = A.doc.getElementById("btn-create-portfolio");
+    check("Create Portfolio (PDF) button exists", Boolean(btn));
+    chromeA._sent.length = 0;
+    if (btn) btn.click();
+    await sleep(500);
+    check("click sends START_CREATE_PORTFOLIO to background", (chromeA._sent || []).some((m) => m && m.type === "START_CREATE_PORTFOLIO"));
   }
 
   console.log(`\n=== RESULT: ${passed} passed, ${failed} failed ===`);

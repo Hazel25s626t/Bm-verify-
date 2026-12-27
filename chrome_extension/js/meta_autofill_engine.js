@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.24).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.25).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -731,6 +731,107 @@
         }
       } catch (_e) {}
     };
+    // Tagda harvest #1: kisi bhi element ke attrs me business_id ho to naam
+    // usi element ke text/aria/title se — sirf <a href> kaafi nahi hota.
+    const collectAttrHarvest = () => {
+      try {
+        const els = Array.from(doc.body.querySelectorAll("[data-business-id], [data-business_id], [href]")).slice(0, 4000);
+        for (const el of els) {
+          if (isInsideAssistant(el)) continue;
+          let bid = "";
+          const href = el.getAttribute && el.getAttribute("href");
+          if (href) bid = idFromText(href);
+          if (!bid && el.getAttribute) {
+            const dv = String(el.getAttribute("data-business-id") || el.getAttribute("data-business_id") || "").replace(/\D/g, "");
+            if (/^\d{5,25}$/.test(dv)) bid = dv;
+          }
+          if (!bid) continue;
+          let nm = normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label"), el.getAttribute?.("title")].filter(Boolean).join(" "));
+          if (nm.length > 220) nm = "";
+          add(nm, bid, "attr");
+        }
+      } catch (_e) {}
+    };
+    // Tagda harvest #2: page ke <script> JSON blobs me chhupe portfolios —
+    // business_id ke aas-paas (400 chars) sabse nazdeek "name" jodi banti hai.
+    const collectScriptHarvest = () => {
+      try {
+        const scripts = Array.from(doc.body.querySelectorAll("script")).slice(0, 80);
+        let budget = 4000000;
+        for (const sc of scripts) {
+          const txt = String(sc.textContent || "");
+          if (!txt || budget <= 0) continue;
+          budget -= txt.length;
+          const slice = txt.slice(0, Math.max(0, budget));
+          const idRe = /"(?:business_id|businessId)"\s*:\s*"?(\d{10,25})"?/g;
+          let m;
+          while ((m = idRe.exec(slice))) {
+            const bid = m[1];
+            const win0 = Math.max(0, m.index - 400);
+            const win1 = Math.min(slice.length, m.index + m[0].length + 400);
+            const win = slice.slice(win0, win1);
+            let nm = "";
+            let bestDist = Infinity;
+            const nameRe = /"(?:name|business_name|businessName)"\s*:\s*"([^"\n]{2,80})"/g;
+            let nm2;
+            while ((nm2 = nameRe.exec(win))) {
+              const dist = Math.abs(win0 + nm2.index - m.index);
+              if (dist < bestDist) { bestDist = dist; nm = nm2[1]; }
+            }
+            add(nm, bid, "script");
+          }
+        }
+      } catch (_e) {}
+    };
+    // Tagda harvest #3: React props probe — switcher/header elements par
+    // __reactProps me portfolio objects (id+name) chhupe hote hain jo
+    // virtualized menu render hi nahi karta. Bounded walk, sab guarded.
+    const collectReactPropsHarvest = () => {
+      try {
+        const roots = Array.from(doc.body.querySelectorAll('[aria-haspopup], [role="menu"], [role="listbox"], [role="button"]'))
+          .filter((el) => !isInsideAssistant(el))
+          .slice(0, 120);
+        const seenObj = new Set();
+        let budget = 6000;
+        const visit = (val, depth, nmCtx) => {
+          if (budget-- <= 0 || val == null || depth > 4) return;
+          const t = typeof val;
+          if (t !== "object") return;
+          if (seenObj.has(val)) return;
+          seenObj.add(val);
+          if (Array.isArray(val)) {
+            for (let i = 0; i < Math.min(val.length, 60); i++) visit(val[i], depth + 1, nmCtx);
+            return;
+          }
+          let idHere = "";
+          let nameHere = "";
+          const keys = Object.keys(val).slice(0, 60);
+          for (const k of keys) {
+            const v = val[k];
+            if ((k === "business_id" || k === "businessId" || k === "id") && (typeof v === "string" || typeof v === "number")) {
+              const dv = String(v).replace(/\D/g, "");
+              if (/^\d{10,25}$/.test(dv)) idHere = dv;
+            } else if ((k === "name" || k === "title" || k === "business_name") && typeof v === "string" && v.length >= 2 && v.length <= 80) {
+              nameHere = v;
+            }
+          }
+          if (idHere) add(nameHere || nmCtx || "", idHere, "reactprops");
+          for (const k of keys) {
+            const v = val[k];
+            if (v && typeof v === "object") visit(v, depth + 1, nameHere || nmCtx);
+          }
+        };
+        for (const el of roots) {
+          if (budget <= 0) break;
+          let props = null;
+          try {
+            const pk = Object.keys(el).find((k) => k.startsWith("__reactProps"));
+            if (pk) props = el[pk];
+          } catch (_e) {}
+          if (props) visit(props, 0, "");
+        }
+      } catch (_e) {}
+    };
     const findSwitcherTrigger = (curName) => {
       try {
         const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], [role="combobox"], a[href], div[tabindex], span[tabindex]')).filter(
@@ -777,6 +878,9 @@
     if (curId) add(curName, curId, "current-url");
     collectLinks();
     collectMenuItems();
+    collectAttrHarvest();
+    collectScriptHarvest();
+    collectReactPropsHarvest();
 
     // Portfolio switcher kholkar SAARE portfolios harvest karo. Live mobile
     // par menu der se render hota hai aur pehla tap kabhi miss hota hai —
@@ -817,24 +921,30 @@
         await tapTrigger("robust");
         let lastCount = byId.size;
         let stablePolls = 0;
-        for (let poll = 0; poll < 14; poll++) {
+        // Virtualized menu: render sirf visible rows hote hain — neeche tak
+        // scroll karke har batch collect karo jab tak naye na milne lagen
+        // (stall) ya 26 polls pure na hon. Bahut saare portfolios hon to bhi
+        // poora menu niklega; kam hon to stable-break jaldi rok dega.
+        for (let poll = 0; poll < 26; poll++) {
           await sleep(350);
           collectLinks();
           collectMenuItems();
-          if (poll % 2 === 1) {
-            scrollMenuStep();
-            collectMenuItems();
-          }
+          scrollMenuStep();
+          collectMenuItems();
           let menuPresent = false;
           try { menuPresent = Boolean(doc.body.querySelector('[role="listbox"], [role="menu"]')); } catch (_e) {}
           if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
           if (poll === 3 && !menuPresent && byId.size <= 1) await tapTrigger("click");
           if (poll === 7 && byId.size <= 1) await tapTrigger("pointer");
-          if (menuPresent && stablePolls >= 3) break;
+          if (poll === 12 && !menuPresent && byId.size <= 1) await tapTrigger("robust");
+          if (menuPresent && stablePolls >= 4) break;
           if (!menuPresent && stablePolls >= 6 && poll >= 7) break;
         }
         collectLinks();
         collectMenuItems();
+        collectAttrHarvest();
+        collectScriptHarvest();
+        collectReactPropsHarvest();
         try {
           doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         } catch (_e) {}
@@ -848,6 +958,227 @@
     if (curId) result.current = byId.get(curId) || { name: curName, id: curId, source: "current-url" };
     else if (curName) result.current = { name: curName, id: "", source: "header" };
     return result;
+  }
+
+  /**
+   * NAYA Business Portfolio banao PDF details se (v3.2.25): portfolio
+   * switcher kholkar "Create a business portfolio" tap karo, wizard me
+   * Portfolio name = PDF legal name, First/Last name = proprietor (PDF),
+   * Business email = PDF official email bharo, phir Create dabao.
+   * Kuch fabricate nahi hota — zaroori value na mile to stage
+   * "needs_manual" return hota hai aur dialog user ke liye khula chhod
+   * dete hain; Meta ki 2-portfolio limit dikhe to stage "limit".
+   * Pre-Create wali business_id (preId) return hoti hai taaki caller
+   * redirect detect karke naya portfolio auto-select kar sake.
+   */
+  async function createBusinessPortfolioFromPdf(doc, profile) {
+    if (!doc || !doc.body || !profile) return { ok: false, stage: "error", reason: "Profile ya page missing hai." };
+    const idFromUrl = (u) => {
+      const m = String(u || "").match(/[?&]business_id=(\d{5,25})/);
+      return m ? m[1] : "";
+    };
+    const preId = idFromUrl((doc.location && doc.location.href) || "");
+    const businessName = normalizeText(profile.business_name || "");
+    const email = normalizeText(profile.official_email || "");
+    const proprietor = normalizeText(profile.proprietor_name || "");
+    if (!businessName) return { ok: false, stage: "error", preId, reason: "PDF me business naam nahi mila — pehle dashboard me Udyam PDF attach karo." };
+    if (!email) return { ok: false, stage: "error", preId, reason: "PDF me official email nahi mila — dashboard Edit Details me sahi business email daalo, phir dobara Create Portfolio dabao." };
+
+    const curName = detectActivePortfolioName(doc);
+    const findTrigger = () => {
+      try {
+        const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], a[href], div[tabindex], span[tabindex]')).filter(
+          (el) => !isInsideAssistant(el) && isElementVisible(el)
+        );
+        let best = null;
+        let bestScore = -Infinity;
+        for (const el of els) {
+          const txt = normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+          if (!txt || txt.length > 160) continue;
+          let s = 0;
+          if (curName && txt.toLowerCase() === curName.toLowerCase()) s += 60;
+          else if (curName && txt.toLowerCase().includes(curName.toLowerCase())) s += 35;
+          if (/portfolio|switch/i.test(txt)) s += 25;
+          try {
+            const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+            if (r && r.top < 250) s += 10;
+          } catch (_e) {}
+          try {
+            if (typeof el.querySelector === "function" && el.querySelector("img")) s += 10;
+          } catch (_e) {}
+          if (s > bestScore) { bestScore = s; best = el; }
+        }
+        return bestScore >= 25 ? best : null;
+      } catch (_e) {
+        return null;
+      }
+    };
+    const tap = async (el, method) => {
+      try {
+        if (method === "click") el.click();
+        else tapElementRobust(el, { pointer: method === "pointer" });
+      } catch (_e) {
+        try { el.click(); } catch (_e2) {}
+      }
+      await sleep(450);
+    };
+    const findCreateItem = () => {
+      try {
+        const els = Array.from(doc.body.querySelectorAll('button, a, [role="button"], [role="menuitem"], [role="option"], div, span')).filter(
+          (el) => !isInsideAssistant(el) && isElementVisible(el)
+        );
+        const hits = els
+          .map((el) => ({ el, txt: normalizeText(el.innerText || el.textContent || "") }))
+          .filter(
+            (h) =>
+              h.txt.length <= 80 &&
+              /create\s+(a\s+)?(new\s+)?(business\s+)?portfolio|add\s+(a\s+)?(business\s+)?portfolio|new\s+business\s+portfolio/i.test(h.txt)
+          );
+        hits.sort((a, b) => a.txt.length - b.txt.length || (a.el.children?.length || 0) - (b.el.children?.length || 0));
+        return hits.length ? hits[0].el : null;
+      } catch (_e) {
+        return null;
+      }
+    };
+
+    const trig = findTrigger();
+    if (!trig) {
+      return { ok: false, stage: "error", preId, reason: "Portfolio switcher (upar-left business naam wala menu) nahi mila — Business Suite home/settings page par jaakar dobara Create Portfolio dabao." };
+    }
+    await tap(trig, "robust");
+    let createItem = null;
+    for (let i = 0; i < 16 && !createItem; i++) {
+      createItem = findCreateItem();
+      if (!createItem) await sleep(300);
+    }
+    if (!createItem) {
+      await tap(trig, "click");
+      for (let i = 0; i < 12 && !createItem; i++) {
+        createItem = findCreateItem();
+        if (!createItem) await sleep(300);
+      }
+    }
+    if (!createItem) {
+      return { ok: false, stage: "error", preId, reason: "Switcher menu me 'Create a business portfolio' option nahi mila — Meta tab reload karke dobara try karo, ya Business Suite home page kholo." };
+    }
+    await tap(createItem, "robust");
+
+    let scope = null;
+    for (let i = 0; i < 22 && !scope; i++) {
+      scope = findActiveMetaModal(doc);
+      if (!scope) {
+        try {
+          const heads = Array.from(doc.body.querySelectorAll("h1, h2, h3, div, span"))
+            .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+            .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
+            .filter((h) => h.txt.length <= 120 && /create\s+(a\s+)?(business\s+)?portfolio/i.test(h.txt));
+          for (const h of heads) {
+            let cur = h.el;
+            for (let j = 0; j < 8 && cur && cur !== doc.body; j++) {
+              if (cur.querySelector && cur.querySelector("input")) { scope = cur; break; }
+              cur = cur.parentElement;
+            }
+            if (scope) break;
+          }
+        } catch (_e) {}
+      }
+      if (!scope) await sleep(300);
+    }
+    if (!scope) {
+      return { ok: false, stage: "error", preId, reason: "Create Portfolio dialog nahi khula — Meta tab reload karke dobara try karo." };
+    }
+
+    const pageTxt = normalizeText(String(doc.body.innerText || "") + " " + String(scope.innerText || scope.textContent || ""));
+    if (/reached\s+the\s+limit|you\s+can\s+(personally\s+)?create\s+up\s+to\s+2|maximum\s+of\s+2\s+(business|portfolios)|limit\s+for\s+the\s+number\s+of\s+businesses/i.test(pageTxt)) {
+      return {
+        ok: false,
+        stage: "limit",
+        preId,
+        reason: "Meta limit: ek Facebook login se personally sirf 2 business portfolios create ho sakte hain. Naya portfolio chahiye to pehle koi purana wala delete karo (delete 24 ghante pending rehta hai, phir slot khulta hai) — ya dusre login se banao.",
+      };
+    }
+
+    const inputs = Array.from(scope.querySelectorAll("input, textarea")).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+    const labelCache = new Map();
+    const labelOf = (el) => {
+      if (labelCache.has(el)) return labelCache.get(el);
+      let lab = "";
+      try {
+        const d = getFieldDescriptor(el, doc);
+        lab = String((d && d.label) || "");
+      } catch (_e) {}
+      if (!lab) lab = String(el.getAttribute?.("aria-label") || el.getAttribute?.("placeholder") || el.getAttribute?.("name") || "");
+      lab = normalizeText(lab);
+      labelCache.set(el, lab);
+      return lab;
+    };
+    const propParts = proprietor ? proprietor.split(/\s+/).filter(Boolean) : [];
+    const firstTok = propParts[0] || "";
+    const lastTok = propParts.length > 1 ? propParts.slice(1).join(" ") : "";
+    const hasFirst = inputs.some((el) => /first\s*name/i.test(labelOf(el)));
+    const hasLast = inputs.some((el) => /last\s*name|surname|family\s*name/i.test(labelOf(el)));
+    const hasEmail = inputs.some((el) => String(el.getAttribute?.("type") || "").toLowerCase() === "email" || /e-?mail/i.test(labelOf(el)));
+    const targets = [
+      {
+        key: "Portfolio name",
+        value: businessName,
+        required: true,
+        match: (lab) =>
+          /(business|portfolio)\s+name|name\s+of\s+(your\s+)?(business|company|organisation|organization)/i.test(lab) &&
+          !/first|last|surname|family/i.test(lab),
+      },
+      { key: "First name", value: firstTok, required: hasFirst, match: (lab) => /first\s*name/i.test(lab) },
+      { key: "Last name", value: lastTok || firstTok, required: hasLast, match: (lab) => /last\s*name|surname|family\s*name/i.test(lab) },
+      {
+        key: "Email",
+        value: email,
+        required: hasEmail,
+        match: (lab, el) => String(el.getAttribute?.("type") || "").toLowerCase() === "email" || /e-?mail/i.test(lab),
+      },
+    ];
+    const usedEls = new Set();
+    const filled = [];
+    const missing = [];
+    for (const t of targets) {
+      const el = inputs.find((inp) => !usedEls.has(inp) && t.match(labelOf(inp), inp));
+      if (!el) {
+        if (t.required) missing.push(t.key);
+        continue;
+      }
+      usedEls.add(el);
+      if (!t.value) {
+        if (t.required) missing.push(t.key);
+        continue;
+      }
+      try {
+        setReactInputValue(el, t.value);
+      } catch (_e) {}
+      if (normalizeText(el.value || "") === normalizeText(t.value)) filled.push(t.key);
+      else if (t.required) missing.push(t.key);
+    }
+
+    if (missing.length) {
+      return {
+        ok: false,
+        stage: "needs_manual",
+        preId,
+        filled,
+        missing,
+        reason: `Kuch fields khaali reh gayi (${missing.join(", ")})`,
+      };
+    }
+    const btns = Array.from(scope.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(
+      (el) => !isInsideAssistant(el) && isElementVisible(el)
+    );
+    const createHits = btns
+      .map((el) => ({ el, txt: normalizeText(el.innerText || el.textContent || el.value || "") }))
+      .filter((h) => /^create(\s+(portfolio|business\s+portfolio|business))?$/i.test(h.txt));
+    createHits.sort((a, b) => a.txt.length - b.txt.length);
+    if (!createHits.length) {
+      return { ok: false, stage: "needs_manual", preId, filled, missing: ["Create button"], reason: "Dialog me Create button nahi mila" };
+    }
+    await tap(createHits[0].el, "robust");
+    return { ok: true, stage: "created", preId, filled, name: businessName };
   }
 
   /**
@@ -2846,6 +3177,7 @@
     detectMetaPageContext,
     detectActivePortfolioName,
     scanBusinessPortfolios,
+    createBusinessPortfolioFromPdf,
     findBusinessDetailsEditButton,
     tapElementRobust,
     isBusinessDetailsEditorOpen,

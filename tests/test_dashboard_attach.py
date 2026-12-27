@@ -68,4 +68,4 @@ def test_dashboard_pdf_attach_picker_and_drop(tmp_path: Path) -> None:
         cwd=str(ROOT),
     )
     assert res.returncode == 0, res.stdout + res.stderr
-    assert "16 passed, 0 failed" in res.stdout
+    assert "18 passed, 0 failed" in res.stdout

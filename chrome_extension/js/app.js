@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.24 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.25 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -750,6 +750,22 @@
           pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile${r.wideScan ? " (wide scan: naya tab kholkar switcher dobara check kiya)" : ""}. Total saved: ${portfolioState.portfolios.length}.${(r.nameHints || []).length ? ` Switcher me ${(r.nameHints || []).length} aur naam mile jinka BM ID nahi mila — neeche hints se unke ID add kar do.` : ""} Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.`);
         } else {
           pfMsg((r && r.error) || "Scan nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara Scan dabao.", false);
+        }
+      });
+    }
+    if ($("btn-create-portfolio")) {
+      $("btn-create-portfolio").addEventListener("click", async () => {
+        pfMsg("🏢 Naya Business Portfolio (PDF naam/email se) bana raha hoon — Meta tab par wizard khulega. Email-confirm aaye to inbox se confirm karke wapas aao; naya portfolio auto-detect hokar select ho jayega.");
+        const r = await sendBg({ type: "START_CREATE_PORTFOLIO" });
+        if (r && r.ok) {
+          pfMsg(`✓ ${r.message || "Create Portfolio flow Meta tab par chala diya hai — wahaan panel ke logs follow karo."}`);
+        } else {
+          pfMsg((r && r.error) || "Create Portfolio shuru nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara try karo.", false);
+        }
+        const st = await sendBg({ type: "GET_PORTFOLIO_STATE" }).catch(() => null);
+        if (st && st.ok) {
+          portfolioState = { portfolios: st.portfolios || [], active: st.active || null, hints: portfolioState.hints || [] };
+          renderPortfolios();
         }
       });
     }
