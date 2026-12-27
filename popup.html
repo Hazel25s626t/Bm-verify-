@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=360, initial-scale=1" />
+  <title>BM Verify</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main id="app">
+    <header class="hdr">
+      <div class="hdr-title">
+        <span class="dot"></span>
+        <div>
+          <h1>BM Verify</h1>
+          <p class="sub">Udyam ➜ Meta Business Suite</p>
+        </div>
+      </div>
+      <span id="connDot" class="conn" title="Tab connection">●</span>
+    </header>
+
+    <!-- 1. Portfolio -->
+    <section class="card">
+      <div class="card-h">
+        <h2>1 · Portfolio</h2>
+        <button id="scanBtn" class="btn ghost sm">Scan Portfolios</button>
+      </div>
+      <select id="portfolioSel" class="sel" disabled>
+        <option value="">— scan or pick a portfolio —</option>
+      </select>
+      <p id="portfolioInfo" class="muted small">No portfolio selected. Actions lock to the chosen business_id.</p>
+    </section>
+
+    <!-- 2. Udyam PDF Upload -->
+    <section class="card">
+      <div class="card-h">
+        <h2>2 · Udyam PDF</h2>
+        <label class="btn ghost sm file">
+          Upload PDF
+          <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden />
+        </label>
+      </div>
+      <p id="pdfStatus" class="muted small">Drop an Indian Udyam / MSME certificate (PDF only).</p>
+      <div id="preview" class="preview hidden">
+        <label>Legal Business Name<input id="f_name" type="text" /></label>
+        <label>Street<input id="f_street" type="text" /></label>
+        <div class="row2">
+          <label>City<input id="f_city" type="text" /></label>
+          <label>State<input id="f_state" type="text" /></label>
+        </div>
+        <div class="row2">
+          <label>PIN<input id="f_pin" type="text" maxlength="6" inputmode="numeric" /></label>
+          <label>Mobile<input id="f_mobile" type="text" maxlength="10" inputmode="numeric" /></label>
+        </div>
+        <label>Website (optional)<input id="f_website" type="text" placeholder="https://example.com" /></label>
+        <label class="muted small">Udyam ID<input id="f_udyam" type="text" readonly /></label>
+      </div>
+    </section>
+
+    <!-- 3. Actions -->
+    <section class="card">
+      <div class="card-h">
+        <h2>3 · Actions</h2>
+        <button id="pauseBtn" class="btn warn sm" disabled>Pause</button>
+      </div>
+      <div class="actions">
+        <button id="btnB" class="btn primary" disabled>Fill Business Info</button>
+        <button id="btnC" class="btn primary" disabled>Create WhatsApp Account</button>
+        <button id="btnD" class="btn primary" disabled>Verify Business Manager</button>
+        <button id="btnAll" class="btn master" disabled>Run All (1 → 2 → 3)</button>
+      </div>
+    </section>
+
+    <!-- Status log -->
+    <section class="card logcard">
+      <div class="card-h">
+        <h2>Status Log</h2>
+        <button id="clearLog" class="btn ghost sm">Clear</button>
+      </div>
+      <div id="log" class="log" aria-live="polite"></div>
+    </section>
+
+    <footer class="ftr">
+      <span id="stateLabel" class="muted small">Idle</span>
+    </footer>
+  </main>
+
+  <!-- Local PDF.js (UMD) — no CDN, MV3 CSP compliant -->
+  <script src="libs/pdf.min.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
