@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.5).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.6).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -795,10 +795,11 @@
     }
 
     // 9. Phone / Mobile number (screenshot 01-34-51: "IN+91" dropdown + "Phone number" input!)
+    //    Meta phone fields carry a SEPARATE +91 country-code selector, so the
+    //    number box must receive ONLY the 10-digit mobile (user-confirmed:
+    //    never "+91XXXXXXXXXX", even when the field is prefilled with +91...).
     if (/phone|mobile|contact\s*number|telephone/.test(textToMatch) && !/country\s*code|verification|confirmation|code|otp/.test(textToMatch)) {
-      const phoneVal = desc.hasAdjacentCountryCode91 || !/\+91/.test(desc.currentValue || "")
-        ? profile.phone_10digit
-        : profile.phone_intl;
+      const phoneVal = profile.phone_10digit;
       return phoneVal
         ? { key: "mobile_number", label: "Phone number", value: phoneVal }
         : { missing_key: "mobile_number", label: "Phone number" };
@@ -1060,7 +1061,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.5: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.6: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {

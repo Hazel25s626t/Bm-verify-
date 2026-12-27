@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.5).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.6).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -209,6 +209,22 @@
       return tick(true, true);
     }
 
+    /** Random 0.2–1.0s human-like delay before tapping a button (user request:
+     *  buttons must never be tapped the instant they appear). */
+    function randomTapDelayMs() {
+      return 200 + Math.floor(Math.random() * 801);
+    }
+
+    async function humanTapDelay() {
+      await ENGINE.sleep(randomTapDelayMs());
+    }
+
+    /** Single (non-retry) button tap with the human random delay first. */
+    async function clickMetaButtonDelayed(pattern, opts) {
+      await humanTapDelay();
+      return ENGINE.clickSafeMetaButton(doc, pattern, opts);
+    }
+
     /**
      * Click an advance button (Next / Continue / Send text / Save) with retries.
      * WHY: Meta often keeps Next disabled for a beat after a selection while
@@ -220,12 +236,15 @@
     async function clickAdvanceWithRetry(patterns, scope, attempts = 6) {
       const pats = Array.isArray(patterns) ? patterns : [patterns];
       let last = { clicked: false, reason: "not_attempted" };
+      // Human-like random delay before the tap (never instant), and random
+      // waits between retries while Meta keeps the button disabled.
+      await humanTapDelay();
       for (let i = 0; i < attempts; i++) {
         for (const pat of pats) {
           last = ENGINE.clickSafeMetaButton(doc, pat, { scope: scope || undefined });
           if (last.clicked) return last;
         }
-        if (i < attempts - 1) await ENGINE.sleep(450);
+        if (i < attempts - 1) await ENGINE.sleep(randomTapDelayMs());
       }
       return last;
     }
@@ -296,6 +315,7 @@
             .filter((h) => /^create\s+a\s+new\s+whatsapp\s+account\b/i.test(h.txt) && h.txt.length <= 220);
           hits.sort((a, b) => a.txt.length - b.txt.length || (a.el.children?.length || 0) - (b.el.children?.length || 0));
           if (hits.length) {
+            await humanTapDelay();
             hits[0].el.click();
             whatsappCreationStarted = true;
             addLog("✓ Stage 1.5 (WhatsApp): chose 'Create a new WhatsApp account' (WhatsApp Business Platform).", "ok");
@@ -396,14 +416,14 @@
         }
       }
       // Start creation from the list page.
-      const addRes = ENGINE.clickSafeMetaButton(doc, /add.*whatsapp|create.*whatsapp|whatsapp.*account/i, { scope: doc.body });
+      const addRes = await clickMetaButtonDelayed(/add.*whatsapp|create.*whatsapp|whatsapp.*account/i, { scope: doc.body });
       if (addRes.clicked) {
         whatsappCreationStarted = true;
         addLog(`Stage 1.5 (WhatsApp): Clicked '${addRes.text}' to start creating your WhatsApp Business account (name: ${bizName || "business name from PDF"}).`, "ok");
         notify();
         return { ok: true, action: "clicked_add_whatsapp" };
       }
-      const genericAdd = ENGINE.clickSafeMetaButton(doc, /^\+?\s*add(\s+account)?$/i, { scope: doc.body });
+      const genericAdd = await clickMetaButtonDelayed(/^\+?\s*add(\s+account)?$/i, { scope: doc.body });
       if (genericAdd.clicked) {
         whatsappCreationStarted = true;
         addLog("Stage 1.5 (WhatsApp): Clicked 'Add' — choose 'Create a new WhatsApp Business account' in Meta; Auto-Pilot then fills it.", "ok");
@@ -557,6 +577,7 @@
             if (editBtn) {
               addLog("Stage 1: Clicking 'Business details -> Edit' in Meta...", "info");
               editBtn.scrollIntoView?.({ behavior: "smooth", block: "center" });
+              await humanTapDelay();
               editBtn.click();
               return { ok: true, action: "clicked_business_info_edit" };
             } else {
@@ -663,7 +684,7 @@
           // Partially completed ("Pending submission") or a resumed flow
           // (Continue shown instead of Start) -> Continue opens the next step.
           if (hasContinue && (vStatus === "pending_submission" || !hasStart)) {
-            const contRes = ENGINE.clickSafeMetaButton(doc, /^continue(\s+verification)?$/i, { scope: doc.body });
+            const contRes = await clickMetaButtonDelayed(/^continue(\s+verification)?$/i, { scope: doc.body });
             if (contRes.clicked) {
               addLog(
                 vStatus === "pending_submission"
@@ -680,7 +701,7 @@
             notify();
             return { ok: false, reason: "pending_submission_no_continue", context: ctx };
           }
-          const res = ENGINE.clickSafeMetaButton(doc, /^start\s+verification$/i, { scope: doc.body });
+          const res = await clickMetaButtonDelayed(/^start\s+verification$/i, { scope: doc.body });
           if (res.clicked) {
             addLog("Stage 2: Clicked 'Start verification' under Business Verification...", "ok");
             return { ok: true, action: "clicked_start_verification" };
@@ -693,7 +714,7 @@
         // STAGE 2: MODAL 1 — WELCOME "Verify <Portfolio>" (01-33-36)
         // =========================================================
         if (ctx.screen_id === "bm_verify_welcome") {
-          const res = ENGINE.clickSafeMetaButton(doc, /^get\s+started$/i, { scope: modal || undefined });
+          const res = await clickMetaButtonDelayed(/^get\s+started$/i, { scope: modal || undefined });
           if (res.clicked) {
             addLog("Stage 2: Clicked 'Get started' on BM Verify welcome modal.", "ok");
             return { ok: true, action: "clicked_get_started" };
@@ -1066,7 +1087,7 @@
      */
     async function approveAndClickFinalSubmit() {
       const modal = ENGINE.findActiveMetaModal(doc);
-      const res = ENGINE.clickSafeMetaButton(doc, /^submit(\s+verification|\s+for\s+review)?$/i, {
+      const res = await clickMetaButtonDelayed(/^submit(\s+verification|\s+for\s+review)?$/i, {
         allowFinalSubmit: true,
         scope: modal || doc.body,
       });

@@ -345,7 +345,7 @@ async function runTests() {
         const l5 = makeEl("label", { for: "i5", text: "PIN code" });
         const i5 = makeEl("input", { id: "i5" });
         const l6 = makeEl("label", { for: "i6", text: "Business phone" });
-        const i6 = makeEl("input", { id: "i6" });
+        const i6 = makeEl("input", { id: "i6", value: "+91 9305314868" });
         const l7 = makeEl("label", { for: "i7", text: "Website" });
         const i7 = makeEl("input", { id: "i7", value: "https://yopmail.com/" });
         const sBtn = makeEl("div", { role: "button", text: "Save" });
@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.5");
+    assert.equal(manifest.version, "3.2.6");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.5 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.6 strictly scoped to business.facebook.com");
   }
 
 
@@ -1353,8 +1353,41 @@ async function runTests() {
     console.log("✓ Test 24 PASS: Stage 1 editor Country selected from the list (India row tapped), then saved");
   }
 
+
+  // TEST 25: Buttons are tapped with a random human delay (0.2–1.0s), never instantly
+  {
+    let gsClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Verify A J TRADERS What's involved: Verify business details Confirm your connection Upload documents" });
+        const btn = makeEl("div", { role: "button", text: "Get started" });
+        btn.click = () => { gsClicked = true; };
+        dlg.children.push(btn); btn.parentElement = dlg;
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "Verify A J TRADERS What's involved: Get started";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const slept = [];
+    const prevSleep = engine.sleep;
+    engine.sleep = async (ms) => { slept.push(ms); };
+    try {
+      const pilot = makePilot(doc, state);
+      await pilot.executeSingleStepNow();
+    } finally {
+      engine.sleep = prevSleep;
+    }
+    assert.equal(gsClicked, true, "Button must still be tapped after the delay");
+    assert.ok(
+      slept.some((ms) => ms >= 200 && ms <= 1000),
+      `Expected a random 200-1000ms human tap delay before clicking, got sleeps=${JSON.stringify(slept)}`
+    );
+    console.log("✓ Test 25 PASS: button taps wait a random 0.2–1.0s human delay (never instant); phone fields take 10-digit only (Test 2 prefill)");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 24 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 25 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
