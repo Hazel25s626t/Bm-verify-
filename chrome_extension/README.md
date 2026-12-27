@@ -1,8 +1,10 @@
-# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.1.0 PRO)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.0 PRO)
 
 **Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
-Version **3.0.0** is a complete ground-up pro overhaul calibrated directly to all 20 real Meta Business Suite & BM Verify screens:
+Version **3.2.0** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
+
+Earlier versions:
 
 ---
 
@@ -14,7 +16,7 @@ Version **3.0.0** is a complete ground-up pro overhaul calibrated directly to al
      1. `Start verification` → `Get started`
      2. `Select a country` → `India` → `Next`
      3. `Select your business type` → `Sole Proprietorship` → `Next`
-     4. `Is your business officially registered?` → `Registered` (Udyam MSME) → `Next`
+     4. `Is your business officially registered?` → `Not yet registered` (permanent; Udyam PDF uploaded in document step) → `Next`
      5. `Add business details` (Tax ID `UDYAM-...` & exact Business Name) → `Next`
      6. `Add business details` (Street Address, Town/City, Indian State replacing `INDIA`, PIN code + autocomplete) → `Next`
      7. `Add business details` (+91 Phone & genuine HTTPS Website replacing `yopmail.com`) → `Next`
@@ -37,10 +39,10 @@ Version **3.0.0** is a complete ground-up pro overhaul calibrated directly to al
 
 ## Installation Steps (`chrome://extensions` / `brave://extensions`)
 
-1. Remove any older version of this extension in `chrome://extensions`.
-2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer.
+1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.0's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
+2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer (or skip the ZIP and select this `chrome_extension/` folder — or the repo root — directly).
 3. Open `chrome://extensions` (or `brave://extensions`) → enable **Developer mode** (top-right).
-4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder.
+4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder (or this `chrome_extension/` folder, or the repo root).
 5. Pin **BM Verify Pilot** to your toolbar, drop your Udyam PDF, and click **Launch Full Auto-Verification**!
 
 ---

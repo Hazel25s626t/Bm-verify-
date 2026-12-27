@@ -171,10 +171,10 @@ FIELD_DEFINITIONS: list[dict[str, Any]] = [
         "key": "meta_registration_status",
         "label": "Meta Registration Status Selection",
         "section": "meta_verification",
-        "required_for_meta": False,
+        "required_for_meta": True,
         "extracted_from_pdf": False,
-        "default_value": "",
-        "description": "Inspect actual options in Meta Security Centre and enter the accurate status matching your Udyam registration. Leave blank until confirmed in Meta.",
+        "default_value": "Not yet registered",
+        "description": "Permanent selection for this workflow: 'Not yet registered' (Sole Proprietorship = business represented by an individual). The genuine Udyam/MSME certificate is uploaded in Meta's document step.",
     },
     {
         "key": "meta_document_type",

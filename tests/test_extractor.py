@@ -274,3 +274,66 @@ def test_extract_2026_official_udyam_certificate_layout(tmp_path: Path) -> None:
     assert "47990 - Other retail" in f["nic_5_digit"]
     assert "LUCKNOW" in f["dic_name"]
     assert "KANPUR" in f["msme_di"]
+
+
+def test_repeated_address_components_are_deduped_and_major_activity_validated(tmp_path: Path) -> None:
+    """Regression (real 2026 Udyam layout): Flat/Village/Block/Road often repeat the
+    same town token (e.g. Flat=ARA, Premises=PIRO, Village=PIRO, Block=ARA, Road=ARA).
+    The Meta street line must contain each printed component once, in order — never
+    'ARA, PIRO, PIRO, ARA, ARA'. MAJOR ACTIVITY must be Trading/Manufacturing/Services,
+    never glued boilerplate like 'ONLY]'. (Fictional synthetic data only.)
+    """
+    from bm_verify.pdf_extractor import _parse_address_components
+
+    parsed = _parse_address_components(
+        "",
+        {
+            "flat_block": "TOWNONE",
+            "premises": "OTHERTOWN",
+            "village_town": "OTHERTOWN",
+            "block_name": "TOWNONE",
+            "road_street": "TOWNONE",
+            "city_district": "TOWNONE",
+            "state": "BIHAR",
+            "pin_code": "802202",
+        },
+        "UDYAM-BR-08-0099999",
+    )
+    assert parsed["address_line"] == "TOWNONE, OTHERTOWN"
+    assert parsed["city_district"] == "TOWNONE"
+    assert parsed["state"] == "BIHAR"
+    assert parsed["pin_code"] == "802202"
+
+    pdf = tmp_path / "udyam_repeated_town.pdf"
+    doc = pymupdf.open()
+    p1 = doc.new_page()
+    p1.insert_text((56, 162), "UDYAM REGISTRATION", fontsize=10)
+    p1.insert_text((220, 168), "NUMBER   UDYAM-BR-08-0099999", fontsize=10)
+    p1.insert_text((58, 198), "NAME OF ENTERPRISE", fontsize=10)
+    p1.insert_text((220, 198), "TEST AGENCY", fontsize=10)
+    p1.insert_text((300, 300), "TRADING", fontsize=10)
+    p1.insert_text((73, 314), "MAJOR ACTIVITY", fontsize=10)
+    p1.insert_text(
+        (210, 326),
+        "[For availing benefits of Priority Sector Lending(PSL) ONLY]",
+        fontsize=9,
+    )
+    p1.insert_text((59, 460), "OFFICAL ADDRESS OF ENTERPRISE", fontsize=10)
+    p1.insert_text((209, 518), "State  BIHAR  District  DISTONE , Pin 802202", fontsize=9)
+    p1.insert_text((209, 540), "Mobile  9000000001  Email:  test@example.org", fontsize=9)
+    p1.insert_text(
+        (48, 580),
+        "DATE OF INCORPORATION / REGISTRATION OF ENTERPRISE  09/02/2024",
+        fontsize=10,
+    )
+    doc.save(str(pdf))
+    doc.close()
+
+    f = extract_udyam_from_pdf_path(pdf).extracted_fields
+    assert f["business_name"] == "TEST AGENCY"
+    assert f["udyam_registration_number"] == "UDYAM-BR-08-0099999"
+    assert f["state"] == "BIHAR"  # never "INDIA"
+    assert f["pin_code"] == "802202"
+    assert f["mobile_number"] == "9000000001"
+    assert f["major_activity"].upper() == "TRADING"
+    assert f["date_of_incorporation"] == "09/02/2024"  # never junk like "/" or "OF"

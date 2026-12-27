@@ -1,34 +1,59 @@
 {
   "manifest_version": 3,
-  "name": "BM Verify — Udyam Business Automation",
-  "version": "1.2.0",
-  "description": "Automates Meta Business Suite (Business Info, WhatsApp Business, Business Manager Verification) using Indian MSME / Udyam Registration Certificate PDFs. Reads-only extraction, no fabrication, manual OTP/CAPTCHA gate.",
-  "permissions": ["storage", "scripting", "activeTab", "tabs"],
-  "host_permissions": ["https://business.facebook.com/*"],
+  "name": "BM Verify Auto-Pilot & Udyam Extractor",
+  "short_name": "BM Verify Pilot",
+  "version": "3.2.0",
+  "description": "Pro-level 100% local Udyam/MSME PDF extractor and 2-stage Meta Business Suite Auto-Pilot (Stage 1: Business Info -> Stage 2: Security Centre BM Verify) for business.facebook.com. Permanent selections: India, Sole Proprietorship, Not yet registered, Text message (SMS). Pauses for manual OTP/CAPTCHA and requires user approval before final Submit. This root manifest simply points at chrome_extension/ so loading the repo root OR the chrome_extension folder installs the identical v3.2.0 extension.",
+  "permissions": [
+    "storage",
+    "sidePanel",
+    "activeTab",
+    "tabs",
+    "scripting",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://business.facebook.com/*"
+  ],
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "BM Verify"
+    "default_title": "BM Verify Auto-Pilot — Launch / Status",
+    "default_popup": "chrome_extension/popup.html",
+    "default_icon": {
+      "16": "chrome_extension/icons/icon16.png",
+      "48": "chrome_extension/icons/icon48.png",
+      "128": "chrome_extension/icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "chrome_extension/index.html"
+  },
+  "options_ui": {
+    "page": "chrome_extension/index.html",
+    "open_in_tab": true
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "chrome_extension/background.js"
   },
   "content_scripts": [
     {
-      "matches": ["https://business.facebook.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://business.facebook.com/*"
+      ],
+      "js": [
+        "chrome_extension/js/meta_autofill_engine.js",
+        "chrome_extension/js/meta_autopilot_engine.js",
+        "chrome_extension/js/content_meta_autofill.js"
+      ],
       "run_at": "document_idle",
-      "all_frames": false
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["libs/pdf.worker.min.js"],
-      "matches": ["https://business.facebook.com/*"]
+      "all_frames": true
     }
   ],
   "icons": {
-    "16": "icons/icon16.png",
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+    "16": "chrome_extension/icons/icon16.png",
+    "48": "chrome_extension/icons/icon48.png",
+    "128": "chrome_extension/icons/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   }
 }

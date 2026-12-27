@@ -384,7 +384,7 @@ def validate_profile(state: dict[str, Any], pdf_reverify: dict[str, Any] | None 
         add_warn(
             "meta_reg_status_unset",
             "meta_registration_status",
-            "Meta Registration Status has not been recorded yet. Inspect actual options in Meta Security Centre and choose the accurate option for your Udyam registration.",
+            "Meta Registration Status has not been recorded yet. Permanent workflow selection is 'Not yet registered' in Meta Security Centre (the Udyam certificate is uploaded in the document step).",
         )
     else:
         add_ok("meta_reg_status_recorded", "meta_registration_status", f"Recorded Meta registration status selection: {reg_status}")
