@@ -125,8 +125,8 @@ function locateField(...needles) {
   return null;
 }
 
-async function fillField(needles, value, label) {
-  const el = await waitFor(() => locateField(...needles), { desc: 'field "' + label + '"', timeout: 15000 });
+async function fillField(needles, value, label, timeout = 15000) {
+  const el = await waitFor(() => locateField(...needles), { desc: 'field "' + label + '"', timeout });
   setValue(el, value);
   log('ok', `  • ${label}: ${value || '(blank)'}`);
   await sleep(150);
@@ -152,6 +152,87 @@ async function clickChoice(text, { sel = '[role="radio"], [role="button"], label
   clickEl(el);
   await sleep(350);
   log('ok', `  • selected "${text}"`);
+}
+
+/** Fill a field if it exists; otherwise warn and continue (never abort the module). */
+async function fillOptionalField(needles, value, label, timeout = 4000) {
+  try {
+    await fillField(needles, value, label, timeout);
+  } catch (e) {
+    log('warn', `  • ${label} field not found on this page — skipped (fill it manually if Meta shows it)`);
+  }
+}
+
+function visibleEls(sel) {
+  return Array.from(document.querySelectorAll(sel)).filter((el) => {
+    try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+    catch (e) { return true; }
+  });
+}
+
+/**
+ * Select a value from a real combobox/dropdown (Country, State, ...).
+ * Meta's Country/State controls are comboboxes whose trigger usually shows the
+ * current value (or "Select"), NOT the word "Country"/"State" — so we find the
+ * trigger by aria-label, by its neighbouring label text, then type into the
+ * dropdown's search box if it has one, and click the matching option.
+ */
+async function selectCombobox(label, value) {
+  const lab = String(label).toLowerCase();
+  const combos = visibleEls('[role="combobox"], button, div[role="button"], [tabindex="0"]');
+  const textOf = (el) => `${(el.getAttribute && el.getAttribute('aria-label')) || ''} ${el.textContent || ''}`.toLowerCase();
+  let trigger = combos.find((el) => textOf(el).includes(lab));
+  if (!trigger) {
+    const labels = visibleEls('label, span, div').filter((el) => (el.textContent || '').trim().toLowerCase() === lab);
+    for (const L of labels) {
+      const after = combos.find((el) => (L.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+      if (after) { trigger = after; break; }
+    }
+  }
+  if (!trigger) trigger = combos.find((el) => /select|choose/i.test(el.textContent || ''));
+  if (!trigger) throw new Error(`combobox "${label}" not found`);
+
+  clickEl(trigger);
+  await sleep(650);
+
+  // searchable dropdowns (e.g. Country): type to filter, then pick the option
+  const search = locateField('search countries', 'search');
+  if (search) { try { setValue(search, value); await sleep(600); } catch (e) {} }
+
+  const v = String(value).toLowerCase();
+  const opt = await waitFor(() => visibleEls('[role="option"], [role="menuitem"], [role="listbox"] li, li').find((el) => {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return t === v || t.startsWith(v + ' ') || t.includes(v);
+  }), { timeout: 8000, desc: `combobox option "${value}" for ${label}` });
+  clickEl(opt);
+  await sleep(500);
+  log('ok', `  • ${label}: ${value} (dropdown)`);
+}
+
+/** Click the Edit button belonging to the Business Info section (there are several "Edit" buttons). */
+async function clickBusinessInfoEdit() {
+  const alreadyEditing = findIn(document, 'button, [role="button"]', 'Cancel') || locateField('legal name', 'street');
+  if (alreadyEditing) {
+    log('info', '  • Business Info form already in edit mode — not clicking Edit again.');
+    return;
+  }
+  const edits = Array.from(document.querySelectorAll('button, [role="button"], a'))
+    .filter((el) => (el.textContent || '').trim().toLowerCase() === 'edit');
+  if (!edits.length) {
+    await clickByText('button, [role="button"]', 'Edit', { exact: false, timeout: 8000 });
+    return;
+  }
+  const heading = Array.from(document.querySelectorAll('h1, h2, h3, div, span')).find((el) => {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    return t.length < 80 && (t.includes('business info') || t.includes('business details') || t.includes('about your business'));
+  });
+  let chosen = edits[0];
+  if (heading) {
+    const after = edits.find((el) => (heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+    if (after) chosen = after;
+  }
+  clickEl(chosen);
+  log('info', '  • Clicked Edit for the Business Info section.');
 }
 
 /* ----------------------------- pause gate + banner ----------------------------- */
@@ -293,23 +374,48 @@ async function moduleB(p, businessId) {
   await gate();
   await goTo('settings/business_info', businessId);
 
-  await clickByText('button, [role="button"]', 'Edit', { exact: false });
+  await clickBusinessInfoEdit();
   await sleep(900);
 
   await fillField(['legal name', 'business name', 'name'], p.name, 'Legal Name');
-  await selectOption('Country', 'India', { triggerSel: 'div[role="button"], button, [tabindex="0"]' });
   await fillField(['street', 'address line 1', 'address'], p.street, 'Street');
   await fillField(['city', 'town'], p.city, 'City');
-  await fillField(['state'], p.state, 'State');
+
+  // Country + State are dropdowns on this page; a text-input fill fails here
+  // (Meta then complains "Enter a valid county/region"). Best-effort: never
+  // abort the whole module just because a dropdown couldn't be set.
+  try {
+    await selectCombobox('country', 'India');
+  } catch (e) {
+    try { await selectOption('Country', 'India'); }
+    catch (e2) { log('warn', '  • Country dropdown could not be set automatically — select India manually (Meta error: valid county/region).'); }
+  }
+  try {
+    await selectCombobox('state', p.state);
+  } catch (e) {
+    await fillOptionalField(['state'], p.state, 'State', 4000);
+  }
+
   await fillField(['zip', 'pin', 'postal', 'pincode'], p.pin, 'PIN');
-  await fillField(['phone'], 'IN+91 ' + p.mobile, 'Phone');
-  await fillField(['website', 'web site'], p.website || '', 'Website');
-  await fillField(['tax id', 'udyam', 'registration number', 'gst'], p.udyam, 'Tax ID');
+  // Digits ONLY: the +91 country code is a separate prefix/selector on the
+  // page. Typing "IN+91 ..." into the number box makes Meta reject the phone.
+  await fillField(['phone'], p.mobile, 'Phone (IN +91)');
+  await fillOptionalField(['website', 'web site'], p.website || '', 'Website', 4000);
+  // This page may not have a Tax ID/Udyam field at all — optional, never abort.
+  await fillOptionalField(['tax id', 'udyam', 'registration number', 'gst'], p.udyam, 'Tax ID/Udyam', 4000);
 
   await sleep(400);
-  await clickByText('button, [role="button"]', 'Save', { exact: false });
-  await sleep(1400);
-  log('ok', '✓ Module B complete');
+  await clickFirstByText('button, [role="button"]', ['Save changes', 'Save'], { timeout: 6000 })
+    .catch(() => log('warn', '  • Save button not found — if the form looks correct, press Save/Cancel handling manually.'));
+  await sleep(1600);
+
+  try {
+    const txt = (document.body && document.body.innerText) || '';
+    if (/(valid county\/region|valid phone number|enter a valid)/i.test(txt)) {
+      log('err', '⚠ Meta is still showing validation errors on the page (highlighted fields). Check Country = India, State, and Phone +91 there, fix them, then press Save.');
+    }
+  } catch (e) { /* ignore */ }
+  log('ok', '✓ Module B submitted (see warnings above if Meta highlighted anything)');
 }
 
 /* ----------------------------- Module C: WhatsApp ----------------------------- */
@@ -361,8 +467,8 @@ async function moduleD(p, businessId, connection) {
   await clickByText('button, [role="button"]', 'Get started', { exact: false }).catch(() => {});
   await sleep(700);
 
-  // 1. Country
-  await selectOption('Country', 'India');
+  // 1. Country (real combobox on this wizard too)
+  await selectCombobox('country', 'India').catch(async () => { await selectOption('Country', 'India'); });
   await sleep(400);
   await clickByText('button, [role="button"]', 'Next', { exact: false });
   await sleep(900);
@@ -383,14 +489,15 @@ async function moduleD(p, businessId, connection) {
   // 4. Address
   await fillField(['street', 'address line'], p.street, 'Street');
   await fillField(['town', 'city'], p.city, 'Town/city');
-  await fillField(['state'], p.state, 'State');
+  // State may be a dropdown here as well; fall back to a text box if present.
+  await selectCombobox('state', p.state).catch(async () => { await fillOptionalField(['state'], p.state, 'State', 5000); });
   await fillField(['pin', 'zip', 'postal'], p.pin, 'PIN');
   await sleep(400);
   await clickByText('button, [role="button"]', 'Next', { exact: false });
   await sleep(900);
 
-  // 5. Contact
-  await fillField(['phone'], 'IN+91 ' + p.mobile, 'Phone');
+  // 5. Contact — digits only (+91 is the separate country-code selector)
+  await fillField(['phone'], p.mobile, 'Phone (IN +91)');
   await fillField(['website'], p.website || '', 'Website');
   await sleep(400);
   await clickByText('button, [role="button"]', 'Next', { exact: false });

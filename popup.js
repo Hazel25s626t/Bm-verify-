@@ -35,11 +35,11 @@ async function setStore(key, val) {
 }
 
 /* ----------------------------- logging ----------------------------- */
-function log(level, text) {
+function log(level, text, ts) {
   const box = $('log');
   const line = document.createElement('div');
   line.className = 'line';
-  const t = new Date().toLocaleTimeString();
+  const t = new Date(ts || Date.now()).toLocaleTimeString();
   line.innerHTML =
     `<span class="t">${t}</span> <span class="${level}">${escapeHtml(text)}</span>`;
   box.appendChild(line);
@@ -175,6 +175,15 @@ function refreshActionState() {
   const form = readForm();
   const ready = hasId && form.name && form.udyam && form.pin.length === 6 && form.mobile.length === 10;
   for (const b of ['btnB', 'btnC', 'btnD', 'btnAll']) $(b).disabled = !ready;
+  // Tell the user exactly why the buttons are still greyed out.
+  if (!ready && !currentModule) {
+    if (!hasId) setRunningLabel('Select portfolio (Scan or paste business_id) to enable buttons');
+    else if (!(form.name && form.udyam && form.pin.length === 6 && form.mobile.length === 10)) {
+      setRunningLabel('Complete profile: name, Udyam ID, 6-digit PIN, 10-digit mobile');
+    }
+  } else if (ready && !currentModule) {
+    setRunningLabel('Ready');
+  }
   return ready;
 }
 
@@ -608,6 +617,7 @@ async function init() {
       $('preview').classList.remove('hidden');
       $('pdfStatus').textContent = `Loaded saved profile: ${saved.udyam || ''}`;
     }
+    log('ok', `Loaded saved Udyam profile: ${saved.udyam || saved.name || '(no Udyam ID)'}`);
   }
   const items = await getStore(PORTFOLIO_KEY, []);
   if (items.length) rebuildPortfolioSelect(items);
@@ -625,6 +635,15 @@ async function init() {
         await adoptPortfolio(tp, 'current tab URL');
         log('sys', 'Tip: press Scan Portfolios to also list your other portfolios.');
       }
+    }
+  } catch (e) { /* ignore */ }
+  // Restore the previous run's log (saved by background.js) so reopening the
+  // popup doesn't hide the real error behind a fresh "ready" line.
+  try {
+    const prevLogs = await getStore('bm_logs', []);
+    if (Array.isArray(prevLogs) && prevLogs.length) {
+      prevLogs.slice(-60).forEach((e) => log(e.level || 'info', e.text, e.ts));
+      log('sys', '— previous run logs restored above —');
     }
   } catch (e) { /* ignore */ }
   log('sys', 'BM Verify ready. Upload a Udyam PDF to begin.');
