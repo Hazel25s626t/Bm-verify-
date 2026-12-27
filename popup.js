@@ -321,19 +321,39 @@ function wire() {
   // live-edit persistence
   for (const f of FIELDS) $(`f_${f}`).addEventListener('input', () => { persistProfile(); refreshActionState(); });
 
-  // scan portfolios
+  // scan portfolios (uses your logged-in Facebook session cookie in the tab;
+  // the browser sends it automatically — you never paste/copy any cookie)
   $('scanBtn').addEventListener('click', async () => {
-    log('info', 'Scanning portfolios…');
+    const btn = $('scanBtn');
+    btn.disabled = true;
+    log('info', 'Scanning portfolios using your Facebook session in the Business Suite tab…');
     try {
       const tab = await getTargetTab();
-      const res = await sendToContent(tab.id, { cmd: 'scan' });
-      const items = (res && res.items) || [];
+      let res = await sendToContent(tab.id, { cmd: 'scan' });
+      let items = (res && res.items) || [];
+      if (!items.length) {
+        log('warn', 'First scan found none — retrying once (Meta sometimes loads the switcher late)…');
+        await sleep(1200);
+        res = await sendToContent(tab.id, { cmd: 'scan' });
+        items = (res && res.items) || [];
+      }
       await setStore(PORTFOLIO_KEY, items);
       rebuildPortfolioSelect(items);
       log('ok', `✓ Found ${items.length} portfolio(s).`);
-      if (!items.length) log('warn', 'No portfolios detected — open the Business Portfolio switcher, then scan again.');
+      if (res && res.method) log('sys', `Scan method: ${res.method}`);
+      if (res && res.session === false) {
+        log('err', 'No Facebook login session detected in that tab (c_user cookie missing). Log in to business.facebook.com in the tab, wait for it to load, then scan again.');
+      }
+      if (res && Array.isArray(res.errors)) {
+        res.errors.slice(0, 3).forEach((e) => log('warn', 'Scan note: ' + e));
+      }
+      if (!items.length && res && res.session !== false) {
+        log('warn', 'Still none found. Tips: (1) stay on business.facebook.com/latest/home, (2) click the portfolio switcher once yourself, (3) press Scan again.');
+      }
     } catch (e) {
       log('err', String(e.message || e));
+    } finally {
+      btn.disabled = false;
     }
   });
 

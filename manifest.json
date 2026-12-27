@@ -1,10 +1,13 @@
 {
   "manifest_version": 3,
   "name": "BM Verify — Udyam Business Automation",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automates Meta Business Suite (Business Info, WhatsApp Business, Business Manager Verification) using Indian MSME / Udyam Registration Certificate PDFs. Reads-only extraction, no fabrication, manual OTP/CAPTCHA gate.",
   "permissions": ["storage", "scripting", "activeTab", "tabs"],
-  "host_permissions": ["https://business.facebook.com/*"],
+  "host_permissions": [
+    "https://business.facebook.com/*",
+    "https://graph.facebook.com/*"
+  ],
   "action": {
     "default_popup": "popup.html",
     "default_title": "BM Verify"
