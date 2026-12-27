@@ -47,11 +47,26 @@ function findIn(roots, selector, text, { exact = false } = {}) {
 }
 
 async function clickByText(selector, text, opts = {}) {
-  const el = await waitFor(() => findIn(document, selector, text, opts), {
+  const { timeout = 20000, ...findOpts } = opts;
+  const el = await waitFor(() => findIn(document, selector, text, findOpts), {
+    timeout,
     desc: `clickable "${text}" (${selector})`,
   });
   clickEl(el);
   return el;
+}
+
+/** Try several visible labels in order (Meta renames buttons between layouts). */
+async function clickFirstByText(selector, texts, { timeout = 4000 } = {}) {
+  let lastErr = null;
+  for (const t of texts) {
+    try {
+      const el = await clickByText(selector, t, { exact: false, timeout });
+      log('info', `  • clicked "${t}"`);
+      return el;
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('No clickable label matched: ' + texts.join(' / '));
 }
 
 function clickEl(el) {
@@ -301,20 +316,35 @@ async function moduleB(p, businessId) {
 async function moduleC(p, businessId) {
   log('info', '▶ Module C — WhatsApp Business Account');
   await gate();
-  await goTo('settings/whatsapp_business_accounts', businessId);
+  // Correct current path (verified live): /latest/settings/whatsapp_accounts
+  // The old settings/whatsapp_business_accounts path redirects away from /latest.
+  await goTo('settings/whatsapp_accounts', businessId);
 
-  await clickByText('button, [role="button"]', 'Add', { exact: false });
+  // The button label varies by layout: "Add", "Add WhatsApp account", ...
+  await clickFirstByText('button, [role="button"], a',
+    ['Add WhatsApp account', 'Create a WhatsApp Business account', 'Create WhatsApp Business account', 'Add'],
+    { timeout: 6000 });
   await sleep(1000);
-  await clickByText('button, [role="button"]', 'Create a WhatsApp Business account', { exact: false });
-  await sleep(1000);
+
+  // If the create dialog isn't already open showing Display Name, choose the
+  // "Create a WhatsApp Business account" option inside it.
+  if (!locateField('display name')) {
+    await clickFirstByText('button, [role="button"], [role="option"], label, div',
+      ['Create a WhatsApp Business account', 'Create WhatsApp Business account'],
+      { timeout: 5000 })
+      .catch(() => log('warn', '  • "Create a WhatsApp Business account" option not seen — continuing; the dialog may already be open.'));
+    await sleep(1000);
+  }
 
   await fillField(['display name'], p.name, 'Display Name');
   await selectOption('Category', 'Professional Services');
   await sleep(500);
 
-  await clickByText('button, [role="button"]', 'Next', { exact: false });
+  await clickByText('button, [role="button"]', 'Next', { exact: false, timeout: 8000 })
+    .catch(() => log('warn', '  • "Next" not found — the page may auto-advance after Category.'));
   await sleep(1000);
-  await clickByText('button, [role="button"]', 'Finish', { exact: false });
+  await clickFirstByText('button, [role="button"]', ['Finish', 'Create account', 'Create', 'Done'], { timeout: 5000 })
+    .catch(() => log('warn', '  • No Finish/Create button seen — please check the WhatsApp page and finish manually if needed.'));
   await sleep(1400);
   log('ok', '✓ Module C complete');
 }
