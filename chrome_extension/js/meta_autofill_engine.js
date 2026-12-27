@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.23).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.24).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -151,7 +151,7 @@
         auto_navigate_stage2: cfg.auto_navigate_stage2 !== false,
         create_whatsapp_before_verify: cfg.create_whatsapp_before_verify !== false,
         overwrite_mismatched_values: cfg.overwrite_mismatched_values !== false,
-        registration_status_choice: cfg.registration_status_choice || "Not yet registered",
+        registration_status_choice: cfg.registration_status_choice || "Registered",
         verification_method_choice: cfg.verification_method_choice || "Text message (SMS)",
         expected_portfolio_name: normalizeText(cfg.expected_portfolio_name || val("business_portfolio_name")),
       },
@@ -360,7 +360,7 @@
         title: "Stage 2 (BM Verify) — Registration Status",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "Select registration status = Not yet registered (permanent workflow selection) and continue — the Udyam certificate is uploaded in the document step.",
+        guide: "Select registration status as chosen in dashboard Step 2 (default 'Registered' — matches the Udyam certificate uploaded in the document step; helps verification approval) and continue.",
       };
     }
 
@@ -2686,8 +2686,13 @@
     const targets = [];
 
     const pageText = normalizeText((scope && scope.innerText) || "").toLowerCase();
-    if (/not\s+yet\s+registered/.test(pageText)) {
-      targets.push({ pattern: /^not\s+yet\s+registered$/i, label: "Not yet registered (permanent workflow selection)" });
+    const regChoice = String((profile.pilot_config && profile.pilot_config.registration_status_choice) || "Registered");
+    if (/not\s+yet/i.test(regChoice)) {
+      if (/not\s+yet\s+registered/.test(pageText)) {
+        targets.push({ pattern: /^not\s+yet\s+registered$/i, label: "Not yet registered" });
+      }
+    } else if (/registered/i.test(pageText)) {
+      targets.push({ pattern: /^registered\b/i, label: "Registered" });
     }
     if (/sole\s+proprietorship/.test(pageText)) {
       targets.push({ pattern: /^sole\s+proprietorship$/i, label: "Sole Proprietorship" });

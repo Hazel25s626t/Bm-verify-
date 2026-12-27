@@ -87,7 +87,7 @@ export function buildBlankFields() {
   return fields;
 }
 
-export const PERMANENT_DEFAULTS_VERSION = 2;
+export const PERMANENT_DEFAULTS_VERSION = 3;
 
 export function defaultPilotConfig() {
   return {
@@ -100,10 +100,11 @@ export function defaultPilotConfig() {
     // Services, Display name only; code/CAPTCHA stays manual), then BM Verify.
     create_whatsapp_before_verify: true,
     overwrite_mismatched_values: true,
-    // Permanent workflow selection (screenshot 01-33-54): Sole Proprietorship is
-    // represented by an individual, so Meta's "Not yet registered" path is used and
-    // the genuine Udyam/MSME certificate is uploaded in the document step.
-    registration_status_choice: "Not yet registered",
+    // Dashboard Step 2 choice (screenshot 01-33-54): default "Registered" so the
+    // form matches the uploaded Udyam/MSME certificate (verification-approval
+    // friendly — helps the WhatsApp 2,000 messaging limit). Switchable anytime
+    // in the dashboard; "Not yet registered" restores the previous path.
+    registration_status_choice: "Registered",
     verification_method_choice: "Text message (SMS)",
     expected_portfolio_name: "",
     permanent_defaults_version: PERMANENT_DEFAULTS_VERSION,
@@ -111,10 +112,11 @@ export function defaultPilotConfig() {
 }
 
 /**
- * Merge a stored pilot_config with current defaults. Profiles saved by v3.1.0
- * (which defaulted to "Registered" and have no permanent_defaults_version) are
- * migrated once to the permanent "Not yet registered" selection. An explicit
- * choice passed in the same save (opts.explicitRegistrationChoice) is respected.
+ * Merge a stored pilot_config with current defaults. Profiles saved before
+ * v3.2.24 (permanent_defaults_version < 3, defaulted to "Not yet registered")
+ * are migrated once to "Registered" so the BM-verification form matches the
+ * uploaded Udyam certificate. An explicit choice passed in the same save
+ * (opts.explicitRegistrationChoice — e.g. the dashboard select) is respected.
  */
 export function normalizePilotConfig(rawPilot, opts = {}) {
   const merged = { ...defaultPilotConfig(), ...(rawPilot || {}) };
@@ -122,7 +124,7 @@ export function normalizePilotConfig(rawPilot, opts = {}) {
   // (defaults already carry the current version, which would skip migration).
   const ver = Number((rawPilot && rawPilot.permanent_defaults_version) || 0);
   if (ver < PERMANENT_DEFAULTS_VERSION && !opts.explicitRegistrationChoice) {
-    merged.registration_status_choice = "Not yet registered";
+    merged.registration_status_choice = "Registered";
   }
   merged.permanent_defaults_version = PERMANENT_DEFAULTS_VERSION;
   return merged;
@@ -675,7 +677,7 @@ export function buildFormattedCopyPack(state) {
     `Udyam Registration / Tax ID: ${p.udyam_registration_number}`,
     `Business Type: ${p.pilot_config.business_type || "Sole Proprietorship"}`,
     `Country: ${p.pilot_config.country || "India"}`,
-    `Registration Status: ${p.pilot_config.registration_status_choice || "Not yet registered"}`,
+    `Registration Status: ${p.pilot_config.registration_status_choice || "Registered"}`,
     `Street Address: ${p.address_line || p.business_address}`,
     `Full Registered Address: ${p.business_address}`,
     `City / District: ${p.city_district}`,

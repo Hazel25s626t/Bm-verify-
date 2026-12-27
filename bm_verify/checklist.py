@@ -42,7 +42,7 @@ def build_meta_mapping_guide(state: dict[str, Any]) -> dict[str, Any]:
     step4_fields = [
         {"label": "Country", "value": val("country"), "field_key": "country", "source": source_tag("country"), "expected": "India (fixed)"},
         {"label": "Business type", "value": val("business_type"), "field_key": "business_type", "source": source_tag("business_type"), "expected": "Sole Proprietorship (fixed)"},
-        {"label": "Registration status (Meta UI)", "value": val("meta_registration_status"), "field_key": "meta_registration_status", "source": source_tag("meta_registration_status"), "expected": "'Not yet registered' (permanent workflow selection)"},
+        {"label": "Registration status (Meta UI)", "value": val("meta_registration_status"), "field_key": "meta_registration_status", "source": source_tag("meta_registration_status"), "expected": "'Registered' (dashboard Step 2 default; changeable in config)"},
         {"label": "Business name", "value": val("business_name"), "field_key": "business_name", "source": source_tag("business_name"), "expected": "Exact Udyam certificate name"},
         {"label": "Registration number (Udyam)", "value": val("udyam_registration_number"), "field_key": "udyam_registration_number", "source": source_tag("udyam_registration_number"), "expected": "Udyam Registration Number (if accepted by Meta)"},
         {"label": "Business address", "value": val("business_address"), "field_key": "business_address", "source": source_tag("business_address"), "expected": "Same address as Business Portfolio & certificate"},
@@ -107,7 +107,7 @@ def build_meta_mapping_guide(state: dict[str, Any]) -> dict[str, Any]:
             "instructions": [
                 "Navigate to Security Centre -> Business Verification (if shown 'Ineligible for verification', do not force submission unless prompted by another Meta product).",
                 "Fixed selections: Country = India, Business type = Sole Proprietorship (permanent).",
-                "Registration status = 'Not yet registered' (permanent workflow selection); upload the genuine Udyam/MSME certificate in Meta's document step.",
+                "Registration status follows dashboard Step 2 config (default 'Registered', matching the Udyam certificate); upload the genuine Udyam/MSME certificate in Meta's document step.",
                 "If a business-selection popup appears and your business is not listed, select 'My business isn't listed' / 'None of these match' — never pick an unrelated business.",
                 "For phone verification, select Text Message (SMS) if available, request the code, and enter the OTP manually. Never bypass OTP or CAPTCHA.",
             ],

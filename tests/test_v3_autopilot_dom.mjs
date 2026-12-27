@@ -473,7 +473,7 @@ async function runTests() {
   }
 
   // TEST 7: Screenshot 01-33-54 — Is your business officially registered?
-  // Permanent workflow selection: 'Not yet registered' (NOT 'Registered') -> Next
+  // Dashboard choice explicitly 'Not yet registered' -> wahi radio tap, Next (purana branch ab bhi covered)
   {
     let regClicked = false;
     let notRegClicked = false;
@@ -498,10 +498,10 @@ async function runTests() {
     );
     const pilot = makePilot(doc, state);
     await pilot.executeSingleStepNow();
-    assert.equal(notRegClicked, true, "Permanent selection: must click 'Not yet registered'");
-    assert.equal(regClicked, false, "Must NOT click 'Registered' when permanent choice is 'Not yet registered'");
+    assert.equal(notRegClicked, true, "Dashboard choice 'Not yet registered': must click that radio");
+    assert.equal(regClicked, false, "Must NOT click 'Registered' when dashboard choice is 'Not yet registered'");
     assert.equal(nextClicked, true);
-    console.log("✓ Test 7 PASS: Registration Status selects permanent 'Not yet registered' (not 'Registered') & clicks 'Next'");
+    console.log("✓ Test 7 PASS: Registration Status follows dashboard choice 'Not yet registered' (not 'Registered') & clicks 'Next'");
   }
 
   // TEST 8: Screenshot 01-34-37 — Add business details (Identity) -> Tax ID & Business Name -> Next
@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.23");
+    assert.equal(manifest.version, "3.2.24");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.23 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.24 strictly scoped to business.facebook.com");
   }
 
 
@@ -3062,8 +3062,77 @@ async function runTests() {
     console.log("✓ Test 57 PASS: screenshot mirror — pre-filled display name untouched, Category=Professional Services selected, Continue clicked");
   }
 
+
+  // TEST 58: Dashboard choice = 'Registered' (naya default, v3.2.24) — BM
+  //          verification form Udyam document se match karega: 'Registered'
+  //          radio tap hona chahiye ('Not yet registered' NAHI), phir Next.
+  //          (Registration Number field aaye to identity screen par PDF wala
+  //          Udyam number bharta hai — uska coverage Test 8 me hai.)
+  {
+    let regClicked58 = false, notRegClicked58 = false, nextClicked58 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select your business type Is your business officially registered?" });
+        const radGroup = makeEl("div", {});
+        const rReg = makeEl("div", { role: "radio", "aria-label": "Registered My business is registered in my country", text: "Registered" });
+        rReg.click = () => { regClicked58 = true; rReg._attrs["aria-checked"] = "true"; };
+        const rNot = makeEl("div", { role: "radio", "aria-label": "Not yet registered", text: "Not yet registered" });
+        rNot.click = () => { notRegClicked58 = true; rNot._attrs["aria-checked"] = "true"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked58 = true; };
+        radGroup.children.push(rReg, rNot);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select your business type Is your business officially registered? Registered Not yet registered";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const st58 = makeRealUdyamState("https://ajtraders.in");
+    st58.pilot_config.registration_status_choice = "Registered";
+    const pilot58 = makePilot(doc, st58);
+    await pilot58.executeSingleStepNow();
+    assert.equal(regClicked58, true, "Dashboard choice 'Registered': must click 'Registered' radio (form matches Udyam document)");
+    assert.equal(notRegClicked58, false, "Must NOT click 'Not yet registered' when dashboard choice is 'Registered'");
+    assert.equal(nextClicked58, true, "Next must be clicked after Registered selection");
+    assert.ok(pilot58.getSnapshot().logs.map((l) => l.text).join(" | ").includes("Registration Status = Registered"), "Log must show Registered selection");
+    console.log("✓ Test 58 PASS: Registration Status = dashboard choice 'Registered' selected & Next clicked (verification-approval friendly)");
+  }
+
+  // TEST 59: Dashboard choice set hi nahi hai (purani saved profile) — naya
+  //          DEFAULT 'Registered' lagna chahiye (engine/pilot fallback).
+  {
+    let regClicked59 = false, notRegClicked59 = false, nextClicked59 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select your business type Is your business officially registered?" });
+        const radGroup = makeEl("div", {});
+        const rReg = makeEl("div", { role: "radio", "aria-label": "Registered My business is registered in my country", text: "Registered" });
+        rReg.click = () => { regClicked59 = true; rReg._attrs["aria-checked"] = "true"; };
+        const rNot = makeEl("div", { role: "radio", "aria-label": "Not yet registered", text: "Not yet registered" });
+        rNot.click = () => { notRegClicked59 = true; rNot._attrs["aria-checked"] = "true"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked59 = true; };
+        radGroup.children.push(rReg, rNot);
+        dlg.children.push(radGroup, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select your business type Is your business officially registered? Registered Not yet registered";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const st59 = makeRealUdyamState("https://ajtraders.in");
+    delete st59.pilot_config.registration_status_choice;
+    const pilot59 = makePilot(doc, st59);
+    await pilot59.executeSingleStepNow();
+    assert.equal(regClicked59, true, "Unset dashboard choice must default to 'Registered' (new default v3.2.24)");
+    assert.equal(notRegClicked59, false, "Must NOT fall back to 'Not yet registered' anymore");
+    assert.equal(nextClicked59, true, "Next must be clicked after default Registered selection");
+    console.log("✓ Test 59 PASS: unset registration choice defaults to 'Registered' (dashboard default)");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 57 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 59 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

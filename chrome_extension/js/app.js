@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.23 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.24 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -48,7 +48,7 @@
     "Stage 2.2 · Verify <Portfolio> welcome modal → Click 'Get started'.",
     "Stage 2.3 · Select a country → Auto-select 'India' → Click 'Next'.",
     "Stage 2.4 · Select your business type → Auto-select 'Sole Proprietorship' → Click 'Next'.",
-    "Stage 2.5 · Officially registered? → Auto-select 'Not yet registered' (permanent; Sole Proprietorship = represented by an individual, Udyam PDF uploaded in document step) → Click 'Next'.",
+    "Stage 2.5 · Officially registered? → Auto-select dashboard Step 2 choice (default 'Registered' — form matches the Udyam certificate uploaded in the document step) → Click 'Next'.",
     "Stage 2.6 · Add business details (Identity) → Fill Tax ID/Registration Number (UDYAM-...) & Business Name → Click 'Next'.",
     "Stage 2.7 · Add business details (Address) → Fill Street Address, Town/City, Indian State (replaces INDIA), PIN Code → Click 'Next'.",
     "Stage 2.8 · Add business details (Contact) → Fill +91 Phone Number & genuine HTTPS Website (replaces yopmail.com; blank website — not on Udyam PDF — still taps Next once) → Click 'Next'.",
@@ -197,7 +197,7 @@
     // Auto-Pilot config controls
     $("cfg-country").value = pilot.country || "India";
     $("cfg-business-type").value = pilot.business_type || "Sole Proprietorship";
-    $("cfg-reg-status").value = pilot.registration_status_choice || "Not yet registered";
+    $("cfg-reg-status").value = pilot.registration_status_choice || "Registered";
     $("cfg-verify-method").value = pilot.verification_method_choice || "Text message (SMS)";
     $("cfg-expected-portfolio").value = pilot.expected_portfolio_name || "";
     $("cfg-overwrite").checked = pilot.overwrite_mismatched_values !== false;

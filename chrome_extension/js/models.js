@@ -160,8 +160,8 @@ export const FIELD_DEFINITIONS = [
     section: "meta_verification",
     required_for_meta: true,
     extracted_from_pdf: false,
-    default_value: "Not yet registered",
-    description: "Permanent selection for this workflow: 'Not yet registered' (Sole Proprietorship = business represented by an individual). The genuine Udyam/MSME certificate is uploaded in Meta's document step. Change in Step 2 config only if your case is different.",
+    default_value: "Registered",
+    description: "Dashboard Step 2 choice (default 'Registered' so the form matches the uploaded Udyam/MSME certificate — helps Meta verification approval and the WhatsApp 2,000 limit). Change anytime in dashboard Step 2 config; 'Not yet registered' restores the previous path.",
   },
   {
     key: "meta_document_type",

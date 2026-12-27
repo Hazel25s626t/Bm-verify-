@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.23).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.24).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -9,7 +9,7 @@
  *  - Stage 2: Security Centre BM Verify -> recognises Verified / Pending submission
  *    (Continue) / pending review, otherwise handles every Meta modal
  *    (Start verification -> Get started -> Country: India -> Sole Proprietorship ->
- *    Not yet registered -> Tax ID & Business Name -> Address/City/State/PIN -> Phone & Website ->
+ *    Registration status (dashboard choice, default Registered) -> Tax ID/Registration Number & Business Name -> Address/City/State/PIN -> Phone & Website ->
  *    My business isn't listed -> Text message (SMS) -> UDYAM Registration Certificate (MSME)
  *    + attach original unmodified PDF -> Send text -> HARD PAUSE for manual OTP/CAPTCHA ->
  *    Auto-resume to Final Review & Mandatory User Approval before Submit!).
@@ -1218,16 +1218,28 @@
         }
 
         // =========================================================
-        // STAGE 2: MODAL 4 — REGISTERED vs NOT YET REGISTERED (01-33-54; permanent default: Not yet registered)
+        // STAGE 2: MODAL 4 — REGISTERED vs NOT YET REGISTERED (01-33-54; dashboard Step 2 choice, default Registered)
         // =========================================================
         if (ctx.screen_id === "bm_verify_registration_status") {
-          const choice = profile.pilot_config.registration_status_choice || "Not yet registered";
+          const choice = profile.pilot_config.registration_status_choice || "Registered";
           const pat = /not\s+yet/i.test(choice) ? /not\s+yet\s+registered/i : /^registered\b/i;
           const rad = ENGINE.selectMetaRadioOption(doc, pat, modal);
           if (rad.selected) {
             addLog(`✓ Stage 2: Selected Registration Status = ${choice}`, "ok");
           } else {
             addLog(`Stage 2: Please select '${choice}' in Meta.`, "warn");
+          }
+          if (rad.selected && !/not\s+yet/i.test(choice)) {
+            // Registered chune par Meta isi screen par Registration Number
+            // field khol sakta hai — visible ho to abhi bhar dein (identity
+            // screen par bhi autofill ise sambhalega). Best-effort hai;
+            // baaki flow bilkul pehle jaisa hi rehta hai.
+            try {
+              const regFill = ENGINE.autofillVisibleFormFields(doc, currentState, { overwriteExisting, scope: modal || undefined });
+              for (const f of regFill.filled || []) {
+                addLog(`✓ Stage 2: Filled ${f.label} = ${f.value}`, "ok");
+              }
+            } catch (_e) {}
           }
           if (autoAdvance && rad.selected) {
             const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
