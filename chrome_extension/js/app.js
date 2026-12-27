@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.19 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.20 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -114,6 +114,7 @@
       $("pdf-viewer-empty").hidden = true;
       $("pdf-viewer-wrap").hidden = false;
       $("pdf-viewer-meta").textContent = `${pdfInfo.filename} · ${sizeKb} · ${sha} (unmodified)`;
+      ensurePdfPreviewRendered();
     } else {
       $("pdf-file-bar").hidden = true;
       $("pdf-viewer-empty").hidden = false;
@@ -278,6 +279,93 @@
     }
   }
 
+  // PDF Preview: pehle PDF.js canvas render (mobile Chrome/Helium par native
+  // iframe PDF aksar blank aata hai — wahi "preview work nahi kar raha" tha),
+  // fail ho to iframe fallback. Fresh attach, dashboard reload (stored blob
+  // se restore) aur Preview tab khulne — teeno par chalta hai.
+  let pdfPreviewKey = "";
+
+  async function renderPdfPreview(bytes) {
+    const wrap = $("pdf-pages");
+    const frame = $("pdf-viewer-frame");
+    const errBox = $("pdf-preview-err");
+    if (!wrap || !bytes) return false;
+    try {
+      const pdfjs = await import("../vendor/pdf.min.mjs");
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
+          pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdf.worker.min.mjs");
+        }
+      } catch (_e) {}
+      const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      const pdf = await pdfjs.getDocument({ data }).promise;
+      wrap.innerHTML = "";
+      const maxPages = Math.min(pdf.numPages || 1, 5);
+      const containerW = wrap.clientWidth || Math.min(window.innerWidth || 800, 860);
+      for (let pno = 1; pno <= maxPages; pno++) {
+        const page = await pdf.getPage(pno);
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(2, Math.max(0.5, containerW / base.width));
+        const vp = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.className = "pdf-page-canvas";
+        canvas.width = Math.floor(vp.width);
+        canvas.height = Math.floor(vp.height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("canvas 2d unavailable");
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        wrap.appendChild(canvas);
+      }
+      wrap.hidden = false;
+      if (frame) frame.hidden = true;
+      if (errBox) errBox.hidden = true;
+      return true;
+    } catch (_err) {
+      wrap.hidden = true;
+      if (errBox) errBox.hidden = false;
+      if (frame) frame.hidden = false;
+      return false;
+    }
+  }
+
+  async function ensurePdfPreviewRendered() {
+    try {
+      const info = (appState && appState.original_pdf) || {};
+      if (!info.filename) return;
+      const key = info.sha256 || info.filename;
+      const frame = $("pdf-viewer-frame");
+      const newTabLink = $("pdf-open-newtab");
+      let blob = null;
+      if (S.getOriginalPdfBlob) blob = await S.getOriginalPdfBlob().catch(() => null);
+      if (blob && !localPdfObjectUrl) {
+        try {
+          localPdfObjectUrl = URL.createObjectURL(blob);
+          if (frame && !frame.getAttribute("src")) frame.src = localPdfObjectUrl;
+          if (newTabLink) newTabLink.href = localPdfObjectUrl;
+        } catch (_e) {}
+      }
+      if (pdfPreviewKey === key) return;
+      pdfPreviewKey = key;
+      let bytes = null;
+      if (blob) bytes = await blob.arrayBuffer().catch(() => null);
+      if (!bytes && localPdfObjectUrl) {
+        try { bytes = await (await fetch(localPdfObjectUrl)).arrayBuffer(); } catch (_e) {}
+      }
+      if (!bytes) {
+        try {
+          const r = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
+          if (r && r.ok && r.base64) {
+            const bin = atob(r.base64);
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            bytes = arr.buffer;
+          }
+        } catch (_e) {}
+      }
+      if (bytes) await renderPdfPreview(bytes);
+    } catch (_e) {}
+  }
+
   async function handlePdfFile(file) {
     if (!file) return;
     if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
@@ -299,6 +387,8 @@
       localPdfObjectUrl = URL.createObjectURL(file);
       $("pdf-viewer-frame").src = localPdfObjectUrl;
       $("pdf-open-newtab").href = localPdfObjectUrl;
+      pdfPreviewKey = extracted.metadata.sha256 || file.name;
+      renderPdfPreview(buf).catch(() => {});
 
       appState = await S.ingestPdfFile(appState, extracted, {
         filename: file.name,
@@ -382,7 +472,10 @@
     });
 
     $("btn-replace-pdf").addEventListener("click", () => fi.click());
-    $("btn-view-pdf").addEventListener("click", () => activateTab("pdf"));
+    $("btn-view-pdf").addEventListener("click", () => {
+      activateTab("pdf");
+      ensurePdfPreviewRendered();
+    });
 
     $("btn-load-demo").addEventListener("click", async () => {
       appState = await S.loadDemoState(appState);
@@ -779,6 +872,8 @@
 
     appState = await S.loadState();
     renderAll();
+    if (window.location.hash && window.location.hash.includes("pdf-preview")) activateTab("pdf");
+    ensurePdfPreviewRendered();
     refreshMetaTabIndicator();
 
     const isExt = typeof chrome !== "undefined" && chrome.runtime && Boolean(chrome.runtime.id);

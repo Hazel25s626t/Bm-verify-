@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.19).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.20).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".

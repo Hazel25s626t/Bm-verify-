@@ -17,6 +17,21 @@ EXT_DIR = REPO_ROOT / "chrome_extension"
 ZIP_PATH = REPO_ROOT / "downloads" / "bm-verify-chrome-extension.zip"
 
 
+def test_v3220_pdf_preview_canvas_and_restore():
+    """v3.2.20: Preview PDF works everywhere — PDF.js canvas render primary
+    (mobile iframe PDF is blank), iframe fallback, reload-restore from the
+    stored blob/base64, panel PDF button deep-links to the preview tab."""
+    app = (EXT_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    idx = (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    css = (EXT_DIR / "css" / "styles.css").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "renderPdfPreview" in app and "ensurePdfPreviewRendered" in app
+    assert "pdf-pages" in idx and "pdf-page-canvas" in css
+    assert "OPEN_PDF_PREVIEW" in bg and "OPEN_PDF_PREVIEW" in content
+    assert "pdf-preview" in app  # dashboard deep-link hash handling
+
+
 def test_v3219_scan_all_portfolios_wide_and_mini_ui():
     """v3.2.19: scan lists ALL account portfolios — polling harvest with
     alternate trigger taps, name-only hints, temp-tab wide-scan fallback;
@@ -62,7 +77,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.19"
+    assert manifest["version"] == "3.2.20"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -365,11 +380,11 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.19 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.20 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.19"
+    assert root_manifest["version"] == "3.2.20"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

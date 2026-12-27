@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.19).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.20).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -210,6 +210,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "OPEN_FULL_TAB") {
     chrome.tabs.create({ url: chrome.runtime.getURL(`${EXT_BASE_PREFIX}index.html`) });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (msg.type === "OPEN_PDF_PREVIEW") {
+    const dashUrl = chrome.runtime.getURL(`${EXT_BASE_PREFIX}index.html#pdf-preview`);
+    try {
+      chrome.tabs.query({ url: `${EXT_BASE_PREFIX}index.html*` }, (tabs) => {
+        const existing = (tabs || []).find((t) => t && t.id != null);
+        if (existing) {
+          chrome.tabs.update(existing.id, { url: dashUrl, active: true }, () => {
+            if (chrome.runtime.lastError) chrome.tabs.create({ url: dashUrl });
+          });
+          if (existing.windowId != null && chrome.windows) {
+            try { chrome.windows.update(existing.windowId, { focused: true }); } catch (_e) {}
+          }
+        } else {
+          chrome.tabs.create({ url: dashUrl });
+        }
+      });
+    } catch (_e) {
+      chrome.tabs.create({ url: dashUrl });
+    }
     sendResponse({ ok: true });
     return true;
   }

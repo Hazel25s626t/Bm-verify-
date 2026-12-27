@@ -149,6 +149,39 @@ async function main() {
   check("dropzone drop attaches PDF (banner confirms)", /Extracted/i.test(bannerC), bannerC.slice(0, 160));
   check("drop: business name filled", (C.doc.getElementById("f-business_name")?.value || "").trim().length > 0);
 
+
+  console.log("=== D. PDF Preview tab: content dikhna chahiye (canvas ya iframe fallback) ===");
+  {
+    const prevBtn = A.doc.getElementById("btn-view-pdf");
+    check("Preview PDF button exists", Boolean(prevBtn));
+    if (prevBtn) prevBtn.click();
+    let paneActive = false, canvases = 0, frameVisible = false, frameSrc = "", newTabHref = "";
+    for (let i = 0; i < 20; i++) {
+      await sleep(200);
+      paneActive = A.doc.getElementById("pane-pdf")?.classList.contains("active") || false;
+      canvases = A.doc.querySelectorAll("#pdf-pages canvas").length;
+      const fr = A.doc.getElementById("pdf-viewer-frame");
+      frameVisible = Boolean(fr && !fr.hidden);
+      frameSrc = (fr && (fr.getAttribute("src") || fr.src)) || "";
+      newTabHref = A.doc.getElementById("pdf-open-newtab")?.getAttribute("href") || "";
+      if (paneActive && (canvases > 0 || frameVisible)) break;
+    }
+    console.log(`  preview state: paneActive=${paneActive} canvases=${canvases} frameVisible=${frameVisible} frameSrc=${JSON.stringify(String(frameSrc).slice(0, 40))}`);
+    check("Preview tab activates on button click", paneActive === true);
+    check("preview shows content (canvas pages OR visible iframe fallback)", canvases > 0 || frameVisible === true);
+    check("preview source is the attached PDF (blob URL or canvas)", String(frameSrc).includes("blob:") || canvases > 0, String(frameSrc).slice(0, 60));
+    check("Open in New Tab link points to the attached PDF", String(newTabHref).length > 0, String(newTabHref).slice(0, 60));
+
+    console.log("=== E. Reload-restore: stored PDF se preview area wapas aana chahiye ===");
+    const A2 = await loadDashboard(chromeA);
+    await sleep(600);
+    const wrapVisible = A2.doc.getElementById("pdf-viewer-wrap") && !A2.doc.getElementById("pdf-viewer-wrap").hidden;
+    const metaTxt = A2.doc.getElementById("pdf-viewer-meta")?.textContent || "";
+    console.log(`  restore state: wrapVisible=${wrapVisible} meta=${JSON.stringify(metaTxt.slice(0, 60))}`);
+    check("after reload: preview wrap restored from stored PDF", wrapVisible === true);
+    check("after reload: preview meta shows the stored filename", /MANU|\.pdf/i.test(metaTxt), metaTxt.slice(0, 60));
+  }
+
   console.log(`\n=== RESULT: ${passed} passed, ${failed} failed ===`);
   // Dashboard init installs intervals (Meta-tab poll) that would keep Node alive.
   process.exit(failed > 0 ? 1 : 0);

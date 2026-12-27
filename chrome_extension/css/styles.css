@@ -441,6 +441,9 @@ code {
 .empty-box { text-align: center; padding: 34px 16px; color: var(--muted); }
 .pdf-viewer-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
 #pdf-viewer-frame { width: 100%; height: 540px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; background: #525659; padding: 16px 10px; max-height: 72vh; overflow-y: auto; border-radius: 10px; }
+.pdf-pages[hidden] { display: none; }
+.pdf-page-canvas { max-width: 100%; height: auto; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45); }
 
 /* INSTALL */
 .install-grid { display: grid; grid-template-columns: 1.3fr 0.9fr; gap: 16px; }

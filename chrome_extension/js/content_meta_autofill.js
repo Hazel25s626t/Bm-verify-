@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.19).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.20).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -805,7 +805,7 @@
           <div class="quick-bar">
             <button class="q-btn ${activeDrawer === "edit" ? "on" : ""}" id="q-edit" type="button">✏️ Edit</button>
             <button class="q-btn ${activeDrawer === "copy" ? "on" : ""}" id="q-copy" type="button">📋 Copy</button>
-            <button class="q-btn" id="q-pdf" type="button">📎 PDF</button>
+            <button class="q-btn" id="q-pdf" type="button" title="Original Udyam PDF Preview — Dashboard me khulta hai (Meta par attach karne ke liye Tools → Attach PDF Now)">👁 PDF</button>
             <button class="q-btn ${activeDrawer === "tools" ? "on" : ""}" id="q-tools" type="button">⚙ Tools</button>
           </div>
 
@@ -975,8 +975,8 @@
       if (!pdfRes || !pdfRes.ok) {
         manualStatusMsg = (pdfRes && pdfRes.error) || "Upload your original Udyam PDF first.";
       } else {
-        const r = ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes);
-        manualStatusMsg = r.reason;
+        manualStatusMsg = "👁 Original PDF preview Dashboard me khol rahe hain…";
+        await sendBg({ type: "OPEN_PDF_PREVIEW" }).catch(() => null);
       }
       render();
     });
