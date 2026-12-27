@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.6).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.7).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -641,13 +641,20 @@
       if (!el || isInsideAssistant(el) || !isElementVisible(el)) return false;
       const txt = accessibleText(el);
       if (/portfolio\s+name|primary\s+page/i.test(txt)) return false;
-      if (/^edit\b/i.test(txt) || /\bedit\b[^.]{0,40}business\s+details/i.test(txt)) return true;
-      // Icon-only pencil button (svg/img child, no accessible text) — only
-      // trusted via the heading-anchored search below, inside the section card.
-      if (txt.length <= 2 && typeof el.querySelector === "function" && el.querySelector("svg, img")) return true;
+      if (/\bedit\b/i.test(txt)) return true;
+      // Icon-only pencil control (svg/img child, no accessible text) — only
+      // trusted via the heading-anchored search below, inside the section
+      // card, and only on genuinely clickable elements (button / role=button
+      // / tabindex), never a decorative icon. (Real Meta pencil buttons often
+      // have NO aria-label at all — the old text-only filter missed them,
+      // which is why the user still had to tap Edit manually.)
+      if (!txt && typeof el.querySelector === "function" && el.querySelector("svg, img")) {
+        const tag = String(el.tagName || "").toUpperCase();
+        if (tag === "BUTTON" || el.getAttribute?.("role") === "button" || el.getAttribute?.("tabindex") !== null) return true;
+      }
       return false;
     };
-    const isExplicitEdit = (el) => /^edit\b/i.test(accessibleText(el));
+    const isExplicitEdit = (el) => /\bedit\b/i.test(accessibleText(el));
 
     // 1) Heading-anchored search (robust on the current Settings UI): start at
     //    the exact "Business details" heading and climb to the smallest
@@ -671,7 +678,9 @@
       let cur = heading.parentElement;
       for (let level = 0; level < 8 && cur && cur !== doc.body; level++) {
         if (typeof cur.querySelectorAll === "function") {
-          const btns = Array.from(cur.querySelectorAll('button, [role="button"], a[role="button"]')).filter(isEditLike);
+          const btns = Array.from(
+            cur.querySelectorAll('button, [role="button"], a[role="button"], a[href], div[tabindex], span[tabindex], [aria-label]')
+          ).filter(isEditLike);
           // Skip buttons belonging to a different labelled sub-section of this ancestor.
           const own = btns.filter((b) => {
             let anc = b;
@@ -694,7 +703,9 @@
     // 2) Fallback: scored search over all Edit-like buttons on the page.
     //    Only accepted when anchored to a "Business details" ancestor (or the
     //    button itself says so) — never guess the Portfolio edit.
-    const candidates = Array.from(doc.body.querySelectorAll('button, [role="button"], [tabindex="0"], a')).filter(isEditLike);
+    const candidates = Array.from(
+      doc.body.querySelectorAll('button, [role="button"], a, div[tabindex], span[tabindex], [aria-label]')
+    ).filter(isEditLike);
     let best = null;
     let bestScore = -Infinity;
     let bestAnchored = false;
@@ -1061,7 +1072,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.6: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.7: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {

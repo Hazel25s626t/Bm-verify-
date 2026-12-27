@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.6).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.7).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -197,7 +197,12 @@
         </div>
         <button class="btn btn-ghost" id="hud-cancel-cd" type="button">⏸ Pause Auto-Navigation</button>
       `;
-    } else if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+    } else if (
+      snap.mode === "running_full" ||
+      snap.mode === "running_stage1" ||
+      snap.mode === "running_stage2" ||
+      snap.mode === "running_whatsapp"
+    ) {
       heroActionHtml = `
         <div class="run-banner">
           <span class="pulse-dot"></span>
@@ -215,6 +220,7 @@
           <p>Ready to proceed to Stage 2: BM Verify in Security Centre using the exact same Udyam PDF details.</p>
         </div>
         <button class="btn btn-green" id="hud-start-stage2" type="button">🚀 Start Stage 2: Auto-Run BM Verify</button>
+        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account First (Stage 1.5)</button>
       `;
     } else if (snap.mode === "completed_stage2") {
       heroActionHtml = `
@@ -235,6 +241,7 @@
           ${isStage2 ? "▶ Auto-Run BM Verify From Here" : isStage1 ? "▶ Auto-Run Full Flow (Business Info → BM Verify)" : "▶ Start Full 2-Stage Auto-Pilot"}
         </button>
         <button class="btn btn-indigo-soft" id="hud-step-now" type="button">⏭ Run Current Meta Screen Only</button>
+        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account (Stage 1.5)</button>
       `;
     }
 
@@ -530,6 +537,25 @@
       startS2Btn.addEventListener("click", () => {
         manualStatusMsg = "";
         if (pilot) pilot.startPilot("running_stage2");
+      });
+    }
+
+    const startWaBtn = shadow.getElementById("hud-start-whatsapp");
+    if (startWaBtn) {
+      startWaBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (/whatsapp_accounts/.test(location.href) && pilot) {
+          pilot.startPilot("running_whatsapp");
+        } else {
+          // Opens WhatsApp accounts in this portfolio (business_id preserved)
+          // and Auto-Pilot starts there automatically via pending autostart.
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "💬 Opening WhatsApp accounts — creation starts automatically there."
+              : (r && r.error) || "Could not open WhatsApp accounts.";
+          render();
+        }
       });
     }
 

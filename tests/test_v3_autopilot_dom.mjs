@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.6");
+    assert.equal(manifest.version, "3.2.7");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.6 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.7 strictly scoped to business.facebook.com");
   }
 
 
@@ -1386,8 +1386,92 @@ async function runTests() {
     console.log("✓ Test 25 PASS: button taps wait a random 0.2–1.0s human delay (never instant); phone fields take 10-digit only (Test 2 prefill)");
   }
 
+
+  // TEST 26: Standalone WhatsApp mode (popup/panel button) — works on WhatsApp accounts page,
+  //          and clearly redirects guidance on any other page (never hijacks other flows)
+  {
+    const pollFor = async (fn, tries = 60) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return fn();
+    };
+    let addClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const addBtn = makeEl("div", { role: "button", text: "+ Add" });
+        addBtn.click = () => { addClicked = true; };
+        body.children.push(addBtn); addBtn.parentElement = body;
+        body.innerText = "WhatsApp accounts +1 555-626-0855 Test Number Search by phone number";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const pilot = makePilot(doc, state);
+    pilot.startPilot("running_whatsapp");
+    assert.ok(await pollFor(() => addClicked), "Standalone WhatsApp mode must tap '+ Add' on the WhatsApp accounts page");
+    pilot.stopPilot();
+
+    const { doc: docB } = createFakeDOM(
+      ({ body }) => {
+        body.innerText = "Business portfolio info Business details Legal name of business Address Country INDIA";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilotB = makePilot(docB, state);
+    pilotB.startPilot("running_whatsapp");
+    const guided = await pollFor(() =>
+      pilotB.getSnapshot().logs.map((l) => l.text).join(" | ").includes("open the WhatsApp accounts page")
+    );
+    assert.ok(guided, "WhatsApp mode on the wrong page must guide the user to WhatsApp accounts");
+    pilotB.stopPilot();
+    console.log("✓ Test 26 PASS: standalone 💬 WhatsApp mode starts creation on the accounts page and guides from other pages");
+  }
+
+  // TEST 27: Pencil Edit button with NO aria-label (svg icon only) is still auto-tapped
+  {
+    let portfolioEditClicked = false, bizEditClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const header = makeEl("div", { text: "Settings" });
+        const searchInp = makeEl("input", { id: "settings-search-27", value: "" });
+        header.children.push(searchInp); searchInp.parentElement = header;
+        const portCard = makeEl("div", {});
+        const portSummary = makeEl("div", { text: "Business portfolio info Shubham Ltd Business portfolio ID: 4100204523607478 Primary Page: None" });
+        const portEdit = makeEl("button", { "aria-label": "Edit portfolio name", text: "Edit" });
+        portEdit.click = () => { portfolioEditClicked = true; };
+        portCard.children.push(portSummary, portEdit);
+        portSummary.parentElement = portCard; portEdit.parentElement = portCard;
+        const bizCard = makeEl("div", {});
+        const heading = makeEl("span", { text: "Business details" });
+        const summary = makeEl("div", {
+          text: "Legal name of business RAMVIR TRADERS Address WARDS Country India Business phone +91 Website https://example.com " +
+            "Office notes with genuine address words and contact details. ".repeat(30),
+        });
+        const svgIcon = makeEl("svg", {});
+        const bizEdit = makeEl("button", {}, [svgIcon]); // NO aria-label, NO text — pencil icon only
+        bizEdit.click = () => { bizEditClicked = true; };
+        bizCard.children.push(heading, summary, bizEdit);
+        heading.parentElement = bizCard; summary.parentElement = bizCard; bizEdit.parentElement = bizCard;
+        body.children.push(header, portCard, bizCard);
+        header.parentElement = body; portCard.parentElement = body; bizCard.parentElement = body;
+        body.innerText = "Settings Business portfolio info Business details Legal name of business Address Country Business phone";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const r = await pilot.executeSingleStepNow();
+    assert.equal(r.action, "clicked_business_info_edit", "Must auto-tap the icon-only pencil Edit button");
+    assert.equal(bizEditClicked, true, "Icon-only (aria-less) pencil button must be clicked");
+    assert.equal(portfolioEditClicked, false, "Must NEVER click the Portfolio Edit button");
+    console.log("✓ Test 27 PASS: aria-less pencil-icon Edit button auto-tapped (heading-anchored), Portfolio Edit untouched");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 25 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 27 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

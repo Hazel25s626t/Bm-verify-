@@ -106,6 +106,16 @@ $("btn-stage2").addEventListener("click", async () => {
   else showMsg((r && r.error) || "Could not launch Stage 2.", false);
 });
 
+$("btn-whatsapp").addEventListener("click", async () => {
+  const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+  if (r && r.ok)
+    showMsg(
+      "💬 WhatsApp creation launched — opens WhatsApp accounts and creates with your business name (Professional Services · Display name only). Any code/CAPTCHA stays manual.",
+      true
+    );
+  else showMsg((r && r.error) || "Could not launch WhatsApp creation.", false);
+});
+
 $("btn-hud").addEventListener("click", async () => {
   const r = await sendBg({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
   if (r && r.ok) showMsg(r.message || "🛡️ Auto-Pilot HUD opened on Meta!", true);

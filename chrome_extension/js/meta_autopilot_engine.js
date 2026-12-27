@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.6).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.7).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -46,6 +46,7 @@
     let portfolioWarning = "";
     let modeBeforeManualPause = null;
     let contactBlankWebsiteNextAttempts = 0;
+    let stage1EditAttempts = 0;
     let whatsappCreationStarted = false;
     let whatsappFinishClicked = false;
     let whatsappStageDone = false;
@@ -113,7 +114,7 @@
     }
 
     function isRunningMode() {
-      return mode === "running_full" || mode === "running_stage1" || mode === "running_stage2";
+      return mode === "running_full" || mode === "running_stage1" || mode === "running_stage2" || mode === "running_whatsapp";
     }
 
     function startCountdownThenNavigate(targetUrl, label, onCancelMode) {
@@ -158,6 +159,7 @@
       mode = runMode || "running_full";
       modeBeforeManualPause = null;
       contactBlankWebsiteNextAttempts = 0;
+      stage1EditAttempts = 0;
       whatsappCreationStarted = false;
       whatsappFinishClicked = false;
       whatsappStageDone = false;
@@ -171,7 +173,9 @@
           ? "Auto-Pilot started: Stage 1 (Business Info) -> Stage 2 (BM Verify Security Centre)."
           : mode === "running_stage1"
             ? "Auto-Pilot started for Stage 1 (Business Info)."
-            : "Auto-Pilot started for Stage 2 (BM Verify Security Centre).",
+            : mode === "running_whatsapp"
+              ? "Auto-Pilot started for WhatsApp Business account creation (business name · Professional Services · Display name only)."
+              : "Auto-Pilot started for Stage 2 (BM Verify Security Centre).",
         "ok"
       );
       tick(true);
@@ -477,7 +481,10 @@
         // If we WERE paused for manual OTP/CAPTCHA and the user just completed it -> AUTO-RESUME!
         if (mode === "paused_for_manual" && !ctx.must_stop_manual) {
           mode =
-            modeBeforeManualPause === "running_stage1" || modeBeforeManualPause === "running_full" || modeBeforeManualPause === "running_stage2"
+            modeBeforeManualPause === "running_stage1" ||
+            modeBeforeManualPause === "running_full" ||
+            modeBeforeManualPause === "running_stage2" ||
+            modeBeforeManualPause === "running_whatsapp"
               ? modeBeforeManualPause
               : "running_stage2";
           modeBeforeManualPause = null;
@@ -538,6 +545,18 @@
           return { ok: true, awaiting_submit_approval: true, context: ctx };
         }
 
+        // Standalone WhatsApp mode launched from the popup/panel button:
+        // only act on WhatsApp creation screens (never hijack other flows).
+        if (
+          mode === "running_whatsapp" &&
+          ctx.screen_id !== "whatsapp_accounts" &&
+          ctx.screen_id !== "whatsapp_create_dialog"
+        ) {
+          addLog("WhatsApp creation: open the WhatsApp accounts page (Settings → WhatsApp accounts, or tap '💬 Create WhatsApp Account' again) — Auto-Pilot starts there automatically.", "warn");
+          notify();
+          return { ok: false, reason: "whatsapp_wrong_page", context: ctx };
+        }
+
         // =========================================================
         // STAGE 1: BUSINESS INFO PAGE (Screenshot 01-32-00 + Edit Modal)
         // =========================================================
@@ -571,17 +590,40 @@
           const editorInputCount = editScope ? ENGINE.collectEditableControls(doc, editScope).length : 0;
           const editorOpen = Boolean((modal && looksLikeBizEditModal) || editorInputCount >= 2);
           const fillScope = editScope || modal || undefined;
+          if (editorOpen) stage1EditAttempts = 0;
 
           if (!editorOpen) {
+            if (stage1EditAttempts >= 3) {
+              mode = "paused";
+              addLog("Stage 1: Auto-Pilot tapped the Business details Edit button 3 times but the editor did not open in Meta (this layout's pencil control may need a direct tap). Please tap the pencil/Edit icon next to Business details once — Auto-Pilot fills automatically as soon as it opens.", "warn");
+              notify();
+              return { ok: false, reason: "edit_open_failed" };
+            }
             const editBtn = ENGINE.findBusinessDetailsEditButton(doc);
             if (editBtn) {
-              addLog("Stage 1: Clicking 'Business details -> Edit' in Meta...", "info");
+              stage1EditAttempts += 1;
+              addLog(`Stage 1: Clicking 'Business details -> Edit' in Meta... (attempt ${stage1EditAttempts})`, "info");
               editBtn.scrollIntoView?.({ behavior: "smooth", block: "center" });
               await humanTapDelay();
+              // Full pointer sequence: Meta Comet icon buttons can miss a bare
+              // .click() when the handler sits on the svg/path inside.
+              try {
+                if (typeof MouseEvent !== "undefined" && typeof editBtn.dispatchEvent === "function") {
+                  editBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+                  editBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+                }
+              } catch (_e) {}
               editBtn.click();
+              // If that tap did not open the editor and nothing mutated to
+              // retrigger the observer, retry automatically (bounded above).
+              if (isRunningMode() && stage1EditAttempts < 3 && typeof setTimeout === "function") {
+                setTimeout(() => {
+                  tick(true).catch(() => {});
+                }, 1200);
+              }
               return { ok: true, action: "clicked_business_info_edit" };
             } else {
-              addLog("Stage 1: Could not find 'Business details -> Edit' button automatically — click 'Edit' next to Business details in Meta.", "warn");
+              addLog("Stage 1: Could not find 'Business details -> Edit' button automatically — click the pencil/Edit icon next to Business details in Meta (Auto-Pilot fills as soon as the editor opens).", "warn");
               return { ok: false, reason: "no_edit_btn" };
             }
           }

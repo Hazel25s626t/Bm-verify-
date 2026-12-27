@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.6).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.7).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -31,6 +31,7 @@ const SCRIPTS = [
 
 const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
 const STAGE2_URL = "https://business.facebook.com/latest/settings/security_center";
+const WHATSAPP_URL = "https://business.facebook.com/latest/settings/whatsapp_accounts";
 
 chrome.runtime.onInstalled.addListener(() => {
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -160,7 +161,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const mode = msg.mode || "running_full"; // running_full | running_stage1 | running_stage2
     const navigateUrl =
       msg.navigateUrl ||
-      (mode === "running_stage2" ? STAGE2_URL : mode === "running_stage1" ? STAGE1_URL : STAGE1_URL);
+      (mode === "running_stage2" ? STAGE2_URL : mode === "running_whatsapp" ? WHATSAPP_URL : STAGE1_URL);
     const openFreshPage = msg.openFreshPage !== false;
 
     chrome.storage.local.set({
