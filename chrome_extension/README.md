@@ -1,11 +1,15 @@
-# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.1 PRO)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.2 PRO)
 
 **Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
-Version **3.2.1** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
+Version **3.2.2** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
 
 
-### v3.2.1 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.2 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+
+Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
+
+### v3.2.2 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -48,7 +52,7 @@ Earlier versions:
 
 ## Installation Steps (`chrome://extensions` / `brave://extensions`)
 
-1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.1's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
+1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.2's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
 2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer (or skip the ZIP and select this `chrome_extension/` folder — or the repo root — directly).
 3. Open `chrome://extensions` (or `brave://extensions`) → enable **Developer mode** (top-right).
 4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder (or this `chrome_extension/` folder, or the repo root).

@@ -23,7 +23,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.1"
+    assert manifest["version"] == "3.2.2"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -35,6 +35,11 @@ def test_manifest_v3_security_and_files() -> None:
 
     # Verify every referenced file exists
     assert (EXT_DIR / manifest["action"]["default_popup"]).exists()
+    csp = manifest.get("content_security_policy", {}).get("extension_pages", "")
+    # Chrome MV3 rejects the whole manifest if extension_pages CSP contains
+    # insecure values such as "blob:" (v3.2.2 load failure on Android/Helium).
+    assert "blob:" not in csp, csp
+    assert "unsafe-inline" not in csp and "unsafe-eval" not in csp.replace("wasm-unsafe-eval", ""), csp
     assert (EXT_DIR / manifest["side_panel"]["default_path"]).exists()
     assert (EXT_DIR / manifest["background"]["service_worker"]).exists()
     assert (EXT_DIR / manifest["icons"]["16"]).exists()
@@ -280,11 +285,11 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.1 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.2 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.1"
+    assert root_manifest["version"] == "3.2.2"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

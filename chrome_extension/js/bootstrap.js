@@ -1,5 +1,5 @@
 /**
- * BM Verify v3.2.1 — ES module bootstrap for the extension UI page (index.html).
+ * BM Verify v3.2.2 — ES module bootstrap for the extension UI page (index.html).
  * Classic <script> tags cannot parse `export` syntax, so every module is loaded
  * here and exposed on globalThis.BmVerify* before the classic app.js runs.
  */
