@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.22).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.23).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -1978,7 +1978,16 @@
       if (!labelPattern.test(assoc) && selects.length > 1) continue;
       const hit = Array.from(sel.options || []).find((o) => optionPattern.test(normalizeText(o.text || o.value)));
       if (hit) {
-        sel.value = hit.value;
+        // React value-tracker bypass: seedha .value set karne par React
+        // controlled <select> change ko "koi badlav nahi" samajh kar ignore
+        // kar deta hai — prototype setter se tracker ko pehle reset karo.
+        try {
+          const protoSel = typeof HTMLSelectElement !== "undefined" ? HTMLSelectElement.prototype : Object.getPrototypeOf(sel);
+          const setterSel = protoSel && Object.getOwnPropertyDescriptor(protoSel, "value");
+          if (sel._valueTracker && typeof sel._valueTracker.setValue === "function") sel._valueTracker.setValue("");
+          if (setterSel && typeof setterSel.set === "function") setterSel.set.call(sel, hit.value);
+          else sel.value = hit.value;
+        } catch (_e) { sel.value = hit.value; }
         sel.dispatchEvent(new Event("input", { bubbles: true }));
         sel.dispatchEvent(new Event("change", { bubbles: true }));
         return { selected: true, label: normalizeText(hit.text), native: true };
@@ -2041,7 +2050,13 @@
     if (String(chosen.tagName || "").toUpperCase() === "SELECT") {
       const hit = Array.from(chosen.options || []).find((o) => optionPattern.test(normalizeText(o.text || o.value)));
       if (hit) {
-        chosen.value = hit.value;
+        try {
+          const protoSel2 = typeof HTMLSelectElement !== "undefined" ? HTMLSelectElement.prototype : Object.getPrototypeOf(chosen);
+          const setterSel2 = protoSel2 && Object.getOwnPropertyDescriptor(protoSel2, "value");
+          if (chosen._valueTracker && typeof chosen._valueTracker.setValue === "function") chosen._valueTracker.setValue("");
+          if (setterSel2 && typeof setterSel2.set === "function") setterSel2.set.call(chosen, hit.value);
+          else chosen.value = hit.value;
+        } catch (_e) { chosen.value = hit.value; }
         chosen.dispatchEvent(new Event("change", { bubbles: true }));
         return { selected: true, label: normalizeText(hit.text), native: true };
       }

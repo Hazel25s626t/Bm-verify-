@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.22");
+    assert.equal(manifest.version, "3.2.23");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.22 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.23 strictly scoped to business.facebook.com");
   }
 
 
@@ -1211,7 +1211,7 @@ async function runTests() {
         "Create your WhatsApp profile WhatsApp Business display name Category Professional Services Time zone (GMT+05:30) Asia/Kolkata Next");
     }
     await pilot.executeSingleStepNow();
-    assert.equal(dnEl.value, "A J TRADERS", "WhatsApp Business display name must be overwritten with the Udyam business name");
+    assert.equal(dnEl.value, "PAINT & PINOT LTD", "Pre-filled display name must NOT be edited (Facebook provides it — user instruction v3.2.23); only Category is selected");
     assert.ok(pilot.getSnapshot().logs.map((l) => l.text).join(" | ").includes("Category = Professional Services"), "Category already Professional Services must be recognised");
     assert.equal(detailsNextClicked, true, "Must tap Next on the Details step");
 
@@ -1258,7 +1258,7 @@ async function runTests() {
     bodyRef.textContent = bodyRef.innerText;
     const rDone = await pilot.executeSingleStepNow();
     assert.equal(rDone.whatsapp_done, true, "Must complete the WhatsApp stage after Finish (even with no phone number listed)");
-    console.log("✓ Test 21 PASS: WhatsApp wizard screenshot flow — '+ Add' → Create new → Details (name + Professional Services) → Display name only → Finish → done");
+    console.log("✓ Test 21 PASS: WhatsApp wizard screenshot flow — '+ Add' → Create new → Details (pre-filled name kept, Professional Services) → Display name only → Finish → done");
   }
 
   // TEST 22: Stage 1 editor auto-open — icon-only Edit button on a long Business details card
@@ -3008,8 +3008,62 @@ async function runTests() {
     console.log("✓ Test 56 PASS: dono zone ke × alag-alag cut, original MSME dono sections mein upload (1=MSME, 2=Business registration/licence), Next");
   }
 
+
+  // TEST 57: User screenshot 03-08 mirror — "Create your WhatsApp profile"
+  //          me Facebook ne display name PEHLE SE bhar rakha hai
+  //          ("VIVEK Agency") aur Category khaali hai. Pilot ko naam EDIT
+  //          NAHI karna (PDF ka business name alag hai — tab bhi nahi), sirf
+  //          Category = Professional Services select karke Continue dabana.
+  {
+    let trigClicked57 = false, catClicked57 = false, dispOnlyClicked57 = false, nextClicked57 = false;
+    let dnEl57 = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Create your WhatsApp profile" });
+        const l1 = makeEl("label", { for: "dn", text: "WhatsApp business display name" });
+        dnEl57 = makeEl("input", { id: "dn", value: "VIVEK Agency" });
+        const l2 = makeEl("label", { for: "an", text: "Account name" });
+        const anEl57 = makeEl("input", { id: "an", value: "" });
+        const catLabelEl = makeEl("div", { text: "Category" });
+        const catSubEl = makeEl("div", { text: "Select the category that best describes your business." });
+        const catTrig = makeEl("div", { role: "combobox" }, [makeEl("svg", {})]);
+        const catField = makeEl("div", {}, [catLabelEl, catSubEl, catTrig]);
+        catLabelEl.parentElement = catField; catSubEl.parentElement = catField; catTrig.parentElement = catField;
+        catTrig.click = () => {
+          trigClicked57 = true;
+          const li = makeEl("div", { role: "listbox" });
+          const opt = makeEl("div", { role: "option", text: "Professional Services" });
+          opt.click = () => { catClicked57 = true; catTrig.innerText = "Professional Services"; catTrig.textContent = "Professional Services"; };
+          li.children.push(opt); opt.parentElement = li;
+          li.parentElement = catField;
+          catField.children.push(li);
+        };
+        const dispOnly = makeEl("div", { role: "radio", "aria-label": "Display name only", text: "Display name only" });
+        dispOnly.click = () => { dispOnlyClicked57 = true; dispOnly._attrs["aria-checked"] = "true"; };
+        const contBtn = makeEl("div", { role: "button", text: "Continue" });
+        contBtn.click = () => { nextClicked57 = true; };
+        dlg.children.push(l1, dnEl57, l2, anEl57, catField, dispOnly, contBtn);
+        [l1, dnEl57, l2, anEl57, catField, dispOnly, contBtn].forEach((c) => { c.parentElement = dlg; });
+        catField.parentElement = dlg;
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "WhatsApp accounts Create your WhatsApp profile WhatsApp business display name Account name Category Select the category that best describes your business Display name only Back Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts"
+    );
+    const pilot57 = makePilot(doc, state);
+    await pilot57.executeSingleStepNow();
+    assert.equal(dnEl57.value, "VIVEK Agency", "Facebook pre-filled display name must NOT be edited/overwritten (user instruction)");
+    assert.equal(trigClicked57, true, "Empty Category trigger must be opened");
+    assert.equal(catClicked57, true, "'Professional Services' option must be tapped (sirf category select karni hai)");
+    assert.equal(dispOnlyClicked57, true, "'Display name only' must still be selected when offered (purana vyavhaar)");
+    assert.equal(nextClicked57, true, "Continue must be tapped after category selection");
+    assert.ok(pilot57.getSnapshot().logs.map((l) => l.text).join(" | ").includes("edit nahi kiya"), "Log must state the pre-filled name was kept unedited");
+    console.log("✓ Test 57 PASS: screenshot mirror — pre-filled display name untouched, Category=Professional Services selected, Continue clicked");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 56 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 57 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

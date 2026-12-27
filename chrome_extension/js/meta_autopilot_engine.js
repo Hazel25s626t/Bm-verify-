@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.22).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.23).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -398,8 +398,36 @@
         let fillRes = { filled: [], missing_in_profile: [] };
         let catRes = { selected: false };
         let dispSelected = false;
+        // User instruction: WhatsApp profile me Facebook aksar display name
+        // pehle se bhar deta hai (portfolio ka naam) — use EDIT nahi karna hai,
+        // sirf Category select karni hai. Pehle se bhare hue display name
+        // field ka snapshot lekar autofill ke baad wahi value wapas rakh
+        // denge; naam khaali ho to business name fallback bhara hi rahega.
+        // (Final step ka "Account name" purane vyavhaar se hi bharta hai.)
+        const nameFieldLabelRe = /display\s*name/i;
+        const prefilledNameFields = [];
+        try {
+          for (const inp of Array.from(modal.querySelectorAll("input, textarea"))) {
+            const v = String(inp.value || "").trim();
+            if (!v) continue;
+            let lab = "";
+            try {
+              const d = ENGINE.getFieldDescriptor(inp, doc);
+              lab = String((d && d.label) || "");
+            } catch (_e) {}
+            if (!lab) lab = String(inp.getAttribute?.("aria-label") || inp.getAttribute?.("placeholder") || "");
+            if (nameFieldLabelRe.test(lab)) prefilledNameFields.push({ el: inp, value: String(inp.value || "") });
+          }
+        } catch (_e) {}
         for (let pass = 1; pass <= 2; pass++) {
           fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, { overwriteExisting, scope: modal });
+          // Facebook ka pehle se bhara naam wapas (edit nahi hua) — sirf wahi
+          // fields jinki value autofill ne badli ho; baaki sab pehle jaisa.
+          for (const pf of prefilledNameFields) {
+            if (String(pf.el.value || "") !== pf.value) {
+              try { ENGINE.setReactInputValue(pf.el, pf.value); } catch (_e) {}
+            }
+          }
           // Category = Professional Services — a SELECT dropdown (never typed
           // into). Real Meta UI: "Category" label + subtext above an EMPTY
           // trigger box, so label-associated selection runs first.
@@ -424,15 +452,22 @@
             !bizName ||
             Array.from(modal.querySelectorAll("input")).some(
               (i) => ENGINE.normalizeText(i.value || "") === ENGINE.normalizeText(bizName)
-            );
+            ) ||
+            // Facebook ka pehle se bhara display name bhi OK hai (edit nahi karna).
+            prefilledNameFields.some((pf) => String(pf.el.value || "").trim().length > 0);
           const catOk = !categoryOnScreen || catRes.selected;
           if (nameOk && catOk) break;
           if (pass === 1) addLog("Stage 1.5 verify: kuch fields abhi match nahi (slow loading?) — dobara fill/select try kar rahe hain...", "warn");
         }
         for (const f of fillRes.filled || []) {
           if (/whatsapp|display name|account name|phone|business name/i.test(f.label)) {
+            // Jiska naam Facebook se pehle se bhara tha, use humne edit nahi kiya.
+            if (prefilledNameFields.length && nameFieldLabelRe.test(f.label || "")) continue;
             addLog(`✓ Stage 1.5 (WhatsApp): Filled ${f.label} = ${f.value}${f.replaced ? ` (replaced '${f.replaced}')` : ""}`, "ok");
           }
+        }
+        if (prefilledNameFields.length) {
+          addLog(`✓ Stage 1.5 (WhatsApp): Display name Facebook se pehle se bhara tha ('${prefilledNameFields[0].value}') — use edit nahi kiya, sirf Category select ki.`, "ok");
         }
         if (catRes.selected) addLog(`✓ Stage 1.5 (WhatsApp): Category = ${catRes.label || catLabel} (selected from dropdown)`, "ok");
         else if (categoryOnScreen) addLog(`Stage 1.5 (WhatsApp): Category dropdown se '${catLabel}' select nahi ho paya — Meta me Category par tap karke option chunein; Auto-Pilot next tick me dobara try karega.`, "warn");
