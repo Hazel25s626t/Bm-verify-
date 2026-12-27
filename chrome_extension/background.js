@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.3).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.4).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -289,6 +289,30 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         stage1_business_info_saved: true,
         stage1_saved_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       };
+      chrome.storage.local.set({ [STORAGE_KEY]: state }, () => {
+        sendResponse({ ok: true, state });
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "MARK_WHATSAPP_CREATED") {
+    chrome.storage.local.get([STORAGE_KEY], (res) => {
+      const state = (res && res[STORAGE_KEY]) || null;
+      if (!state) {
+        sendResponse({ ok: false, error: "No saved profile yet." });
+        return;
+      }
+      const ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      state.workflow_progress = {
+        ...(state.workflow_progress || {}),
+        whatsapp_account_created: true,
+        whatsapp_created_at: ts,
+      };
+      if (state.checklist && state.checklist.step3_whatsapp) {
+        state.checklist.step3_whatsapp.account_created_in_meta = true;
+      }
+      state.updated_at = ts;
       chrome.storage.local.set({ [STORAGE_KEY]: state }, () => {
         sendResponse({ ok: true, state });
       });

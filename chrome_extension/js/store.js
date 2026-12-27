@@ -95,6 +95,10 @@ export function defaultPilotConfig() {
     business_type: "Sole Proprietorship",
     auto_advance_steps: true,
     auto_navigate_stage2: true,
+    // User workflow: after Stage 1 Business Info, create the WhatsApp Business
+    // account first (business name = account/display name, Professional
+    // Services, Display name only; code/CAPTCHA stays manual), then BM Verify.
+    create_whatsapp_before_verify: true,
     overwrite_mismatched_values: true,
     // Permanent workflow selection (screenshot 01-33-54): Sole Proprietorship is
     // represented by an individual, so Meta's "Not yet registered" path is used and

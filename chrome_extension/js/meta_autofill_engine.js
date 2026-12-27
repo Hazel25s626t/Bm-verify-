@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.3).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.4).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -19,6 +19,7 @@
   const ASSISTANT_HOST_ID = "bm-verify-autopilot-assistant-v3";
   const STAGE1_BUSINESS_INFO_URL = "https://business.facebook.com/latest/settings/business_info";
   const STAGE2_SECURITY_CENTER_URL = "https://business.facebook.com/latest/settings/security_center";
+  const WHATSAPP_ACCOUNTS_URL = "https://business.facebook.com/latest/settings/whatsapp_accounts";
 
   const SKIP_INPUT_PATTERNS = [
     /\botp\b/i,
@@ -150,6 +151,7 @@
       pilot_config: {
         auto_advance_steps: cfg.auto_advance_steps !== false,
         auto_navigate_stage2: cfg.auto_navigate_stage2 !== false,
+        create_whatsapp_before_verify: cfg.create_whatsapp_before_verify !== false,
         overwrite_mismatched_values: cfg.overwrite_mismatched_values !== false,
         registration_status_choice: cfg.registration_status_choice || "Not yet registered",
         verification_method_choice: cfg.verification_method_choice || "Text message (SMS)",
@@ -477,7 +479,25 @@
     }
 
     // 13. Security Center Main Page (screenshot 01-33-22)
+    //     Recognises the states Meta actually shows here: already VERIFIED,
+    //     "Pending submission" (partially completed -> Continue resumes it),
+    //     submitted / pending review, or not started yet (Start verification).
     if (/security_center/.test(lowUrl) || (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified/.test(fullPageText))) {
+      const fpt = fullPageText;
+      const negative = /couldn'?t\s+be\s+verified|not\s+(yet\s+)?verified|verification\s+(required|needed|incomplete)/i.test(fpt);
+      let verificationStatus = "";
+      if (
+        !negative &&
+        !/start\s+verification/i.test(fpt) &&
+        (/your\s+business\s+is\s+verified|business\s+is\s+verified|business\s+verified|verification\s+(complete|completed|successful)|identity\s+verified|you'?re\s+verified|status\s*[:\-]?\s*verified|\bverified\s+on\b/i.test(fpt) ||
+          /(^|\s)verified($|\s)/i.test(fpt))
+      ) {
+        verificationStatus = "verified";
+      } else if (/pending\s+submission/i.test(fpt)) {
+        verificationStatus = "pending_submission";
+      } else if (/pending\s+review|in\s+review|under\s+review|submitted\s+for\s+review|verification\s+submitted/i.test(fpt)) {
+        verificationStatus = "pending_review";
+      }
       return {
         stage: 2,
         screen_id: "security_center_home",
@@ -485,7 +505,28 @@
         title: "Stage 2 — Security Centre (BM Verify)",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "Auto-Pilot will locate and click 'Start verification' under Business Verification.",
+        verification_status: verificationStatus,
+        guide:
+          verificationStatus === "verified"
+            ? "Meta shows this business is already verified — Auto-Pilot will not restart verification."
+            : verificationStatus === "pending_submission"
+              ? "Meta shows a partially completed verification ('Pending submission') — Auto-Pilot clicks 'Continue' to resume it."
+              : verificationStatus === "pending_review"
+                ? "Meta shows the verification as submitted / pending review — Auto-Pilot waits instead of restarting."
+                : "Auto-Pilot will locate and click 'Start verification' under Business Verification.",
+      };
+    }
+
+    // 13b. WhatsApp creation dialog (opened from WhatsApp accounts page)
+    if (/whatsapp/i.test(text) && /create\s+(a\s+)?(new\s+)?whatsapp|display\s+name/.test(text)) {
+      return {
+        stage: 1,
+        screen_id: "whatsapp_create_dialog",
+        type: "whatsapp_creation",
+        title: "Stage 1.5 — Create WhatsApp Business Account",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Creates the WhatsApp Business account with your business name, Professional Services category and 'Display name only'; any code/CAPTCHA step stays manual.",
       };
     }
 
@@ -726,6 +767,25 @@
         : { missing_key: "proprietor_name", label: "Proprietor / Owner Name (not printed on Udyam PDF)" };
     }
 
+    // 11b. WhatsApp account creation fields (Stage 1.5): display name + account name
+    //      are always the business name from the Udyam PDF (derived profile fields).
+    if (/display\s*name/i.test(textToMatch)) {
+      const dn = profile.whatsapp_display_name || profile.business_name;
+      return dn
+        ? { key: "whatsapp_display_name", label: "WhatsApp Display Name", value: dn }
+        : { missing_key: "whatsapp_display_name", label: "WhatsApp Display Name" };
+    }
+    if (/whatsapp.*account\s*name|business\s*account\s*name|account\s*name|name\s+(of\s+)?(your|the)\s+(whatsapp\s+)?(business\s+)?account/i.test(textToMatch)) {
+      const an = profile.whatsapp_account_name || profile.business_name;
+      return an
+        ? { key: "whatsapp_account_name", label: "WhatsApp Business Account Name", value: an }
+        : { missing_key: "whatsapp_account_name", label: "WhatsApp Business Account Name" };
+    }
+    if (/\bcategor(y|ies)\b/i.test(textToMatch) && !/document|doc\s*type/i.test(textToMatch)) {
+      const cat = profile.whatsapp_category || "Professional Services";
+      return { key: "whatsapp_category", label: "WhatsApp Business Category", value: cat };
+    }
+
     // 12. Business Name (screenshot 01-34-37 & Business Info)
     if (/legal\s*business\s*name|business\s*legal\s*name|registered\s*business\s*name|business\s*name|legal\s*entity\s*name|company\s*name|legal\s*name|organi[sz]ation\s*name/.test(textToMatch)) {
       return profile.business_name
@@ -951,7 +1011,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.3: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.4: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1192,6 +1252,14 @@
       menuEls.find((e) => !e.children || e.children.length === 0) ||
       menuEls[menuEls.length - 1];
     const label = normalizeText(opt.innerText || opt.textContent);
+    // Some Meta Comet menus select on mousedown; fire the full pointer
+    // sequence first (guarded: fake/non-DOM environments simply skip it).
+    try {
+      if (typeof MouseEvent !== "undefined" && typeof opt.dispatchEvent === "function") {
+        opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        opt.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      }
+    } catch (_e) {}
     opt.click();
     if (opt.style) opt.style.outline = "2px solid #10b981";
     return { selected: true, label };
@@ -1232,17 +1300,42 @@
       }
     }
 
-    // 3. Click trigger to open Meta's custom dropdown menu. Prefer a real
-    //    combobox and the FIRST in DOM order: several Meta dropdowns share the
-    //    same placeholder text, so "last match" picked the wrong area.
+    // 3. Click trigger to open Meta's custom dropdown menu. Several Meta
+    //    dropdowns share the same placeholder text, and plain heading/label
+    //    fragments also match the trigger pattern — so SCORE the candidates
+    //    (real combobox/button/listbox triggers win; headings are penalised)
+    //    instead of blindly clicking the first text match, which silently
+    //    did nothing and left Auto-Pilot stopped at e.g. Country selection.
+    let chosenTrig = null;
     if (triggers.length) {
-      const comboboxes = triggers.filter((el) => String(el.getAttribute?.("role") || "").toLowerCase() === "combobox");
-      const trig = comboboxes.length ? comboboxes[0] : triggers[0];
-      trig.click();
-      await sleep(350);
+      let bestScore = -Infinity;
+      for (const el of triggers) {
+        let score = 0;
+        const role = String(el.getAttribute?.("role") || "").toLowerCase();
+        const tag = String(el.tagName || "").toUpperCase();
+        if (role === "combobox") score += 6;
+        if (tag === "BUTTON") score += 4;
+        if (el.getAttribute && (el.getAttribute("aria-haspopup") || el.getAttribute("aria-expanded") !== null && el.getAttribute("aria-expanded") !== undefined)) score += 4;
+        if (/^(H1|H2|H3|H4|LABEL|LEGEND)$/.test(tag) && role !== "combobox") score -= 8;
+        const txt = normalizeText(el.innerText || el.textContent || "");
+        if (/^select\b/i.test(txt) && txt.length <= 45) score += 2;
+        if (score > bestScore) { bestScore = score; chosenTrig = el; }
+      }
     }
 
-    // 4. Search visible dropdown menu options anywhere on document.body (portal menus live outside the modal!)
+    // 4. Open the menu and search visible options anywhere on document.body
+    //    (portal menus live outside the modal!). Retry the open once: on
+    //    slow devices the first click can toggle an already-open menu closed.
+    let lastRes = { selected: false, reason: `Dropdown trigger not found for ${String(triggerPattern)}` };
+    if (chosenTrig) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { chosenTrig.click(); } catch (_e) {}
+        await sleep(450);
+        lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+        if (lastRes.selected) return lastRes;
+      }
+      return lastRes;
+    }
     return clickDropdownOptionInDocument(doc, optionPattern, scope);
   }
 
@@ -1550,13 +1643,17 @@
     const results = [];
     for (const el of els) {
       if (isInsideAssistant(el) || !isElementVisible(el)) continue;
-      const txt = normalizeText(el.innerText || el.textContent || el.getAttribute?.("aria-label") || "");
+      let txt = normalizeText(el.innerText || el.textContent || "");
+      if (txt.length < 3) {
+        // Icon-only buttons (e.g. "+ Add" WhatsApp) carry their name in aria-label/title.
+        txt = normalizeText(el.getAttribute?.("aria-label") || el.getAttribute?.("title") || txt);
+      }
       if (!txt || txt.length > 65) continue;
       const isSubmit = isFinalSubmitButtonText(txt);
       const isDisabled = Boolean(el.disabled || el.getAttribute?.("aria-disabled") === "true");
       if (
         isSubmit ||
-        /start\s+verification|get\s+started|continue|next|back|edit\b|upload\b|my\s+business\s+isn'?t\s+listed|save\b|save\s+changes|send\s+text|confirm\b/i.test(
+        /start\s+verification|get\s+started|continue|next|back|edit\b|upload\b|my\s+business\s+isn'?t\s+listed|save\b|save\s+changes|send\s+text|confirm\b|add\b|create|done|finish|pending|verified/i.test(
           txt
         )
       ) {
@@ -1733,6 +1830,7 @@
     ASSISTANT_HOST_ID,
     STAGE1_BUSINESS_INFO_URL,
     STAGE2_SECURITY_CENTER_URL,
+    WHATSAPP_ACCOUNTS_URL,
     SKIP_INPUT_PATTERNS,
     normalizeText,
     sleep,

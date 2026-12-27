@@ -1,19 +1,31 @@
-# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.3 PRO)
+# BM Verify Auto-Pilot & Udyam Extractor — Chrome Extension (v3.2.4 PRO)
 
 **Official Udyam PDF → Stage 1 Business Info → Stage 2 Security Centre BM Verify Auto-Pilot for `https://business.facebook.com/*`**
 
-Version **3.2.3** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
+Version **3.2.4** is calibrated directly to all real Meta Business Suite & BM Verify screens you supplied. **Permanent selections every run:** Country = **India**, Business Type = **Sole Proprietorship**, Registration Status = **Not yet registered**, Verification Method = **Text message (SMS)**, Business Picker = **My business isn't listed** (when no exact public record matches), Document Type = **UDYAM Registration Certificate (MSME)** + original unmodified PDF. Everything else (legal name, Udyam number, address, city, state, PIN, mobile) is filled **only** from the Udyam PDF you drop in. v3.1.0-saved profiles are migrated once to the permanent `Not yet registered` default on load.
 
 
-### v3.2.3 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
+### v3.2.4 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
+
+- **Security Centre now recognises every state Meta shows** (previously it only looked for "Start verification" and stopped otherwise):
+  - **Already verified** → logs success and completes; verification is *not* restarted.
+  - **Pending submission** (partly completed) → clicks **Continue** to resume from the remaining step.
+  - **Submitted / pending review** → waits (paused) instead of restarting.
+  - Otherwise **Start verification** as before.
+- **New Stage 1.5 — WhatsApp Business account creation, before BM verification:** full run now goes Stage 1 Business Info → WhatsApp accounts → Stage 2. Creates the account with the **business name from the Udyam PDF** as account/display name, category **Professional Services**, and **Display name only** when Meta asks; the genuine mobile number is filled, and any **code/CAPTCHA step hard-pauses for you** (auto-resume returns to the WhatsApp step). Existing accounts are detected on the list page so no duplicate is created. Toggle: dashboard *"Create WhatsApp Business account before BM verification"* (default on).
+- **No more stopping at India selection / mobile-number step:** Meta enables *Next* a beat after a selection while React settles (slow on phones); the single 320ms attempt silently missed it and nothing re-triggered the pilot. All advance buttons (Country, Business Type, Registration, Identity/Address/Contact, picker, method, upload, Send text, Save) now use **retry-until-enabled** clicking (Next/Continue), and the country dropdown trigger is score-picked (real combobox/button wins over headings) with an open-retry.
+- **Contact step:** a blank website (not printed on the Udyam PDF; stale yopmail.com is still cleared, never fabricated) now **taps Next once** instead of pausing; it pauses honestly only if Meta bounces back to that screen requiring a website.
+- Tests: DOM suite extended to **20** (verified no-restart, pending-submission Continue, pending-review wait, India Next-after-retry, WhatsApp creation + completion, Stage1→WhatsApp navigation, contact blank-website behaviour).
+
+### v3.2.4 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
 
 v3.2.2 (`worker-src 'self'`) still failed to load on Android Helium ("same problem"). MV3 `extension_pages` CSP only safely customizes `script-src`/`object-src`; the bundled PDF.js worker is same-origin and is covered by the `script-src 'self'` fallback, so the policy is now byte-identical to v3.2.0's known-good string. Regression test asserts this exact value.
 
-### v3.2.3 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+### v3.2.4 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
 
 Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
 
-### v3.2.3 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.4 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -56,7 +68,7 @@ Earlier versions:
 
 ## Installation Steps (`chrome://extensions` / `brave://extensions`)
 
-1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.3's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
+1. Remove any older version of this extension in `chrome://extensions` (important: also remove any old copy loaded from the repo root — v3.2.4's root `manifest.json` now points at this same `chrome_extension/` code, so loading the repo root, this folder, or the ZIP all install the identical extension).
 2. Extract `downloads/bm-verify-chrome-extension.zip` to a folder on your computer (or skip the ZIP and select this `chrome_extension/` folder — or the repo root — directly).
 3. Open `chrome://extensions` (or `brave://extensions`) → enable **Developer mode** (top-right).
 4. Click **Load unpacked** → select the extracted `bm-verify-chrome-extension` folder (or this `chrome_extension/` folder, or the repo root).

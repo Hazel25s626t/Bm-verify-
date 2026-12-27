@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.3 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.4 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -43,14 +43,15 @@
 
   const FLOW_STEPS = [
     "Stage 1 · Business Info (/latest/settings/business_info) → Click 'Business details → Edit', overwrite Name/Address/City/State/PIN/Phone/Website, Save.",
-    "Stage 2.1 · Security Centre (/latest/settings/security_center) → Click 'Start verification' under Business Verification.",
+    "Stage 1.5 · WhatsApp accounts (/latest/settings/whatsapp_accounts) → Create WhatsApp Business account: account/display name = your business name, category 'Professional Services', 'Display name only' (any code/CAPTCHA stays manual).",
+    "Stage 2 · Security Centre (/latest/settings/security_center) → Recognises Verified / Pending submission (Continue) / Pending review; otherwise 'Start verification' under Business Verification.",
     "Stage 2.2 · Verify <Portfolio> welcome modal → Click 'Get started'.",
     "Stage 2.3 · Select a country → Auto-select 'India' → Click 'Next'.",
     "Stage 2.4 · Select your business type → Auto-select 'Sole Proprietorship' → Click 'Next'.",
     "Stage 2.5 · Officially registered? → Auto-select 'Not yet registered' (permanent; Sole Proprietorship = represented by an individual, Udyam PDF uploaded in document step) → Click 'Next'.",
     "Stage 2.6 · Add business details (Identity) → Fill Tax ID/Registration Number (UDYAM-...) & Business Name → Click 'Next'.",
     "Stage 2.7 · Add business details (Address) → Fill Street Address, Town/City, Indian State (replaces INDIA), PIN Code → Click 'Next'.",
-    "Stage 2.8 · Add business details (Contact) → Fill +91 Phone Number & genuine HTTPS Website (replaces yopmail.com) → Click 'Next'.",
+    "Stage 2.8 · Add business details (Contact) → Fill +91 Phone Number & genuine HTTPS Website (replaces yopmail.com; blank website — not on Udyam PDF — still taps Next once) → Click 'Next'.",
     "Stage 2.9 · Select your business → If exact match absent, auto-select 'My business isn't listed' → Click 'Next'.",
     "Stage 2.10 · Verify with document & connection check → Select 'Text message (SMS)' → Click 'Next'.",
     "Stage 2.11 · Upload documents → Select 'UDYAM Registration Certificate (MSME)', attach original unmodified PDF (warns if .jpg attached) → Click 'Next'.",
@@ -201,6 +202,7 @@
     $("cfg-overwrite").checked = pilot.overwrite_mismatched_values !== false;
     $("cfg-auto-advance").checked = pilot.auto_advance_steps !== false;
     $("cfg-auto-nav").checked = pilot.auto_navigate_stage2 !== false;
+    $("cfg-whatsapp-before").checked = pilot.create_whatsapp_before_verify !== false;
 
     const readyPill = $("pilot-ready-pill");
     if (profile.is_demo) {
@@ -343,6 +345,7 @@
       overwrite_mismatched_values: $("cfg-overwrite").checked,
       auto_advance_steps: $("cfg-auto-advance").checked,
       auto_navigate_stage2: $("cfg-auto-nav").checked,
+      create_whatsapp_before_verify: $("cfg-whatsapp-before").checked,
     });
     setBanner("✓ Auto-Pilot configuration saved.", "ok");
   }

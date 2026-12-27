@@ -590,16 +590,23 @@ async function runTests() {
     assert.equal(webEl.value, "https://ajtraders.in");
     assert.equal(nextClicked, true);
 
-    // Missing website guard test: clear yopmail.com and PAUSE, NEVER fabricate!
+    // Missing website (not printed on Udyam PDF): NEVER fabricate, clear
+    // yopmail.com, but TAP NEXT on the mobile-number step (user instruction).
+    // Only if Meta bounces back to this same screen does Auto-Pilot pause.
     const noWebState = makeRealUdyamState("");
     webEl.value = "https://yopmail.com/";
     nextClicked = false;
     const pilot2 = makePilot(doc, noWebState);
-    const res2 = await pilot2.executeSingleStepNow();
-    assert.equal(res2.missing_website, true, "Must pause honestly when genuine website is missing");
+    await pilot2.executeSingleStepNow();
     assert.equal(webEl.value, "", "Must clear yopmail.com and NEVER fabricate a fake website");
-    assert.equal(nextClicked, false, "Must NOT advance with missing website");
-    console.log("✓ Test 10 PASS: Contact info overwrites yopmail.com with genuine HTTPS URL & pauses honestly when website is blank");
+    assert.equal(nextClicked, true, "Must tap Next on the mobile-number step even when the website is blank (not on the Udyam PDF)");
+    assert.notEqual(pilot2.getSnapshot().mode, "paused", "First blank-website visit must not pause");
+    nextClicked = false;
+    const res3 = await pilot2.executeSingleStepNow();
+    assert.equal(res3.missing_website, true, "Must pause honestly if Meta bounces back requiring a website");
+    assert.equal(pilot2.getSnapshot().mode, "paused");
+    assert.equal(nextClicked, false, "Must not loop-tap Next after Meta bounces back");
+    console.log("✓ Test 10 PASS: Contact info overwrites yopmail.com with genuine HTTPS URL; blank website taps Next once and pauses only if Meta bounces back");
   }
 
   // TEST 11: Screenshot 01-35-46 — Select your business -> 'My business isn't listed' -> Next
@@ -882,14 +889,193 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.3");
+    assert.equal(manifest.version, "3.2.4");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.3 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.4 strictly scoped to business.facebook.com");
+  }
+
+
+  // TEST 16: Security Centre already VERIFIED -> recognised, never restarts verification
+  {
+    let continueClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const contBtn = makeEl("div", { role: "button", text: "Continue" });
+        contBtn.click = () => { continueClicked = true; };
+        body.children.push(contBtn);
+        body.innerText = "Security Centre Business Verification Verified Your business is verified";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r = await pilot.executeSingleStepNow();
+    assert.equal(r.already_verified, true, "Must recognise already-verified business in Security Centre");
+    assert.equal(continueClicked, false, "Must not click anything / restart when already verified");
+    assert.equal(pilot.getSnapshot().mode, "completed_stage2");
+    console.log("✓ Test 16 PASS: Security Centre 'already verified' recognised — verification is NOT restarted");
+  }
+
+  // TEST 17: Security Centre 'Pending submission' -> Continue resumes; 'Pending review' -> waits
+  {
+    let continueClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const contBtn = makeEl("div", { role: "button", text: "Continue" });
+        contBtn.click = () => { continueClicked = true; };
+        body.children.push(contBtn);
+        body.innerText = "Security Centre Business Verification Pending submission Continue your verification";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r = await pilot.executeSingleStepNow();
+    assert.equal(continueClicked, true, "Must click 'Continue' to resume a Pending submission verification");
+    assert.equal(r.action, "clicked_continue_verification");
+
+    const { doc: doc2 } = createFakeDOM(
+      ({ body }) => {
+        body.innerText = "Security Centre Business Verification Pending review Submitted for review";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot2 = makePilot(doc2, state);
+    const r2 = await pilot2.executeSingleStepNow();
+    assert.equal(r2.pending_review, true, "Must recognise submitted/pending-review state and wait");
+    assert.equal(pilot2.getSnapshot().mode, "paused");
+    console.log("✓ Test 17 PASS: 'Pending submission' resumes via Continue; 'Pending review' waits instead of restarting");
+  }
+
+  // TEST 18: Country step — Next stays disabled briefly after India selection (React settle) -> retry taps it
+  {
+    let nextClicked = false;
+    let indiaClicked = false;
+    let enabledReads = 0;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select a country Let us know the location of the organization you're verifying." });
+        const trigger = makeEl("div", { role: "combobox", "aria-label": "Country", text: "Select..." });
+        const menu = makeEl("div", { role: "listbox" });
+        const optIndia = makeEl("div", { role: "option", text: "India" });
+        optIndia.click = () => { indiaClicked = true; trigger.innerText = "India"; trigger.textContent = "India"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        // Disabled until India is chosen, then still disabled for 2 reads
+        // (simulates Meta React state settling slower than a single 320ms wait).
+        Object.defineProperty(nextBtn, "disabled", {
+          configurable: true,
+          get() {
+            if (!indiaClicked) return true;
+            enabledReads += 1;
+            return enabledReads <= 2;
+          },
+        });
+        nextBtn.click = () => { nextClicked = true; };
+        menu.children.push(optIndia);
+        dlg.children.push(trigger, menu, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "Select a country Let us know the location of the organization you're verifying.";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(indiaClicked, true, "Must select 'India'");
+    assert.equal(nextClicked, true, "Must RETRY and click 'Next' once Meta enables it (not stop at India selection)");
+    console.log("✓ Test 18 PASS: Country=India then Next tapped after retry (no stop at India selection)");
+  }
+
+  // TEST 19: Stage 1.5 WhatsApp creation dialog — business name, Professional Services, Display name only, phone, Next;
+  //          then the accounts list shows the account -> WhatsApp stage completes
+  {
+    let dnEl, anEl, phEl, catClicked = false, dispOnlyClicked = false, nextClicked = false, dlgRef = null, bodyRef = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        bodyRef = body;
+        const dlg = makeEl("div", { role: "dialog", text: "Create WhatsApp Business account" });
+        dlgRef = dlg;
+        const l1 = makeEl("label", { for: "dn", text: "Display name" });
+        dnEl = makeEl("input", { id: "dn", value: "" });
+        const l2 = makeEl("label", { for: "an", text: "WhatsApp Business Account Name" });
+        anEl = makeEl("input", { id: "an", value: "" });
+        const l3 = makeEl("label", { for: "ph", text: "Phone number" });
+        phEl = makeEl("input", { id: "ph", value: "" });
+        const catTrig = makeEl("div", { role: "combobox", "aria-label": "Category", text: "Select category" });
+        const catMenu = makeEl("div", { role: "listbox" });
+        const catOpt = makeEl("div", { role: "option", text: "Professional Services" });
+        catOpt.click = () => { catClicked = true; catTrig.innerText = "Professional Services"; catTrig.textContent = "Professional Services"; };
+        catMenu.children.push(catOpt);
+        const dispOnly = makeEl("div", { role: "radio", "aria-label": "Display name only", text: "Display name only" });
+        dispOnly.click = () => { dispOnlyClicked = true; dispOnly._attrs["aria-checked"] = "true"; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        dlg.children.push(l1, dnEl, l2, anEl, l3, phEl, catTrig, catMenu, dispOnly, nextBtn);
+        body.children.push(dlg);
+        body.innerText = "WhatsApp accounts Create WhatsApp Business account Display name WhatsApp Business Account Name Phone number Category Professional Services Display name only Next";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(dnEl.value, "A J TRADERS", "WhatsApp Display name must be the business name from the Udyam PDF");
+    assert.equal(anEl.value, "A J TRADERS", "WhatsApp Business Account Name must be the business name from the Udyam PDF");
+    assert.equal(phEl.value, "9305314868", "WhatsApp phone must be the genuine Udyam mobile number");
+    assert.equal(catClicked, true, "Must select 'Professional Services' category");
+    assert.equal(dispOnlyClicked, true, "Must select 'Display name only' when Meta offers it");
+    assert.equal(nextClicked, true, "Must tap Next/Create after filling WhatsApp creation");
+
+    // Meta returns to the accounts list showing the new account -> stage completes.
+    bodyRef.children = bodyRef.children.filter((c) => c !== dlgRef);
+    bodyRef.innerText = "WhatsApp accounts A J TRADERS +91 9305314868 Connected Active";
+    bodyRef.textContent = bodyRef.innerText;
+    const r2 = await pilot.executeSingleStepNow();
+    assert.equal(r2.whatsapp_done, true, "Must recognise the created WhatsApp account on the list page");
+    const logText = pilot.getSnapshot().logs.map((l) => l.text).join(" | ");
+    assert.ok(logText.includes("is now created/listed in Meta"), "Must log WhatsApp account ready");
+    console.log("✓ Test 19 PASS: WhatsApp account created with business name + Professional Services + Display name only, then Stage 1.5 completes");
+  }
+
+  // TEST 20: Full run — Stage 1 Save in running_full heads to WhatsApp creation next (before Stage 2)
+  {
+    let saveClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        const sBtn = makeEl("div", { role: "button", text: "Save" });
+        sBtn.click = () => { saveClicked = true; };
+        dialog.children.push(l1, i1, l2, i2, sBtn);
+        body.children.push(dialog);
+        body.innerText = "Edit business details Legal business name Street address";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const st20 = makeRealUdyamState("https://ajtraders.in");
+    st20.pilot_config = { ...st20.pilot_config, auto_navigate_stage2: true, create_whatsapp_before_verify: true };
+    const pilot = makePilot(doc, st20);
+    pilot.startPilot("running_full");
+    let headedToWhatsApp = false;
+    for (let i = 0; i < 60 && !headedToWhatsApp; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const logText = pilot.getSnapshot().logs.map((l) => l.text).join(" | ");
+      headedToWhatsApp = logText.includes("creating your WhatsApp Business account");
+    }
+    pilot.stopPilot();
+    assert.equal(saveClicked, true, "Stage 1 Save must be clicked in full run");
+    assert.equal(headedToWhatsApp, true, "Full run must head to WhatsApp creation after Stage 1, before Stage 2 BM verification");
+    console.log("✓ Test 20 PASS: Full run goes Stage 1 (Business Info) -> WhatsApp creation -> (then) Stage 2 BM verification");
   }
 
   engine.sleep = origSleep;
-  console.log("\nALL 15 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 20 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

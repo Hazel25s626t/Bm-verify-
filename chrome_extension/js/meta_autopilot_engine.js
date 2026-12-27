@@ -1,10 +1,13 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.3).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.4).
  *
- * Drives BOTH stages smoothly inside https://business.facebook.com/*:
+ * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
- *    fills/overwrites genuine Udyam details, saves, and advances to Stage 2.
- *  - Stage 2: Security Centre BM Verify -> automatically handles every Meta modal
+ *    fills/overwrites genuine Udyam details, saves.
+ *  - Stage 1.5: WhatsApp accounts page -> creates the WhatsApp Business account
+ *    (business name, Professional Services, Display name only; code/CAPTCHA manual).
+ *  - Stage 2: Security Centre BM Verify -> recognises Verified / Pending submission
+ *    (Continue) / pending review, otherwise handles every Meta modal
  *    (Start verification -> Get started -> Country: India -> Sole Proprietorship ->
  *    Not yet registered -> Tax ID & Business Name -> Address/City/State/PIN -> Phone & Website ->
  *    My business isn't listed -> Text message (SMS) -> UDYAM Registration Certificate (MSME)
@@ -41,6 +44,11 @@
     let lastContext = null;
     let lastMissingFields = [];
     let portfolioWarning = "";
+    let modeBeforeManualPause = null;
+    let contactBlankWebsiteNextAttempts = 0;
+    let whatsappCreationStarted = false;
+    let whatsappStageDone = false;
+    let whatsappNavigatedToStage2 = false;
 
     function addLog(text, level = "info") {
       const ts = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -147,6 +155,11 @@
 
     function startPilot(runMode) {
       mode = runMode || "running_full";
+      modeBeforeManualPause = null;
+      contactBlankWebsiteNextAttempts = 0;
+      whatsappCreationStarted = false;
+      whatsappStageDone = false;
+      whatsappNavigatedToStage2 = false;
       lastFingerprint = "";
       lastRunAt = 0;
       cancelCountdown();
@@ -195,6 +208,161 @@
     }
 
     /**
+     * Click an advance button (Next / Continue / Send text / Save) with retries.
+     * WHY: Meta often keeps Next disabled for a beat after a selection while
+     * React state settles (slow phones especially). The old single attempt
+     * after ~320ms missed that window, silently did nothing, and — with no
+     * further DOM mutation to retrigger the observer — Auto-Pilot looked
+     * "stopped" (reported at Country = India and at the mobile-number step).
+     */
+    async function clickAdvanceWithRetry(patterns, scope, attempts = 6) {
+      const pats = Array.isArray(patterns) ? patterns : [patterns];
+      let last = { clicked: false, reason: "not_attempted" };
+      for (let i = 0; i < attempts; i++) {
+        for (const pat of pats) {
+          last = ENGINE.clickSafeMetaButton(doc, pat, { scope: scope || undefined });
+          if (last.clicked) return last;
+        }
+        if (i < attempts - 1) await ENGINE.sleep(450);
+      }
+      return last;
+    }
+
+    /**
+     * STAGE 1.5 — CREATE WHATSAPP BUSINESS ACCOUNT (before BM verification).
+     * Order per user workflow: Stage 1 fills Business Info in the portfolio,
+     * then the WhatsApp account is created with the business name from the
+     * Udyam PDF, category "Professional Services" and (when Meta asks)
+     * "Display name only". Any verification-code / CAPTCHA step hard-pauses
+     * for the user like the SMS step does (handled globally before this).
+     * Stage 2 BM verification then proceeds as usual.
+     */
+    async function runWhatsAppStep(ctx, modal, fullPageText, autoAdvance, overwriteExisting, profile) {
+      if (whatsappStageDone) return { ok: true, whatsapp_done: true };
+      const pageLow = ENGINE.normalizeText(fullPageText || "").toLowerCase();
+      const bizName = profile.whatsapp_display_name || profile.whatsapp_account_name || profile.business_name || "";
+      const bizLow = bizName.toLowerCase();
+
+      async function proceedToStage2(reason) {
+        whatsappStageDone = true;
+        addLog(reason, "ok");
+        try {
+          await sendBg({ type: "MARK_WHATSAPP_CREATED" });
+        } catch (_e) {}
+        if (mode === "running_full" && profile.pilot_config.auto_navigate_stage2 && !whatsappNavigatedToStage2) {
+          whatsappNavigatedToStage2 = true;
+          startCountdownThenNavigate(
+            ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.STAGE2_SECURITY_CENTER_URL, (doc.location && doc.location.href) || ""),
+            "✓ WhatsApp account ready! Opening Stage 2: Security Centre BM Verify"
+          );
+        } else if (mode === "running_stage1") {
+          mode = "completed_stage1";
+          addLog("WhatsApp account is ready. Open Stage 2 (Security Centre BM Verify) when ready.", "info");
+        } else {
+          addLog("WhatsApp account is ready — continue to Security Centre BM Verify when ready (Auto-Pilot resumes from the next screen).", "info");
+        }
+        notify();
+        return { ok: true, whatsapp_done: true };
+      }
+
+      // ---- Creation dialog open: fill the visible step, then advance ----
+      if (modal) {
+        whatsappCreationStarted = true;
+        const dlgLow = ENGINE.normalizeText(modal.innerText || modal.textContent || "").toLowerCase();
+
+        // A chooser that already lists this business's account -> don't duplicate.
+        if (bizLow && dlgLow.includes(bizLow) && /existing account|already (have|created|connected)/.test(dlgLow) && !/display\s*name/.test(dlgLow)) {
+          return proceedToStage2(`✓ A WhatsApp account for '${bizName}' already exists in Meta — skipping duplicate creation.`);
+        }
+
+        // If Meta first asks HOW to add, choose "Create a new WhatsApp Business account".
+        const createChoice = ENGINE.selectMetaRadioOption(doc, /create\s+(a\s+)?(new\s+)?whats|create\s+(a\s+)?new\s+account/i, modal);
+        if (createChoice.selected) addLog("✓ Stage 1.5 (WhatsApp): chose 'Create a new WhatsApp Business account'.", "ok");
+
+        const fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, { overwriteExisting, scope: modal });
+        for (const f of fillRes.filled || []) {
+          if (/whatsapp|display name|account name|phone|business name/i.test(f.label)) {
+            addLog(`✓ Stage 1.5 (WhatsApp): Filled ${f.label} = ${f.value}${f.replaced ? ` (replaced '${f.replaced}')` : ""}`, "ok");
+          }
+        }
+
+        // Category = Professional Services (dropdown first, radio list fallback)
+        const catLabel = profile.whatsapp_category || "Professional Services";
+        let catRes = await ENGINE.selectCustomDropdownOption(doc, /categor/i, /professional\s+services/i, modal);
+        if (!catRes.selected) {
+          const rad = ENGINE.selectMetaRadioOption(doc, /professional\s+services/i, modal);
+          if (rad.selected) catRes = { selected: true, label: rad.label };
+        }
+        if (catRes.selected) addLog(`✓ Stage 1.5 (WhatsApp): Category = ${catRes.label || catLabel}`, "ok");
+        else if (/categor/i.test(dlgLow)) addLog(`Stage 1.5 (WhatsApp): please select category '${catLabel}' in Meta.`, "warn");
+
+        // Visibility choice = Display name only (when Meta asks)
+        const dispRes = ENGINE.selectMetaRadioOption(doc, /display\s+name\s+only/i, modal);
+        if (dispRes.selected) addLog("✓ Stage 1.5 (WhatsApp): selected 'Display name only'.", "ok");
+
+        // Never fabricate the phone number WhatsApp will verify.
+        if ((fillRes.missing_in_profile || []).some((m) => m.key === "mobile_number")) {
+          addLog("⚠️ WhatsApp needs your genuine mobile number (from the Udyam PDF) — it is missing from your profile, so nothing was fabricated. Add it in the dashboard, then resume Auto-Pilot.", "warn");
+          mode = "paused";
+          notify();
+          return { ok: false, reason: "whatsapp_phone_missing" };
+        }
+
+        if (autoAdvance) {
+          const adv = await clickAdvanceWithRetry(
+            [/^next$/i, /^continue$/i, /^create(\s+(a\s+)?(whats(apps)?\s+)?account)?$/i, /^create\s+whatsapp.*$/i],
+            modal
+          );
+          if (adv.clicked) {
+            addLog(`→ Stage 1.5 (WhatsApp): Clicked '${adv.text}'. If Meta asks for a code/CAPTCHA next, Auto-Pilot pauses for you automatically.`, "info");
+          } else {
+            addLog("Stage 1.5 (WhatsApp): details are filled — click 'Next'/'Create' in Meta to continue (any code/CAPTCHA step stays manual).", "info");
+          }
+        } else {
+          addLog("Stage 1.5 (WhatsApp): details filled — review and click 'Next'/'Create' in Meta when ready.", "info");
+        }
+        notify();
+        return { ok: true, whatsapp_step: true };
+      }
+
+      // ---- No dialog: WhatsApp accounts list page ----
+      const listsBusiness = Boolean(bizLow && pageLow.includes(bizLow) && /\+91|phone|connected|active/.test(pageLow));
+      if (whatsappCreationStarted && listsBusiness) {
+        return proceedToStage2(`✓ WhatsApp account for '${bizName}' is now created/listed in Meta.`);
+      }
+      if (whatsappCreationStarted && !listsBusiness) {
+        const addBtn = ENGINE.findVisibleMetaButtons(doc, doc.body).find((b) => /add|create/i.test(b.text) && !b.disabled);
+        if (addBtn) {
+          mode = "paused";
+          addLog("WhatsApp creation seems unfinished (no account for your business is listed yet). Click 'Add'/'Create WhatsApp account' in Meta once more, or resume Auto-Pilot — it will not loop-create duplicates.", "warn");
+          notify();
+          return { ok: false, reason: "whatsapp_unfinished" };
+        }
+      }
+      // Start creation from the list page.
+      const addRes = ENGINE.clickSafeMetaButton(doc, /add.*whatsapp|create.*whatsapp|whatsapp.*account/i, { scope: doc.body });
+      if (addRes.clicked) {
+        whatsappCreationStarted = true;
+        addLog(`Stage 1.5 (WhatsApp): Clicked '${addRes.text}' to start creating your WhatsApp Business account (name: ${bizName || "business name from PDF"}).`, "ok");
+        notify();
+        return { ok: true, action: "clicked_add_whatsapp" };
+      }
+      const genericAdd = ENGINE.clickSafeMetaButton(doc, /^add(\s+account)?$/i, { scope: doc.body });
+      if (genericAdd.clicked) {
+        whatsappCreationStarted = true;
+        addLog("Stage 1.5 (WhatsApp): Clicked 'Add' — choose 'Create a new WhatsApp Business account' in Meta; Auto-Pilot then fills it.", "ok");
+        notify();
+        return { ok: true, action: "clicked_add_whatsapp" };
+      }
+      if (listsBusiness) {
+        return proceedToStage2(`✓ A WhatsApp account for '${bizName}' already exists in Meta — no duplicate created.`);
+      }
+      addLog("Stage 1.5 (WhatsApp): could not find the 'Add'/'Create WhatsApp account' button automatically — click it in Meta once (WhatsApp accounts page), then Auto-Pilot fills the business name, Professional Services category and 'Display name only' for you.", "warn");
+      notify();
+      return { ok: false, reason: "no_add_whatsapp_btn" };
+    }
+
+    /**
      * Core step executor: inspects the live Meta DOM and executes the exact next safe action.
      */
     async function tick(force = false, singleShot = false) {
@@ -214,6 +382,7 @@
         // 1. HARD STOP: OTP or CAPTCHA always pauses cleanly and NEVER auto-fills/bypasses!
         if (ctx.must_stop_manual) {
           if (mode !== "paused_for_manual") {
+            modeBeforeManualPause = mode;
             mode = "paused_for_manual";
             addLog(`PAUSED FOR YOU: ${ctx.title}. Complete this manually in Meta — Auto-Pilot will resume automatically!`, "warn");
           }
@@ -231,7 +400,11 @@
 
         // If we WERE paused for manual OTP/CAPTCHA and the user just completed it -> AUTO-RESUME!
         if (mode === "paused_for_manual" && !ctx.must_stop_manual) {
-          mode = "running_stage2";
+          mode =
+            modeBeforeManualPause === "running_stage1" || modeBeforeManualPause === "running_full" || modeBeforeManualPause === "running_stage2"
+              ? modeBeforeManualPause
+              : "running_stage2";
+          modeBeforeManualPause = null;
           lastFingerprint = "";
           addLog("✓ Manual OTP/CAPTCHA completed! Auto-Pilot automatically resumed.", "ok");
         }
@@ -273,6 +446,8 @@
         }
         lastFingerprint = fp;
         lastRunAt = now;
+
+        if (ctx.screen_id !== "bm_verify_contact") contactBlankWebsiteNextAttempts = 0;
 
         const autoAdvance = singleShot ? true : profile.pilot_config.auto_advance_steps;
         const overwriteExisting = profile.pilot_config.overwrite_mismatched_values;
@@ -342,8 +517,7 @@
           }
 
           if (autoAdvance) {
-            await ENGINE.sleep(450);
-            const saveRes = ENGINE.clickSafeMetaButton(doc, /^save(\s+changes)?$/i, { scope: modal || undefined });
+            const saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], modal || undefined);
             if (saveRes.clicked) {
               addLog("✓ Stage 1: Clicked 'Save' on Business Info!", "ok");
               await sendBg({ type: "MARK_STAGE1_SAVED" });
@@ -352,7 +526,12 @@
                 mode = "completed_stage1";
                 addLog("✓ Stage 1 complete! Your Business Info is saved.", "ok");
               } else if (mode === "running_full") {
-                if (profile.pilot_config.auto_navigate_stage2) {
+                if (profile.pilot_config.auto_navigate_stage2 && profile.pilot_config.create_whatsapp_before_verify) {
+                  startCountdownThenNavigate(
+                    ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, (doc.location && doc.location.href) || ""),
+                    "✓ Stage 1 saved! Next: creating your WhatsApp Business account, then BM verification"
+                  );
+                } else if (profile.pilot_config.auto_navigate_stage2) {
                   startCountdownThenNavigate(
                     ENGINE.STAGE2_SECURITY_CENTER_URL,
                     "✓ Stage 1 saved! Opening Stage 2: Security Centre BM Verify"
@@ -370,15 +549,64 @@
         }
 
         // =========================================================
+        // STAGE 1.5: WHATSAPP BUSINESS ACCOUNT CREATION
+        // (after Stage 1 Business Info, before Stage 2 BM verification)
+        // =========================================================
+        if (ctx.screen_id === "whatsapp_accounts" || ctx.screen_id === "whatsapp_create_dialog") {
+          return runWhatsAppStep(ctx, modal, fullPageText, autoAdvance, overwriteExisting, profile);
+        }
+
+        // =========================================================
         // STAGE 2: SECURITY CENTRE MAIN PAGE (Screenshot 01-33-22)
         // =========================================================
         if (ctx.screen_id === "security_center_home") {
+          const vStatus = ctx.verification_status || "";
+          // Already VERIFIED in Meta -> never restart verification.
+          if (vStatus === "verified") {
+            if (mode !== "completed_stage2") {
+              mode = "completed_stage2";
+              addLog("✓ Meta shows your business is already VERIFIED — Auto-Pilot will not restart verification. BM verification is complete for this portfolio.", "ok");
+            }
+            notify();
+            return { ok: true, already_verified: true, context: ctx };
+          }
+          // Submitted and waiting for Meta's review -> wait, don't restart.
+          if (vStatus === "pending_review") {
+            mode = "paused";
+            addLog("⏳ Meta shows verification as submitted / pending review. There is nothing to fill right now — Auto-Pilot paused here (run it again later and it will recognise 'Verified' once Meta finishes).", "info");
+            notify();
+            return { ok: true, pending_review: true, context: ctx };
+          }
+          // Find (without clicking yet) which entry button Meta is offering.
+          const visibleBtns = ENGINE.findVisibleMetaButtons(doc, doc.body);
+          const hasStart = visibleBtns.some((b) => /^start\s+verification$/i.test(b.text) && !b.disabled);
+          const hasContinue = visibleBtns.some((b) => /^continue(\s+verification)?$/i.test(b.text) && !b.disabled);
+          // Partially completed ("Pending submission") or a resumed flow
+          // (Continue shown instead of Start) -> Continue opens the next step.
+          if (hasContinue && (vStatus === "pending_submission" || !hasStart)) {
+            const contRes = ENGINE.clickSafeMetaButton(doc, /^continue(\s+verification)?$/i, { scope: doc.body });
+            if (contRes.clicked) {
+              addLog(
+                vStatus === "pending_submission"
+                  ? "Stage 2: Meta shows 'Pending submission' (verification partly completed) — clicked 'Continue' to resume from the remaining step."
+                  : "Stage 2: Meta shows 'Continue' here (an earlier verification step was left incomplete) — clicked it to resume verification.",
+                "ok"
+              );
+              return { ok: true, action: "clicked_continue_verification" };
+            }
+          }
+          if (vStatus === "pending_submission") {
+            mode = "paused";
+            addLog("Meta shows 'Pending submission' but Auto-Pilot could not find a Continue button. Click 'Continue' (or the Pending submission item) in Meta once — Auto-Pilot then continues automatically from the next screen.", "warn");
+            notify();
+            return { ok: false, reason: "pending_submission_no_continue", context: ctx };
+          }
           const res = ENGINE.clickSafeMetaButton(doc, /^start\s+verification$/i, { scope: doc.body });
           if (res.clicked) {
             addLog("Stage 2: Clicked 'Start verification' under Business Verification...", "ok");
             return { ok: true, action: "clicked_start_verification" };
           }
-          addLog("Stage 2: Could not find 'Start verification' button automatically — scroll to Business Verification and click 'Start verification' in Meta.", "warn");
+          addLog("Stage 2: Could not find 'Start verification' or 'Continue' button automatically — scroll to Business Verification in Meta (its status there — Verified / Pending submission / Start verification — is what Auto-Pilot follows).", "warn");
           return { ok: false, reason: "no_start_verification_btn" };
         }
 
@@ -404,9 +632,9 @@
             addLog("Stage 2: Please select Country = 'India' in Meta dropdown.", "warn");
           }
           if (autoAdvance && dropRes.selected) {
-            await ENGINE.sleep(320);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog("→ Clicked 'Next' (Country).", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) addLog(`→ Clicked '${nx.text}' (Country).`, "info");
+            else addLog("Country is set to India, but Meta's Next button is not enabled/found yet — Auto-Pilot retries automatically. If it stays, tap 'Next' in Meta once and Auto-Pilot continues from the next screen.", "warn");
           }
           notify();
           return { ok: true };
@@ -425,9 +653,8 @@
             addLog(`Stage 2: Could not auto-select '${btLabel}' — click it in Meta.`, "warn");
           }
           if (autoAdvance && rad.selected) {
-            await ENGINE.sleep(320);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog("→ Clicked 'Next' (Business Type).", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) addLog(`→ Clicked '${nx.text}' (Business Type).`, "info");
           }
           notify();
           return { ok: true };
@@ -446,9 +673,8 @@
             addLog(`Stage 2: Please select '${choice}' in Meta.`, "warn");
           }
           if (autoAdvance && rad.selected) {
-            await ENGINE.sleep(320);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog("→ Clicked 'Next' (Registration Status).", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) addLog(`→ Clicked '${nx.text}' (Registration Status).`, "info");
           }
           notify();
           return { ok: true };
@@ -479,38 +705,43 @@
             if (profile.city_district) await ENGINE.selectAutocompleteSuggestion(doc, profile.city_district);
           }
 
-          if (fillRes.missing_in_profile.length) {
-            const missingWeb = fillRes.missing_in_profile.some((m) => m.key === "website");
+          const missingFields = fillRes.missing_in_profile || [];
+          const nonWebsiteMissing = missingFields.filter((m) => m.key !== "website");
+          if (nonWebsiteMissing.length) {
             addLog(
-              missingWeb
-                ? "⚠️ Genuine HTTPS website is missing (not printed on Udyam PDF) — cleared stale yopmail.com if present. Add your real https:// website in 'Edit Details' above so Meta doesn't reject it."
-                : `⚠️ Missing genuine details required on this screen: ${fillRes.missing_in_profile.map((m) => m.label).join(", ")}. Add genuine value in HUD before continuing.`,
+              `⚠️ Missing genuine details required on this screen: ${nonWebsiteMissing.map((m) => m.label).join(", ")}. Add genuine value in HUD before continuing.`,
               "warn"
             );
             mode = "paused";
             notify();
-            return { ok: true, missing_website: missingWeb, missing_fields: fillRes.missing_in_profile };
+            return { ok: true, missing_fields: missingFields };
           }
 
-          // Verify phone step doesn't advance with empty/missing website if Website input is visible & required
-          if (ctx.screen_id === "bm_verify_contact" && !profile.website) {
-            const hasWebInput = ENGINE.collectEditableControls(doc, modal || undefined).some((el) => {
-              const d = ENGINE.getFieldDescriptor(el, doc);
-              return /website/i.test([d.label, d.placeholder, d.ariaLabel, d.nearbyText].join(" "));
-            });
-            if (hasWebInput) {
-              addLog("⚠️ Genuine HTTPS website is missing (not printed on Udyam PDF). Enter your real https:// website in 'Edit Details' above so Meta doesn't reject it.", "warn");
-              mode = "paused";
-              notify();
-              return { ok: true, missing_website: true };
-            }
+          // The website is NOT printed on the Udyam certificate, so it is
+          // expected to be blank (any stale yopmail.com was cleared by the
+          // filler — never fabricated). Tap Next on this mobile-number step
+          // as requested; only if Meta bounces back to this same screen do
+          // we pause and ask for a genuine https:// website.
+          const blankWebsiteHere =
+            ctx.screen_id === "bm_verify_contact" &&
+            !profile.website &&
+            missingFields.some((m) => m.key === "website");
+          if (blankWebsiteHere && contactBlankWebsiteNextAttempts >= 1) {
+            mode = "paused";
+            addLog("⚠️ Meta returned to the Phone & Website screen after Next with the website blank — Meta requires a genuine HTTPS website here. Enter your real https:// website in 'Edit Details' above (never a sample/temporary domain), then resume Auto-Pilot.", "warn");
+            notify();
+            return { ok: true, missing_website: true, missing_fields: missingFields };
+          }
+          if (blankWebsiteHere) {
+            addLog("⚠️ No genuine website on your Udyam PDF (not fabricated; any stale yopmail.com was cleared). Tapping Next with the website blank — if Meta requires one, Auto-Pilot will pause and tell you.", "warn");
           }
 
           if (autoAdvance) {
-            await ENGINE.sleep(420);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog(`→ Clicked 'Next' (${ctx.title}).`, "info");
-            else addLog("Please click 'Next' in Meta to continue.", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) {
+              addLog(`→ Clicked '${nx.text}' (${ctx.title}).`, "info");
+              if (blankWebsiteHere) contactBlankWebsiteNextAttempts += 1;
+            } else addLog("Please click 'Next' in Meta to continue.", "info");
           }
           notify();
           return { ok: true };
@@ -539,9 +770,8 @@
             }
           }
           if (autoAdvance) {
-            await ENGINE.sleep(350);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog("→ Clicked 'Next' (Select Your Business).", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) addLog(`→ Clicked '${nx.text}' (Select Your Business).`, "info");
           }
           notify();
           return { ok: true };
@@ -570,9 +800,8 @@
             addLog(`Stage 2: Please select '${methodChoice}' in Meta.`, "warn");
           }
           if (autoAdvance && rad.selected) {
-            await ENGINE.sleep(320);
-            const nx = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
-            if (nx.clicked) addLog("→ Clicked 'Next' (Verification Method).", "info");
+            const nx = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modal || undefined);
+            if (nx.clicked) addLog(`→ Clicked '${nx.text}' (Verification Method).`, "info");
           }
           notify();
           return { ok: true };
@@ -698,10 +927,9 @@
           // 6) Every area shows the original PDF — click Next only (never the
           //    "Upload" file-picker bar).
           if (autoAdvance) {
-            await ENGINE.sleep(800);
-            const nxBtn = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modalScope });
+            const nxBtn = await clickAdvanceWithRetry([/^next$/i, /^continue$/i], modalScope);
             if (nxBtn.clicked) {
-              addLog("→ Clicked 'Next' after attaching the original PDF to all upload areas.", "ok");
+              addLog(`→ Clicked '${nxBtn.text}' after attaching the original PDF to all upload areas.`, "ok");
             } else {
               addLog("All upload areas show your PDF in Meta — click 'Next' there, then Auto-Pilot continues with the SMS confirmation.", "info");
             }
@@ -731,7 +959,7 @@
           }
 
           if (autoAdvance) {
-            const sendRes = ENGINE.clickSafeMetaButton(doc, /^send\s+text$/i, { scope: modal || undefined });
+            const sendRes = await clickAdvanceWithRetry([/^send\s+text$/i], modal || undefined);
             if (sendRes.clicked) {
               addLog(`✓ Clicked 'Send text' to +91 ${profile.phone_10digit}. Wait for the SMS and enter the code in the next screen!`, "ok");
             } else {
