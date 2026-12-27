@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.20");
+    assert.equal(manifest.version, "3.2.21");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.20 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.21 strictly scoped to business.facebook.com");
   }
 
 
@@ -2784,8 +2784,178 @@ async function runTests() {
     console.log("✓ Test 51 PASS: name-only switcher entries become hints (no current-name leak), ID entries stay candidates");
   }
 
+
+  // TEST 52: Save ke baad SUCCESS toast dikha ("…saved successfully") par
+  //          editor khula detect ho raha ho — success text ko error samajhkar
+  //          loop nahi banana; save CONFIRMED mankar MASTER ko aage badhana hai.
+  {
+    let saveClicked52 = false;
+    const { doc: doc52 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog52 = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        const alert52 = makeEl("div", { role: "alert", text: "Your business info has been saved successfully" });
+        const sBtn52 = makeEl("div", { role: "button", text: "Save" });
+        sBtn52.click = () => { saveClicked52 = true; };
+        dialog52.children.push(l1, i1, l2, i2, alert52, sBtn52);
+        body.children.push(dialog52); dialog52.parentElement = body;
+        body.innerText = "Edit business details Legal business name Street address Your business info has been saved successfully";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const makeRecPilot52 = (docX, stX, msgsX) =>
+      pilotMod.createAutopilotController({
+        document: docX,
+        sendBg: async (msg) => {
+          msgsX.push(msg);
+          if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: stX };
+          if (msg.type === "GET_ORIGINAL_PDF_BASE64") return fakePdfPayload;
+          return { ok: true };
+        },
+      });
+    const poll52 = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fn();
+    };
+    const st52 = makeRealUdyamState("https://ajtraders.in");
+    st52.pilot_config = { ...st52.pilot_config, auto_navigate_stage2: false, create_whatsapp_before_verify: true };
+    const msgs52 = [];
+    const pilot52 = makeRecPilot52(doc52, st52, msgs52);
+    pilot52.startPilot("running_full");
+    assert.ok(await poll52(() => saveClicked52), "MASTER must tap Save in the editor");
+    assert.ok(
+      await poll52(() => msgs52.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "Success toast must CONFIRM the save and MASTER must advance (autostart persisted)"
+    );
+    pilot52.stopPilot();
+    console.log("✓ Test 52 PASS: save success-toast confirms save even while editor still detected open — MASTER advances, no loop");
+  }
+
+  // TEST 53: Stage-1 flag reset/missing ho tab bhi info page par saved values
+  //          (business naam + Udyam number) dikh rahe hon to MASTER dobara
+  //          refill nahi karta — seedha WhatsApp advance.
+  {
+    let editClicked53 = false;
+    const { doc: doc53 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const editBtn53 = makeEl("button", {}, [makeEl("span", { text: "Edit" })]);
+        editBtn53.click = () => { editClicked53 = true; };
+        const wrap53 = makeEl("div", {}, [
+          makeEl("div", { text: "Business details" }),
+          makeEl("div", { text: "Legal business name A J TRADERS" }),
+          makeEl("div", { text: "Tax ID UDYAM-UP-50-0250812" }),
+          editBtn53,
+        ]);
+        body.children.push(wrap53); wrap53.parentElement = body;
+        body.innerText = "Business portfolio info Business details Legal business name A J TRADERS Tax ID UDYAM-UP-50-0250812 Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=123"
+    );
+    const makeRecPilot53 = (docX, stX, msgsX) =>
+      pilotMod.createAutopilotController({
+        document: docX,
+        sendBg: async (msg) => {
+          msgsX.push(msg);
+          if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: stX };
+          if (msg.type === "GET_ORIGINAL_PDF_BASE64") return fakePdfPayload;
+          return { ok: true };
+        },
+      });
+    const poll53 = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fn();
+    };
+    const st53 = makeRealUdyamState("https://ajtraders.in");
+    st53.workflow_progress = { stage1_business_info_saved: false };
+    const msgs53 = [];
+    const pilot53 = makeRecPilot53(doc53, st53, msgs53);
+    pilot53.startPilot("running_full");
+    assert.ok(
+      await poll53(() => msgs53.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "Page-shows-saved Stage 1 + MASTER must persist autostart towards WhatsApp without refill"
+    );
+    assert.equal(editClicked53, false, "Saved values already on page: editor must NOT be reopened for another refill cycle");
+    pilot53.stopPilot();
+    console.log("✓ Test 53 PASS: no flag but page already shows saved name+Udyam — MASTER skips refill and advances");
+  }
+
+  // TEST 54: Junk portfolio naam ("Business portfolio info Permanently delete
+  //          business <Name>") — detection usi junk ko naam NA banaye, aur
+  //          expected-name junk ho to wrong-portfolio guard false-pause na kare.
+  {
+    const { doc: doc54 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const head54 = makeEl("div", {});
+        const dialog54 = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        const sBtn54 = makeEl("div", { role: "button", text: "Save" });
+        dialog54.children.push(l1, i1, l2, i2, sBtn54);
+        body.children.push(head54, dialog54);
+        head54.parentElement = body; dialog54.parentElement = body;
+        body.innerText = "Business portfolio info\nPermanently delete business A J TRADERS\nA J TRADERS\nBusiness portfolio ID: 1111111111111\nEdit business details Legal business name Street address";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const detected54 = engine.detectActivePortfolioName(doc54);
+    assert.equal(detected54, "A J TRADERS", `Junk page text se asal naam nikalna chahiye (got '${detected54}')`);
+    const st54 = makeRealUdyamState("https://ajtraders.in");
+    st54.pilot_config = { ...st54.pilot_config, expected_portfolio_name: "Business portfolio info Permanently delete business A J TRADERS" };
+    const pilot54 = makePilot(doc54, st54);
+    const r54 = await pilot54.executeSingleStepNow();
+    const logs54 = pilot54.getSnapshot().logs.map((l) => l.text).join(" | ");
+    assert.ok(!logs54.includes("Wrong Business Portfolio"), `Junk expected name must NOT false-pause (logs: ${logs54.slice(0, 200)})`);
+    assert.ok(r54 && r54.ok !== false, "Fill must proceed past the junk-name guard");
+    console.log("✓ Test 54 PASS: junk portfolio name cleaned at detection; junk expected name ignored by the guard (no false pause)");
+  }
+
+  // TEST 55: Fill-cycle hard cap — Save button hi na mile to bhi MASTER
+  //          infinite refill loop nahi karta; 3 cycles ke baad honest pause.
+  {
+    const { doc: doc55 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog55 = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        dialog55.children.push(l1, i1, l2, i2);
+        body.children.push(dialog55); dialog55.parentElement = body;
+        body.innerText = "Edit business details Legal business name Street address";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot55 = makePilot(doc55, state);
+    let r55 = null;
+    for (let k55 = 0; k55 < 4; k55++) {
+      r55 = await pilot55.executeSingleStepNow();
+    }
+    const snap55 = pilot55.getSnapshot();
+    const logs55 = snap55.logs.map((l) => l.text).join(" | ");
+    assert.equal(r55 && r55.ok, false, "4th fill cycle must be refused by the loop guard");
+    assert.equal(r55 && r55.reason, "stage1_loop_guard");
+    assert.equal(snap55.mode, "paused", "Loop guard must pause honestly instead of looping forever");
+    assert.ok(logs55.includes("loop rok diya"), `Guard message must explain the pause (logs: ${logs55.slice(0, 200)})`);
+    console.log("✓ Test 55 PASS: fill-cycle cap — no infinite Stage-1 refill loop; honest pause after 3 cycles");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 51 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 55 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

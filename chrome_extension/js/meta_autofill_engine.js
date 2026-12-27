@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.20).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.21).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -602,9 +602,31 @@
    */
   function detectActivePortfolioName(doc) {
     if (!doc || !doc.body) return "";
+    const clean = (raw) => {
+      let n = normalizeText(raw || "");
+      // Page-text junk ka tail asal naam hota hai: "…Permanently delete
+      // business Manu Agency" → "Manu Agency"; heading prefix bhi hatao.
+      n = n.replace(/^.*\bdelete\s+business\s+/i, "");
+      n = n.replace(/^(business\s+portfolio\s+info|business\s+details|settings)\s+/i, "");
+      n = normalizeText(n);
+      if (!n || n.length > 60 || /permanently\s+delete|\bdelete\s+business\b|portfolio\s+info/i.test(n)) return "";
+      return n;
+    };
+    try {
+      const lines = String(doc.body.innerText || "").split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      const idx = lines.findIndex((l) => /business\s+portfolio\s+id\s*:/i.test(l));
+      if (idx > 0) {
+        const c = clean(lines[idx - 1]);
+        if (c) return c;
+      }
+    } catch (_e) {}
     const text = normalizeText(doc.body.innerText || "");
     const m = text.match(/([A-Z0-9 &.,'-]{2,80})\s+Business\s+portfolio\s+ID\s*:/i);
-    if (m && m[1]) return normalizeText(m[1]);
+    if (m && m[1]) {
+      const c2 = clean(m[1]);
+      if (c2) return c2;
+      return clean(String(m[1]).split(/\s+/).slice(-4).join(" "));
+    }
     return "";
   }
 
@@ -632,6 +654,9 @@
       const id = String(idRaw || "").replace(/\D/g, "");
       if (!id || id.length < 5 || id.length > 25) return;
       let name = normalizeText(rawName || "");
+      name = name.replace(/^.*\bdelete\s+business\s+/i, "");
+      name = name.replace(/^(business\s+portfolio\s+info\s+)+/i, "");
+      if (/permanently\s+delete/i.test(name)) name = "";
       if (id) name = normalizeText(name.split(id).join(" "));
       name = normalizeText(name.replace(/business\s+portfolio\s+id\s*:?/gi, " ").replace(/\bID\s*[:#]?\s*\d{5,}\b/gi, " "));
       const firstSeg = name.split(/[|·•]/).map((s) => s.trim()).filter(Boolean)[0] || name;

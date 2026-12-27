@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.20).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.21).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -28,7 +28,18 @@
   function createAutopilotController(options) {
     const opts = options || {};
     const doc = opts.document;
-    const sendBg = opts.sendBg || (async () => ({ ok: false }));
+    const rawSendBg = opts.sendBg || (async () => ({ ok: false }));
+    // Timeout guard: background service worker atak jaye (mobile par aksar
+    // hota hai) to awaited calls hamesha ke liye hang na hon — ek hang tick
+    // ko jam kar deta hai aur MASTER "ruk gaya" lagta hai. 6s me null →
+    // caller aage badhta hai (state agle tick par refresh ho jayega).
+    const sendBg = (msg) =>
+      Promise.race([
+        Promise.resolve()
+          .then(() => rawSendBg(msg))
+          .catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
+      ]);
     const onUpdate = opts.onUpdate || (() => {});
 
     let mode = "idle"; // idle | running_full | running_stage1 | running_stage2 | paused_for_manual | paused | awaiting_submit_approval | completed_stage1 | completed_stage2
@@ -48,6 +59,7 @@
     let contactBlankWebsiteNextAttempts = 0;
     let stage1EditAttempts = 0;
     let stage1SaveFailures = 0;
+    let stage1FillCycles = 0;
     let advancePending = false;
     let advancePendingAt = 0;
     let whatsappCreationStarted = false;
@@ -191,6 +203,7 @@
       contactBlankWebsiteNextAttempts = 0;
       stage1EditAttempts = 0;
       stage1SaveFailures = 0;
+      stage1FillCycles = 0;
       whatsappCreationStarted = false;
       whatsappFinishClicked = false;
       whatsappStageDone = false;
@@ -715,8 +728,10 @@
         if (ctx.screen_id === "business_info_page") {
           const activePortfolio = ENGINE.detectActivePortfolioName(doc);
           portfolioWarning = "";
-          if (profile.pilot_config.expected_portfolio_name && activePortfolio) {
-            if (activePortfolio.toLowerCase() !== profile.pilot_config.expected_portfolio_name.toLowerCase()) {
+          const expectedPfName = profile.pilot_config.expected_portfolio_name || "";
+          const expectedPfJunk = /delete|portfolio\s+info/i.test(expectedPfName) || expectedPfName.length > 60;
+          if (expectedPfName && !expectedPfJunk && activePortfolio) {
+            if (activePortfolio.toLowerCase() !== expectedPfName.toLowerCase()) {
               portfolioWarning = `Wrong Business Portfolio selected! Meta shows '${activePortfolio}', expected '${profile.pilot_config.expected_portfolio_name}'. Select the right portfolio in Meta first.`;
               mode = "paused";
               addLog(portfolioWarning, "err");
@@ -751,7 +766,18 @@
           const stage1AlreadySaved = Boolean(
             currentState && currentState.workflow_progress && currentState.workflow_progress.stage1_business_info_saved
           );
-          if (!editorOpen && stage1AlreadySaved && mode === "running_full") {
+          // Flag reset/missing ho tab bhi: info page par saved values (business
+          // naam + Udyam number) dikh rahe hon to dobara refill time waste hai.
+          const pageShowsSavedInfo = (() => {
+            try {
+              if (editorOpen) return false;
+              const t = ENGINE.normalizeText(fullPageText || "").toLowerCase();
+              const bn = ENGINE.normalizeText(profile.business_name || "").toLowerCase();
+              const un = ENGINE.normalizeText(profile.udyam_registration_number || "").toLowerCase();
+              return Boolean(bn && un && t.includes(bn) && t.includes(un));
+            } catch (_e) { return false; }
+          })();
+          if (!editorOpen && (stage1AlreadySaved || pageShowsSavedInfo) && mode === "running_full") {
             addLog("✓ Stage 1 (Business Info) pehle se saved hai — dobara fill nahi karenge, seedha WhatsApp account step par badhte hain.", "ok");
             startCountdownThenNavigate(
               ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, (doc.location && doc.location.href) || ""),
@@ -871,6 +897,17 @@
             }
           }
 
+          // Loop guard: ek hi run me Stage-1 fill cycles 3 se zyada hon to
+          // honest pause — kabhi infinite refill nahi (user report: MASTER
+          // "ruk ja raha / bahut time le raha" isi loop se lagta tha).
+          stage1FillCycles += 1;
+          if (stage1FillCycles > 3) {
+            mode = "paused";
+            addLog("⚠️ Stage 1 fill 3 baar try kiya par aage nahi badh paya — loop rok diya hai taaki time waste na ho. Meta ke editor me jo field error dikhe use sahi karke 'Fill Business Information' dabayein, Auto-Pilot wahi se aage badhega.", "err");
+            notify();
+            return { ok: false, reason: "stage1_loop_guard" };
+          }
+
           // Fill & overwrite + VERIFY + RETRY: slow net par inputs der se
           // render hote hain / React value revert kar deta hai. Har pass ke
           // baad values wapas padhkar compare — mismatch ho to scope
@@ -926,14 +963,41 @@
             let saveRes = { clicked: false };
             let saveConfirmed = false;
             let saveHadError = false;
+            const visibleAlertText = () => {
+              try {
+                const pools = [];
+                if (fillScope && typeof fillScope.querySelectorAll === "function") {
+                  pools.push(...Array.from(fillScope.querySelectorAll('[role="alert"], [role="status"]')));
+                }
+                if (doc && doc.body && typeof doc.body.querySelectorAll === "function") {
+                  pools.push(...Array.from(doc.body.querySelectorAll('[role="alert"]')));
+                }
+                for (const el of pools) {
+                  if (!ENGINE.isElementVisible(el)) continue;
+                  const tt = ENGINE.normalizeText(el.innerText || el.textContent || "");
+                  if (tt) return tt;
+                }
+              } catch (_e) {}
+              return "";
+            };
             for (let sTry = 1; sTry <= 2 && !saveConfirmed; sTry++) {
               saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], fillScope);
               if (!saveRes.clicked) break;
               addLog(`✓ Stage 1: 'Save' tap kiya (attempt ${sTry}) — verify kar rahe hain ki save hua...`, "info");
               await ENGINE.sleep(800);
               for (let w = 0; w < 12 && !saveConfirmed; w++) {
-                if (!ENGINE.isBusinessDetailsEditorOpen(doc)) saveConfirmed = true;
-                else await ENGINE.sleep(300);
+                if (!ENGINE.isBusinessDetailsEditorOpen(doc)) {
+                  saveConfirmed = true;
+                } else {
+                  // Success toast ("…saved") dikha to editor-khula detection ke
+                  // bawajood CONFIRMED mano — success text ko error samajhna
+                  // hi loop ki jad tha.
+                  try {
+                    const at = visibleAlertText();
+                    if (at && /saved|successfully|updated/i.test(at) && !/error|failed|invalid/i.test(at)) saveConfirmed = true;
+                  } catch (_e) {}
+                  if (!saveConfirmed) await ENGINE.sleep(300);
+                }
               }
               if (!saveConfirmed && sTry === 2) {
                 try {
@@ -942,21 +1006,22 @@
                   // aria-invalid flag aksar stale Meta state hota hai (verify
                   // pass values pehle hi match kar chuka hai) — use error
                   // mat mano, saved mankar aage badho.
-                  const alertEl =
-                    fillScope && typeof fillScope.querySelector === "function"
-                      ? fillScope.querySelector('[role="alert"]')
-                      : null;
-                  if (
-                    alertEl &&
-                    ENGINE.isElementVisible(alertEl) &&
-                    ENGINE.normalizeText(alertEl.innerText || alertEl.textContent || "").length > 0
-                  ) {
+                  const atNow = visibleAlertText();
+                  if (atNow && /error|invalid|required|failed|please\s+(enter|select|correct)|correct\s+the/i.test(atNow)) {
                     saveHadError = true;
                   } else if (fillScope && typeof fillScope.querySelectorAll === "function") {
                     const invalids = Array.from(fillScope.querySelectorAll('[aria-invalid="true"]')).filter((el) =>
                       ENGINE.isElementVisible(el)
                     );
-                    saveHadError = invalids.some((el) => !ENGINE.normalizeText(el.value || el.textContent || ""));
+                    saveHadError = invalids.some((el) => {
+                      if (ENGINE.normalizeText(el.value || el.textContent || "")) return false;
+                      let lab = "";
+                      try {
+                        const desc = ENGINE.getFieldDescriptor ? ENGINE.getFieldDescriptor(el, doc) : null;
+                        lab = String((desc && desc.label) || el.getAttribute?.("aria-label") || "");
+                      } catch (_e) {}
+                      return !/optional|line\s*2/i.test(lab);
+                    });
                   }
                 } catch (_e) {}
                 if (!saveHadError) {
@@ -969,6 +1034,7 @@
               addLog("✓ Stage 1: Save verified — Business Info saved!", "ok");
               await sendBg({ type: "MARK_STAGE1_SAVED" });
               stage1SaveFailures = 0;
+              stage1FillCycles = 0;
               await ENGINE.sleep(400);
               if (mode === "running_stage1") {
                 mode = "completed_stage1";

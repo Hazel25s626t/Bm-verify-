@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.20).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.21).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -11,6 +11,16 @@
 
 (function () {
   "use strict";
+
+  // Panel par version dikhao taaki screenshot se turant pata chale kaunsa
+  // version install hai (purani reports me yahi sabse bada confusion tha).
+  const EXT_VERSION = (() => {
+    try {
+      return (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "";
+    } catch (_e) {
+      return "";
+    }
+  })();
 
   const ENGINE = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutofillEngine) || null;
   const PILOT_MOD = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutopilotEngine) || null;
@@ -327,7 +337,7 @@
         <div class="mini-card">
           <button class="launcher" id="hud-expand" type="button" title="Tap = panel kholo · Drag = panel kahin bhi le jao · Double-click = default jagah">
             <span class="dot"></span>
-            <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
+            <span>⚡ BM Verify Pilot · ${escHtml(st.label)}${EXT_VERSION ? ` · v${EXT_VERSION}` : ""}</span>
             <span class="mini-grip">⠿</span>
           </button>
           <div class="mini-chips">
@@ -388,7 +398,12 @@
     try {
       if (activePortfolio && activePortfolio.id) {
         const curBid = new URL(location.href).searchParams.get("business_id") || "";
-        const tName = escHtml(activePortfolio.name || activePortfolio.id);
+        const rawTName = String(activePortfolio.name || "");
+        const tName = escHtml(
+          /delete|portfolio\s+info/i.test(rawTName) || rawTName.length > 60
+            ? `BM ID ${activePortfolio.id}`
+            : rawTName || String(activePortfolio.id)
+        );
         targetPortfolioHtml =
           curBid && curBid !== String(activePortfolio.id)
             ? `<div class="target-pf-warn">⚠️ Target portfolio: <strong>${tName}</strong> — ye page dusre portfolio ka hai. Fill/Verify dabane par sahi portfolio ka page khulega.</div>`
@@ -766,7 +781,7 @@
             <span class="brand-ico">⚡</span>
             <div>
               <div class="brand-name">BM Verify Auto-Pilot</div>
-              <div class="brand-sub">Udyam PDF → Business Info → BM Verify</div>
+              <div class="brand-sub">Udyam PDF → Business Info → BM Verify${EXT_VERSION ? ` · v${EXT_VERSION}` : ""}</div>
             </div>
           </div>
           <div class="hdr-actions">
