@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.4");
+    assert.equal(manifest.version, "3.2.5");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.4 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.5 strictly scoped to business.facebook.com");
   }
 
 
@@ -1074,8 +1074,287 @@ async function runTests() {
     console.log("✓ Test 20 PASS: Full run goes Stage 1 (Business Info) -> WhatsApp creation -> (then) Stage 2 BM verification");
   }
 
+
+  // TEST 21: WhatsApp wizard EXACT screenshot flow — "+ Add" -> "Create a new WhatsApp account"
+  //          -> Details (display name = business, Category already Professional Services) -> Next
+  //          -> "Use a display name only" -> Continue -> Messaging account -> Finish -> done
+  {
+    let bodyRef = null, mkEl = null;
+    let addClicked = false, createNewClicked = false, linkClicked = false;
+    let dnEl = null, detailsNextClicked = false;
+    let dispOnlyClicked = false, addNumberClicked = false, continueClicked = false, backClicked1 = false;
+    let anEl = null, finishClicked = false, setUpLaterClicked = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        bodyRef = body;
+        mkEl = makeEl;
+        const addBtn = makeEl("div", { role: "button", text: "+ Add" });
+        addBtn.click = () => { addClicked = true; };
+        body.children.push(addBtn);
+        body.innerText = "WhatsApp accounts +1 555-626-0855 Test Number Search by phone number";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const pilot = makePilot(doc, state);
+
+    // Step 1: accounts list -> tap "+ Add"
+    await pilot.executeSingleStepNow();
+    assert.equal(addClicked, true, "Must tap the '+ Add' button on WhatsApp accounts page");
+
+    // Step 2: "Choose an account setup option" -> Create a new (never Link)
+    const setScreen = (dlgChildren, dlgText, bodyText) => {
+      const dlg = mkEl("div", { role: "dialog", text: dlgText }, dlgChildren);
+      bodyRef.children = [dlg];
+      dlg.parentElement = bodyRef;
+      bodyRef.innerText = bodyText;
+      bodyRef.textContent = bodyText;
+      return dlg;
+    };
+    const mk = (tag, attrs, children) => mkEl(tag, attrs, children);
+
+    // -- Chooser screen --
+    {
+      const titleSpan = mk("span", { text: "Create a new WhatsApp account" });
+      titleSpan.click = () => { createNewClicked = true; };
+      const subSpan = mk("span", { text: "Create an account to connect to the WhatsApp Business Platform" });
+      const rowCreate = mk("div", {}, [titleSpan, subSpan]);
+      const linkTitle = mk("span", { text: "Link a WhatsApp Business account" });
+      linkTitle.click = () => { linkClicked = true; };
+      const rowLink = mk("div", {}, [linkTitle, mk("span", { text: "Use an account to manage your WhatsApp Business app" })]);
+      setScreen([rowCreate, rowLink], "Choose an account setup option", "WhatsApp accounts Choose an account setup option Create a new WhatsApp account Link a WhatsApp Business account");
+    }
+    await pilot.executeSingleStepNow();
+    assert.equal(createNewClicked, true, "Must tap 'Create a new WhatsApp account' row");
+    assert.equal(linkClicked, false, "Must NEVER tap 'Link a WhatsApp Business account'");
+
+    // -- Details screen --
+    {
+      const l1 = mk("label", { for: "dn", text: "WhatsApp Business display name" });
+      dnEl = mk("input", { id: "dn", value: "PAINT & PINOT LTD" });
+      const catTrig = mk("div", { role: "combobox", "aria-label": "Category", text: "Professional Services" });
+      const tzTrig = mk("div", { role: "combobox", "aria-label": "Time zone", text: "(GMT+05:30) Asia/Kolkata" });
+      const nextBtn = mk("div", { role: "button", text: "Next" });
+      nextBtn.click = () => { detailsNextClicked = true; };
+      setScreen([l1, dnEl, catTrig, tzTrig, nextBtn], "Create your WhatsApp profile Details Phone number Phone verification Messaging account",
+        "Create your WhatsApp profile WhatsApp Business display name Category Professional Services Time zone (GMT+05:30) Asia/Kolkata Next");
+    }
+    await pilot.executeSingleStepNow();
+    assert.equal(dnEl.value, "A J TRADERS", "WhatsApp Business display name must be overwritten with the Udyam business name");
+    assert.ok(pilot.getSnapshot().logs.map((l) => l.text).join(" | ").includes("Category = Professional Services"), "Category already Professional Services must be recognised");
+    assert.equal(detailsNextClicked, true, "Must tap Next on the Details step");
+
+    // -- Choose the number: display name only --
+    {
+      const dispOnly = mk("div", { role: "radio", "aria-label": "Use a display name only", text: "Use a display name only Send messages on WhatsApp where people only see a display name in the chat." });
+      dispOnly.click = () => { dispOnlyClicked = true; dispOnly._attrs["aria-checked"] = "true"; };
+      const addNum = mk("div", { role: "radio", "aria-label": "Add a new number", text: "Add a new number Verification is required." });
+      addNum.click = () => { addNumberClicked = true; };
+      const backBtn = mk("div", { role: "button", text: "Back" });
+      backBtn.click = () => { backClicked1 = true; };
+      const contBtn = mk("div", { role: "button", text: "Continue" });
+      contBtn.click = () => { continueClicked = true; };
+      setScreen([dispOnly, addNum, backBtn, contBtn], "Choose the number you would like to use",
+        "Details Phone number Choose the number you would like to use Use a display name only Add a new number Verification is required. Back Continue");
+    }
+    await pilot.executeSingleStepNow();
+    assert.equal(dispOnlyClicked, true, "Must select 'Use a display name only'");
+    assert.equal(addNumberClicked, false, "Must NOT select 'Add a new number' (display-name-only path)");
+    assert.equal(continueClicked, true, "Must tap Continue after choosing display name only");
+    assert.equal(backClicked1, false, "Must not tap Back");
+
+    // -- Messaging account: account name + Finish --
+    {
+      const l1 = mk("label", { for: "an", text: "Account name" });
+      anEl = mk("input", { id: "an", value: "PAINT & PINOT LTD" });
+      const tzTrig = mk("div", { role: "combobox", "aria-label": "Time zone", text: "(GMT+05:30) Asia/Kolkata" });
+      const laterBtn = mk("div", { role: "button", text: "Set up later" });
+      laterBtn.click = () => { setUpLaterClicked = true; };
+      const backBtn = mk("div", { role: "button", text: "Back" });
+      const finBtn = mk("div", { role: "button", text: "Finish" });
+      finBtn.click = () => { finishClicked = true; };
+      setScreen([l1, anEl, tzTrig, laterBtn, backBtn, finBtn], "Create a new Messaging account Account name Time zone",
+        "Details Phone number Messaging account Create a new Messaging account Account name PAINT & PINOT LTD Time zone Set up later Back Finish");
+    }
+    await pilot.executeSingleStepNow();
+    assert.equal(anEl.value, "A J TRADERS", "Messaging Account name must be the Udyam business name");
+    assert.equal(finishClicked, true, "Must tap Finish to create the WhatsApp account");
+    assert.equal(setUpLaterClicked, false, "Must not tap 'Set up later'");
+
+    // -- Back on the accounts list (display-name-only account, no phone shown) -> stage completes --
+    bodyRef.children = [];
+    bodyRef.innerText = "WhatsApp accounts A J TRADERS Display name only";
+    bodyRef.textContent = bodyRef.innerText;
+    const rDone = await pilot.executeSingleStepNow();
+    assert.equal(rDone.whatsapp_done, true, "Must complete the WhatsApp stage after Finish (even with no phone number listed)");
+    console.log("✓ Test 21 PASS: WhatsApp wizard screenshot flow — '+ Add' → Create new → Details (name + Professional Services) → Display name only → Finish → done");
+  }
+
+  // TEST 22: Stage 1 editor auto-open — icon-only Edit button on a long Business details card
+  //          (old ancestor-text-length scoring failed here; heading-anchored finder must click the RIGHT Edit)
+  {
+    let portfolioEditClicked = false, bizEditClicked = false, saveClicked = false;
+    let bizNameInput = null, streetInput = null;
+    const { doc, body: body22 } = (() => {
+      let savedBody = null;
+      const res = createFakeDOM(
+        ({ makeEl, body }) => {
+          savedBody = body;
+          const header = makeEl("div", { text: "Settings" });
+          const searchInp = makeEl("input", { id: "settings-search", value: "" });
+          header.children.push(searchInp); searchInp.parentElement = header;
+          const portCard = makeEl("div", { text: "Business portfolio" });
+          const portSummary = makeEl("div", { text: "Business portfolio info Shubham Ltd Business portfolio ID: 4100204523607478 Primary Page: None" });
+          const portEdit = makeEl("button", { "aria-label": "Edit portfolio name", text: "Edit" });
+          portEdit.click = () => { portfolioEditClicked = true; };
+          portCard.children.push(portSummary, portEdit); portSummary.parentElement = portCard; portEdit.parentElement = portCard;
+          const bizCard = makeEl("div", {});
+          const heading = makeEl("span", { text: "Business details" });
+          const longSummaryText = "Legal name of business RAMVIR TRADERS Address WARDS INDIA Country India Business phone +91 Website https://example.com Tax ID UDYAM-BR-38-0078223 " + "Office notes line with genuine address words and contact details. ".repeat(30);
+          const summary = makeEl("div", { text: longSummaryText });
+          const svgIcon = makeEl("svg", {});
+          const bizEdit = makeEl("button", { "aria-label": "Edit business details" }, [svgIcon]);
+          bizEdit.click = () => { bizEditClicked = true; };
+          bizCard.children.push(heading, summary, bizEdit);
+          heading.parentElement = bizCard; summary.parentElement = bizCard; bizEdit.parentElement = bizCard;
+          body.children.push(header, portCard, bizCard);
+          header.parentElement = body; portCard.parentElement = body; bizCard.parentElement = body;
+          body.innerText = "Settings Business portfolio info Business details Legal name of business Address Country Business phone Website";
+          body.textContent = body.innerText;
+          // Keep builders for phase 2 via closure stash on body
+          body._mk22 = makeEl;
+        },
+        "https://business.facebook.com/latest/settings/business_info"
+      );
+      return { doc: res.doc, body: savedBody };
+    })();
+    const pilot = makePilot(doc, state);
+    const r1 = await pilot.executeSingleStepNow();
+    assert.equal(r1.action, "clicked_business_info_edit", "Must auto-open the Business details editor (heading-anchored Edit)");
+    assert.equal(bizEditClicked, true, "Must click the Business details Edit (icon) button");
+    assert.equal(portfolioEditClicked, false, "Must NEVER click the Portfolio name Edit button");
+
+    // Phase 2: editor dialog now open -> fills + saves automatically
+    {
+      const makeEl = body22._mk22;
+      const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+      const l1 = makeEl("label", { for: "bi1", text: "Legal business name" });
+      bizNameInput = makeEl("input", { id: "bi1", value: "OLD WRONG NAME" });
+      const l2 = makeEl("label", { for: "bi2", text: "Street address" });
+      streetInput = makeEl("input", { id: "bi2", value: "" });
+      const sBtn = makeEl("div", { role: "button", text: "Save" });
+      sBtn.click = () => { saveClicked = true; };
+      dialog.children.push(l1, bizNameInput, l2, streetInput, sBtn);
+      [l1, bizNameInput, l2, streetInput, sBtn].forEach((c) => { c.parentElement = dialog; });
+      body22.children.push(dialog); dialog.parentElement = body22;
+      body22.innerText = "Edit business details Legal business name Street address Save";
+      body22.textContent = body22.innerText;
+    }
+    await pilot.executeSingleStepNow();
+    assert.equal(bizNameInput.value, "A J TRADERS", "After auto-opening, editor must fill Legal business name");
+    assert.equal(streetInput.value, "MISHRPUR CHAURAHA, RAJU GUPTA MARKET, MISHRPUR, BAKSHI KA TALAB, KURSI ROAD", "After auto-opening, editor must fill Street address");
+    assert.equal(saveClicked, true, "After auto-opening, editor must Save automatically");
+    console.log("✓ Test 22 PASS: Business Info editor auto-opens via heading-anchored icon Edit, then fills & saves (no manual tap needed)");
+  }
+
+  // TEST 23: BM Verify Country is a SELECTION list — scroll the list and tap the India row (no typing)
+  {
+    let indiaClicked = false, nextClicked = false, optAttached = false;
+    let triggerEl = null, searchEl = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select a country Let us know the location of the organization you're verifying." });
+        const lbl = makeEl("div", { text: "Country" });
+        triggerEl = makeEl("div", { role: "combobox", "aria-label": "Country", text: "Select a country" });
+        const menuBox = makeEl("div", {});
+        searchEl = makeEl("input", { placeholder: "Search countries", value: "" });
+        const listDiv = makeEl("div", {});
+        const optA = makeEl("div", { role: "radio", text: "Afghanistan" });
+        const optIndia = makeEl("div", { role: "radio", text: "India" });
+        optIndia.click = () => { indiaClicked = true; triggerEl.innerText = "India"; triggerEl.textContent = "India"; };
+        listDiv.children.push(optA); optA.parentElement = listDiv;
+        menuBox.children.push(searchEl, listDiv);
+        searchEl.parentElement = menuBox; listDiv.parentElement = menuBox;
+        // Virtualised scrollable list: India row only enters the DOM after scrolling down
+        let st = 0;
+        Object.defineProperty(menuBox, "scrollHeight", { value: 2400, configurable: true });
+        Object.defineProperty(menuBox, "clientHeight", { value: 300, configurable: true });
+        Object.defineProperty(menuBox, "scrollTop", {
+          configurable: true,
+          get() { return st; },
+          set(v) {
+            st = v;
+            if (v >= 600 && !optAttached) {
+              optAttached = true;
+              optIndia.parentElement = listDiv;
+              listDiv.children.push(optIndia);
+            }
+          },
+        });
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        dlg.children.push(lbl, triggerEl, menuBox, nextBtn);
+        [lbl, triggerEl, menuBox, nextBtn].forEach((c) => { c.parentElement = dlg; });
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "Select a country Let us know the location of the organization you're verifying. Country Afghanistan Next";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(indiaClicked, true, "Must scroll the Country list and tap the India row (selection method)");
+    assert.equal(nextClicked, true, "Must tap Next after selecting India from the list");
+    assert.equal(searchEl.value, "", "Must NOT type into the country search/field (selection method only)");
+
+    // Already-selected with floating label "Country India" -> Next without reopening the list
+    triggerEl.innerText = "Country India"; triggerEl.textContent = "Country India";
+    const clicksAfterFirst = triggerEl.clickCount;
+    await pilot.executeSingleStepNow();
+    assert.equal(triggerEl.clickCount, clicksAfterFirst, "Must not reopen the Country list when India is already showing");
+    console.log("✓ Test 23 PASS: Country selected by scrolling the list and tapping India row; already-India recognised without reopening");
+  }
+
+  // TEST 24: Stage 1 editor Country dropdown — tap India row from the selection list, then Save
+  {
+    let indiaClicked = false, usaClicked = false, saveClicked = false;
+    let trigEl = null, legalEl = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address Country" });
+        const l1 = makeEl("label", { for: "ci1", text: "Legal business name" });
+        legalEl = makeEl("input", { id: "ci1", value: "OLD NAME" });
+        const l2 = makeEl("label", { for: "ci2", text: "Street address" });
+        const stEl = makeEl("input", { id: "ci2", value: "" });
+        const clbl = makeEl("div", { text: "Country" });
+        trigEl = makeEl("div", { role: "combobox", "aria-label": "Country", text: "Select a country" });
+        const menu = makeEl("div", { role: "listbox" });
+        const optIndia = makeEl("div", { role: "option", text: "India" });
+        optIndia.click = () => { indiaClicked = true; trigEl.innerText = "India"; trigEl.textContent = "India"; };
+        const optUsa = makeEl("div", { role: "option", text: "United States" });
+        optUsa.click = () => { usaClicked = true; };
+        menu.children.push(optIndia, optUsa); optIndia.parentElement = menu; optUsa.parentElement = menu;
+        const sBtn = makeEl("div", { role: "button", text: "Save" });
+        sBtn.click = () => { saveClicked = true; };
+        dlg.children.push(l1, legalEl, l2, stEl, clbl, trigEl, menu, sBtn);
+        [l1, legalEl, l2, stEl, clbl, trigEl, menu, sBtn].forEach((c) => { c.parentElement = dlg; });
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "Edit business details Legal business name Street address Country India United States Save";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(indiaClicked, true, "Stage 1 editor must tap the India row in the Country selection list");
+    assert.equal(usaClicked, false, "Must not select any other country");
+    assert.equal(legalEl.value, "A J TRADERS", "Stage 1 editor must still fill the business name");
+    assert.equal(saveClicked, true, "Stage 1 editor must Save after country selection");
+    console.log("✓ Test 24 PASS: Stage 1 editor Country selected from the list (India row tapped), then saved");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 20 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 24 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

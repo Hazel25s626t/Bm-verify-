@@ -1,4 +1,4 @@
-# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.4 PRO — Chrome/Brave Extension + Local Web UI + CLI)
+# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.5 PRO — Chrome/Brave Extension + Local Web UI + CLI)
 
 A **100% local-first** automation toolkit engineered to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, allow instant manual add/edit of genuine details, and run a **visible 2-stage Auto-Pilot** on Meta Business Suite (`https://business.facebook.com/*`):
 
@@ -21,7 +21,14 @@ These Meta choices are **permanent defaults** — everything else is filled from
 | Upload documents → Verify legal business name | **UDYAM Registration Certificate (MSME)** + your original unmodified `.pdf` |
 
 
-### v3.2.4 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
+### v3.2.5 — Business Info editor auto-open, Country selection-list method, WhatsApp wizard matched to real screens
+
+- **Stage 1 editor now auto-opens** (previously the user had to tap Edit manually): editor detection is scoped to the actual dialog/drawer container with >=2 inputs (the old page-wide heuristic misfired on the closed Settings page), and the Edit button is found **heading-anchored** — nearest Edit-like button (text *or icon-only pencil*) inside the "Business details" card, never the Portfolio edit. The old ancestor-text-length scoring failed on real cards (>1500 chars of summary text).
+- **Country is a selection list, tapped — never typed** (user-confirmed from the Edit-business-details screenshot): if Country is not already India, the dropdown is opened and the **India radio row is tapped**, scrolling the list when the row is virtualised out of the DOM. Already-India is recognised without opening the list — including floating-label triggers reading "Country India". Applied in both the BM Verify country step and the Stage 1 editor Country dropdown. Option rows with radio roles are now recognised and tapped as whole rows.
+- **WhatsApp wizard matched to the real screenshots:** list page **"+ Add"** → "Choose an account setup option" → tap **"Create a new WhatsApp account"** row (never "Link...") → Details (**WhatsApp Business display name** = business name, **Category = Professional Services** recognised even when pre-selected) → Next → **"Use a display name only"** → Continue → Messaging account (**Account name** = business name) → **Finish** (success screens confirmed with Done/Continue). An already-listed account with the same display name is detected on the list page so no duplicate is created.
+- Tests: DOM suite extended to **24** (WhatsApp wizard screenshot flow, editor auto-open with icon Edit on a long card, Country scroll-and-select without typing, Stage 1 Country selection).
+
+### v3.2.5 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
 
 - **Security Centre now recognises every state Meta shows** (previously it only looked for "Start verification" and stopped otherwise):
   - **Already verified** → logs success and completes; verification is *not* restarted.
@@ -33,15 +40,15 @@ These Meta choices are **permanent defaults** — everything else is filled from
 - **Contact step:** a blank website (not printed on the Udyam PDF; stale yopmail.com is still cleared, never fabricated) now **taps Next once** instead of pausing; it pauses honestly only if Meta bounces back to that screen requiring a website.
 - Tests: DOM suite extended to **20** (verified no-restart, pending-submission Continue, pending-review wait, India Next-after-retry, WhatsApp creation + completion, Stage1→WhatsApp navigation, contact blank-website behaviour).
 
-### v3.2.4 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
+### v3.2.5 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
 
 v3.2.2 (`worker-src 'self'`) still failed to load on Android Helium ("same problem"). MV3 `extension_pages` CSP only safely customizes `script-src`/`object-src`; the bundled PDF.js worker is same-origin and is covered by the `script-src 'self'` fallback, so the policy is now byte-identical to v3.2.0's known-good string. Regression test asserts this exact value.
 
-### v3.2.4 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+### v3.2.5 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
 
 Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
 
-### v3.2.4 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.5 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -60,7 +67,7 @@ Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` c
   - **3-Step Command Center (`chrome_extension/index.html`):** `1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`.
   - **Floating On-Page Auto-Pilot HUD (`chrome_extension/js/content_meta_autofill.js`):** Shadow DOM HUD mounted cleanly on `document.documentElement` with live activity feed, 2-stage tracker, quick edit/copy/PDF tools, and clear OTP / Final Review banners.
   - **Compact 320px Command Popup (`chrome_extension/popup.html`).**
-- **How to install (all three load the identical v3.2.4 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.4 — saved profiles are migrated automatically (see Permanent Selections below).
+- **How to install (all three load the identical v3.2.5 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.5 — saved profiles are migrated automatically (see Permanent Selections below).
 
 ---
 

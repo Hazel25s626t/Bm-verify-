@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.4).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.5).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -47,6 +47,7 @@
     let modeBeforeManualPause = null;
     let contactBlankWebsiteNextAttempts = 0;
     let whatsappCreationStarted = false;
+    let whatsappFinishClicked = false;
     let whatsappStageDone = false;
     let whatsappNavigatedToStage2 = false;
 
@@ -158,6 +159,7 @@
       modeBeforeManualPause = null;
       contactBlankWebsiteNextAttempts = 0;
       whatsappCreationStarted = false;
+      whatsappFinishClicked = false;
       whatsappStageDone = false;
       whatsappNavigatedToStage2 = false;
       lastFingerprint = "";
@@ -270,6 +272,41 @@
         whatsappCreationStarted = true;
         const dlgLow = ENGINE.normalizeText(modal.innerText || modal.textContent || "").toLowerCase();
 
+        // Success screen after Finish -> tap Done/Continue and finish the stage.
+        if (/account created|successfully created|you'?re (all set|done)|whatsapp account is ready/i.test(dlgLow)) {
+          const okRes = await clickAdvanceWithRetry([/^done$/i, /^continue$/i, /^finish$/i], modal, 3);
+          if (okRes.clicked) {
+            whatsappCreationStarted = true;
+            whatsappFinishClicked = true;
+            addLog(`✓ Stage 1.5 (WhatsApp): confirmed '${okRes.text}' — WhatsApp account creation finished in Meta.`, "ok");
+            notify();
+            return { ok: true, whatsapp_step: true };
+          }
+        }
+
+        // "Choose an account setup option" (screenshot): tap the
+        // "Create a new WhatsApp account" ROW (smallest matching leaf/row),
+        // never "Link a WhatsApp Business account".
+        if (/choose an account setup option/.test(dlgLow)) {
+          const rowCands = Array.from(modal.querySelectorAll('button, a, [role="button"], [role="option"], [role="menuitem"], div, span')).filter(
+            (el) => !ENGINE.isInsideAssistant(el) && ENGINE.isElementVisible(el)
+          );
+          const hits = rowCands
+            .map((el) => ({ el, txt: ENGINE.normalizeText(el.innerText || el.textContent || "") }))
+            .filter((h) => /^create\s+a\s+new\s+whatsapp\s+account\b/i.test(h.txt) && h.txt.length <= 220);
+          hits.sort((a, b) => a.txt.length - b.txt.length || (a.el.children?.length || 0) - (b.el.children?.length || 0));
+          if (hits.length) {
+            hits[0].el.click();
+            whatsappCreationStarted = true;
+            addLog("✓ Stage 1.5 (WhatsApp): chose 'Create a new WhatsApp account' (WhatsApp Business Platform).", "ok");
+            notify();
+            return { ok: true, action: "clicked_create_new_whatsapp" };
+          }
+          addLog("Stage 1.5 (WhatsApp): tap 'Create a new WhatsApp account' in the setup options in Meta (not 'Link...').", "warn");
+          notify();
+          return { ok: true, whatsapp_step: true };
+        }
+
         // A chooser that already lists this business's account -> don't duplicate.
         if (bizLow && dlgLow.includes(bizLow) && /existing account|already (have|created|connected)/.test(dlgLow) && !/display\s*name/.test(dlgLow)) {
           return proceedToStage2(`✓ A WhatsApp account for '${bizName}' already exists in Meta — skipping duplicate creation.`);
@@ -288,7 +325,7 @@
 
         // Category = Professional Services (dropdown first, radio list fallback)
         const catLabel = profile.whatsapp_category || "Professional Services";
-        let catRes = await ENGINE.selectCustomDropdownOption(doc, /categor/i, /professional\s+services/i, modal);
+        let catRes = await ENGINE.selectCustomDropdownOption(doc, /(categor|professional\s+services)/i, /professional\s+services/i, modal);
         if (!catRes.selected) {
           const rad = ENGINE.selectMetaRadioOption(doc, /professional\s+services/i, modal);
           if (rad.selected) catRes = { selected: true, label: rad.label };
@@ -310,10 +347,11 @@
 
         if (autoAdvance) {
           const adv = await clickAdvanceWithRetry(
-            [/^next$/i, /^continue$/i, /^create(\s+(a\s+)?(whats(apps)?\s+)?account)?$/i, /^create\s+whatsapp.*$/i],
+            [/^next$/i, /^continue$/i, /^finish$/i, /^create(\s+(a\s+)?(whats(apps)?\s+)?account)?$/i, /^create\s+whatsapp.*$/i],
             modal
           );
           if (adv.clicked) {
+            if (/^finish$/i.test(adv.text || "")) whatsappFinishClicked = true;
             addLog(`→ Stage 1.5 (WhatsApp): Clicked '${adv.text}'. If Meta asks for a code/CAPTCHA next, Auto-Pilot pauses for you automatically.`, "info");
           } else {
             addLog("Stage 1.5 (WhatsApp): details are filled — click 'Next'/'Create' in Meta to continue (any code/CAPTCHA step stays manual).", "info");
@@ -327,6 +365,24 @@
 
       // ---- No dialog: WhatsApp accounts list page ----
       const listsBusiness = Boolean(bizLow && pageLow.includes(bizLow) && /\+91|phone|connected|active/.test(pageLow));
+      // Screenshot-confirmed accounts-list detail pane: "Display name <business>".
+      // If that exact display name is already listed and creation was not
+      // started in this run, the account already exists — never duplicate it.
+      const alreadyListed = Boolean(
+        bizLow &&
+          (pageLow.includes(`display name ${bizLow}`) ||
+            pageLow.includes(`display name: ${bizLow}`) ||
+            pageLow.includes(`display name - ${bizLow}`))
+      );
+      if (!whatsappCreationStarted && alreadyListed) {
+        return proceedToStage2(`✓ A WhatsApp account with display name '${bizName}' already exists in Meta — no duplicate created.`);
+      }
+      // Finish was clicked in the creation wizard (Messaging account step):
+      // creation is submitted even though a display-name-only account may
+      // show no phone number in the list.
+      if (whatsappFinishClicked) {
+        return proceedToStage2(`✓ WhatsApp account creation finished in Meta for '${bizName}'.`);
+      }
       if (whatsappCreationStarted && listsBusiness) {
         return proceedToStage2(`✓ WhatsApp account for '${bizName}' is now created/listed in Meta.`);
       }
@@ -347,7 +403,7 @@
         notify();
         return { ok: true, action: "clicked_add_whatsapp" };
       }
-      const genericAdd = ENGINE.clickSafeMetaButton(doc, /^add(\s+account)?$/i, { scope: doc.body });
+      const genericAdd = ENGINE.clickSafeMetaButton(doc, /^\+?\s*add(\s+account)?$/i, { scope: doc.body });
       if (genericAdd.clicked) {
         whatsappCreationStarted = true;
         addLog("Stage 1.5 (WhatsApp): Clicked 'Add' — choose 'Create a new WhatsApp Business account' in Meta; Auto-Pilot then fills it.", "ok");
@@ -478,15 +534,25 @@
             }
           }
 
-          // Check if Business Details Edit modal is ALREADY open (has Legal business name or Street address inputs!)
+          // Check if Business Details Edit modal/drawer is ALREADY open.
+          // Use the engine's SCOPED editor detection: the old heuristic (any
+          // 2+ inputs anywhere on the page + summary text like "Legal business
+          // name") misfired on the closed Settings page, so the editor was
+          // never auto-opened and the user had to tap Edit manually. Now the
+          // editor counts as open only when its scoped container (dialog or
+          // inline drawer) actually holds >=2 editable inputs.
           const s1Inputs = ENGINE.collectEditableControls(doc, modal || doc.body);
           const looksLikeBizEditModal =
             s1Inputs.length >= 2 &&
             /legal\s+business\s+name|street\s+address|business\s+phone|pin\s*code/i.test(
               (modal && (modal.innerText || modal.textContent)) || fullPageText
             );
+          const editScope = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
+          const editorInputCount = editScope ? ENGINE.collectEditableControls(doc, editScope).length : 0;
+          const editorOpen = Boolean((modal && looksLikeBizEditModal) || editorInputCount >= 2);
+          const fillScope = editScope || modal || undefined;
 
-          if (!looksLikeBizEditModal) {
+          if (!editorOpen) {
             const editBtn = ENGINE.findBusinessDetailsEditButton(doc);
             if (editBtn) {
               addLog("Stage 1: Clicking 'Business details -> Edit' in Meta...", "info");
@@ -502,7 +568,7 @@
           // Fill & overwrite all visible fields in the Business Details Edit modal!
           const fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, {
             overwriteExisting,
-            scope: modal || undefined,
+            scope: fillScope,
           });
           lastMissingFields = fillRes.missing_in_profile || [];
 
@@ -516,8 +582,21 @@
             );
           }
 
+          // Country is a SELECTION list (tap the India radio row), not a
+          // type-in field: when this editor's Country dropdown is not already
+          // showing India, open it and tap the India row (scrolling the list
+          // when needed). Already-India is detected without opening the list.
+          try {
+            const countryRes = await ENGINE.selectCustomDropdownOption(doc, /country|select|india/i, /^india$/i, fillScope);
+            if (countryRes.selected) {
+              if (!countryRes.alreadySelected) addLog(`✓ Stage 1: Country = ${countryRes.label} (selected from the Country list)`, "ok");
+            } else {
+              addLog("Stage 1: Country is not set to India yet — tap 'India' in the Country selection list in Meta (Auto-Pilot retries on the next step).", "warn");
+            }
+          } catch (_e) {}
+
           if (autoAdvance) {
-            const saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], modal || undefined);
+            const saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], fillScope);
             if (saveRes.clicked) {
               addLog("✓ Stage 1: Clicked 'Save' on Business Info!", "ok");
               await sendBg({ type: "MARK_STAGE1_SAVED" });
@@ -625,7 +704,7 @@
         // STAGE 2: MODAL 2 — SELECT A COUNTRY = INDIA (01-33-43)
         // =========================================================
         if (ctx.screen_id === "bm_verify_country") {
-          const dropRes = await ENGINE.selectCustomDropdownOption(doc, /country|select/i, /^india$/i, modal);
+          const dropRes = await ENGINE.selectCustomDropdownOption(doc, /country|select|india/i, /^india$/i, modal);
           if (dropRes.selected) {
             addLog(`✓ Stage 2: Country = ${dropRes.label}`, "ok");
           } else {

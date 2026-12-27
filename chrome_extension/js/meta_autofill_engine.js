@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.4).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.5).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -634,34 +634,83 @@
    */
   function findBusinessDetailsEditButton(doc) {
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return null;
-    const candidates = Array.from(doc.body.querySelectorAll('button, [role="button"], [tabindex="0"], a')).filter((el) => {
-      if (isInsideAssistant(el) || !isElementVisible(el)) return false;
-      const t = normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
-      if (!t || t.length > 60) return false;
-      if (BIZ_EDIT_EXCLUDE_RE.test(t) || BIZ_EDIT_EXCLUDE_RE.test(el.getAttribute?.("aria-label") || "")) return false;
-      return /^edit\b/i.test(t) || /\bedit\s+business\s+details\b/i.test(t) || /^edit$/i.test(normalizeText(el.getAttribute?.("aria-label") || ""));
-    });
-    let best = null;
-    let bestScore = -Infinity;
-    for (const el of candidates) {
-      let score = 0;
-      if (/edit\s+business\s+details/i.test(el.getAttribute?.("aria-label") || "")) score += 6;
-      let cur = el.parentElement;
-      for (let depth = 1; depth <= 7 && cur && cur !== doc.body; depth++) {
-        const txt = normalizeText(cur.innerText || cur.textContent || "");
-        if (BIZ_EDIT_EXCLUDE_RE.test(txt) && !/business\s+details/i.test(txt)) break;
-        if (/business\s+details/i.test(txt) && txt.length <= 1500 && /legal|address|phone|website|business\s+details/i.test(txt)) {
-          score += 10 - depth;
-          break;
+
+    const accessibleText = (el) =>
+      normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label"), el.getAttribute?.("title")].filter(Boolean).join(" "));
+    const isEditLike = (el) => {
+      if (!el || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const txt = accessibleText(el);
+      if (/portfolio\s+name|primary\s+page/i.test(txt)) return false;
+      if (/^edit\b/i.test(txt) || /\bedit\b[^.]{0,40}business\s+details/i.test(txt)) return true;
+      // Icon-only pencil button (svg/img child, no accessible text) — only
+      // trusted via the heading-anchored search below, inside the section card.
+      if (txt.length <= 2 && typeof el.querySelector === "function" && el.querySelector("svg, img")) return true;
+      return false;
+    };
+    const isExplicitEdit = (el) => /^edit\b/i.test(accessibleText(el));
+
+    // 1) Heading-anchored search (robust on the current Settings UI): start at
+    //    the exact "Business details" heading and climb to the smallest
+    //    ancestor that owns an Edit-like button — that ancestor is the section
+    //    card, so its Edit button cannot be the Portfolio/Primary-page one.
+    //    (Previous ancestor-text-length scoring failed on the real page: the
+    //    section card contains >1500 chars of summary text, scored 0, and the
+    //    editor never auto-opened — the user had to tap Edit manually.)
+    const headingEls = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p"))
+      .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+      .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
+      .filter((h) => /^business\s+details\s*:?$/i.test(h.txt));
+    const depthOf = (el) => {
+      let d = 0;
+      let cur = el;
+      while (cur && cur.parentElement) { d++; cur = cur.parentElement; }
+      return d;
+    };
+    headingEls.sort((a, b) => depthOf(b.el) - depthOf(a.el));
+    for (const { el: heading } of headingEls.slice(0, 3)) {
+      let cur = heading.parentElement;
+      for (let level = 0; level < 8 && cur && cur !== doc.body; level++) {
+        if (typeof cur.querySelectorAll === "function") {
+          const btns = Array.from(cur.querySelectorAll('button, [role="button"], a[role="button"]')).filter(isEditLike);
+          // Skip buttons belonging to a different labelled sub-section of this ancestor.
+          const own = btns.filter((b) => {
+            let anc = b;
+            for (let i = 0; i < 5 && anc && anc !== cur; i++) {
+              const atxt = normalizeText(anc.innerText || anc.textContent || "");
+              if (/^(portfolio\s+name|primary\s+page|business\s+portfolio\s+id)\b/i.test(atxt)) return false;
+              anc = anc.parentElement;
+            }
+            return true;
+          });
+          if (own.length) {
+            const explicit = own.filter(isExplicitEdit);
+            return explicit.length ? explicit[0] : own[0];
+          }
         }
         cur = cur.parentElement;
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = el;
-      }
     }
-    return bestScore >= 3 ? best : null;
+
+    // 2) Fallback: scored search over all Edit-like buttons on the page.
+    //    Only accepted when anchored to a "Business details" ancestor (or the
+    //    button itself says so) — never guess the Portfolio edit.
+    const candidates = Array.from(doc.body.querySelectorAll('button, [role="button"], [tabindex="0"], a')).filter(isEditLike);
+    let best = null;
+    let bestScore = -Infinity;
+    let bestAnchored = false;
+    for (const el of candidates) {
+      let score = isExplicitEdit(el) ? 4 : 1;
+      let anchored = /business\s+details/i.test(accessibleText(el));
+      let cur = el.parentElement;
+      for (let depth = 1; depth <= 7 && cur && cur !== doc.body; depth++) {
+        const txt = normalizeText(cur.innerText || cur.textContent || "");
+        if (/business\s+details/i.test(txt)) { score += 10 - depth; anchored = true; break; }
+        if (BIZ_EDIT_EXCLUDE_RE.test(txt)) break;
+        cur = cur.parentElement;
+      }
+      if (score > bestScore) { bestScore = score; best = el; bestAnchored = anchored; }
+    }
+    return best && bestAnchored ? best : null;
   }
 
   /**
@@ -1011,7 +1060,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.4: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.5: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1238,7 +1287,9 @@
 
   /** Click a matching option in Meta's (usually portal-rendered) dropdown menu anywhere on the page. */
   async function clickDropdownOptionInDocument(doc, optionPattern, scope) {
-    const menuEls = Array.from(doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] div, li, span, div')).filter((el) => {
+    const menuEls = Array.from(
+      doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="radio"], [role="listbox"] div, [role="radiogroup"] label, label, li, span, div')
+    ).filter((el) => {
       if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
       const role = String(el.getAttribute?.("role") || "").toLowerCase();
       if (role === "dialog" || role === "listbox") return false;
@@ -1248,20 +1299,30 @@
     });
     if (!menuEls.length) return { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
     const opt =
-      menuEls.find((e) => /^(option|menuitem)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
+      menuEls.find((e) => /^(option|menuitem|radio)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
       menuEls.find((e) => !e.children || e.children.length === 0) ||
       menuEls[menuEls.length - 1];
     const label = normalizeText(opt.innerText || opt.textContent);
+    // Tap the whole option row when the match was a leaf inside it (Meta rows
+    // carry the click handler on the row: radio circle + label).
+    let clickEl = opt;
+    try {
+      const row =
+        typeof opt.closest === "function"
+          ? opt.closest('[role="option"], [role="menuitem"], [role="radio"], label, button')
+          : null;
+      if (row && row !== scope && !isInsideAssistant(row) && isElementVisible(row)) clickEl = row;
+    } catch (_e) {}
     // Some Meta Comet menus select on mousedown; fire the full pointer
     // sequence first (guarded: fake/non-DOM environments simply skip it).
     try {
       if (typeof MouseEvent !== "undefined" && typeof opt.dispatchEvent === "function") {
-        opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-        opt.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+        clickEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        clickEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
       }
     } catch (_e) {}
-    opt.click();
-    if (opt.style) opt.style.outline = "2px solid #10b981";
+    clickEl.click();
+    if (clickEl.style) clickEl.style.outline = "2px solid #10b981";
     return { selected: true, label };
   }
 
@@ -1269,7 +1330,7 @@
    * Select an option inside Meta's custom non-<select> dropdown (e.g., Country=India in 01-33-43,
    * Select a document type=UDYAM Registration Certificate (MSME) in 01-36-04).
    */
-  async function selectCustomDropdownOption(doc, triggerPattern, optionPattern, customScope) {
+  async function selectCustomDropdownOption(doc, triggerPattern, optionPattern, customScope, opts = {}) {
     const scope = customScope || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return { selected: false, reason: "No scope" };
 
@@ -1294,8 +1355,31 @@
     });
 
     for (const trig of triggers) {
-      const curTxt = normalizeText(trig.innerText || trig.textContent);
-      if (optionPattern.test(curTxt)) {
+      // Never treat a menu/option row as the trigger: a closed-looking
+      // container whose text happens to contain the current value is not
+      // proof of selection (and skipping it avoids false "already selected").
+      const tRole = String(trig.getAttribute?.("role") || "").toLowerCase();
+      if (["option", "radio", "menuitem", "listbox", "menu"].includes(tRole)) continue;
+      try {
+        if (typeof trig.closest === "function" && trig.closest('[role="listbox"], [role="menu"]')) continue;
+      } catch (_e) {}
+      const curTxt = normalizeText(trig.innerText || trig.textContent || trig.value || "");
+      // Floating-label triggers read e.g. "Country India" (label above the
+      // value, screenshot 01-33-43): strip the trigger's own label words so
+      // the value can match anchored patterns like /^india$/i. Without this,
+      // an already-selected India was never recognised, the dropdown kept
+      // being re-opened, and Next was never tapped.
+      let strippedTxt = curTxt;
+      try {
+        strippedTxt = normalizeText(curTxt.replace(new RegExp(triggerPattern.source, "gi"), " "));
+      } catch (_e) {}
+      // Leading-label strip only ("Country India" -> "India"): the global
+      // removal above can over-strip when the trigger pattern also matches
+      // the value word itself (e.g. /india/i), leaving an empty string.
+      const labelStrippedTxt = normalizeText(
+        curTxt.replace(/^(country\s*code|country|select\s+a\s+country|select|categor(y|ies)?)\s+/i, "")
+      );
+      if (optionPattern.test(curTxt) || optionPattern.test(strippedTxt) || optionPattern.test(labelStrippedTxt)) {
         return { selected: true, label: curTxt, alreadySelected: true };
       }
     }
@@ -1334,6 +1418,55 @@
         lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
         if (lastRes.selected) return lastRes;
       }
+
+      // Scroll-and-select fallback: the Country picker is a SELECTION list
+      // (radio rows you tap — user-confirmed, not a type-in field). The wanted
+      // row may be virtualised out of the DOM until its scrollable list is
+      // scrolled, so scroll each candidate list container page-by-page and
+      // re-check for the option after every step, then tap its row. No typing
+      // into the field or its search box is used for this selection method.
+      try {
+        const isScrollable = (el) =>
+          el &&
+          typeof el.scrollHeight === "number" &&
+          typeof el.clientHeight === "number" &&
+          el.scrollHeight > el.clientHeight + 10;
+        const containerCandidates = [];
+        const seenContainers = new Set();
+        const consider = (el) => {
+          if (!el || seenContainers.has(el)) return;
+          seenContainers.add(el);
+          if (isInsideAssistant(el) || !isElementVisible(el) || !isScrollable(el)) return;
+          const role = String(el.getAttribute?.("role") || "").toLowerCase();
+          const inScope = Boolean(scope && typeof scope.contains === "function" && scope.contains(el));
+          const inMenuish =
+            ["listbox", "radiogroup", "menu"].includes(role) ||
+            (typeof el.closest === "function" && el.closest('[role="listbox"], [role="radiogroup"], [role="menu"], [role="dialog"]'));
+          if (inScope || inMenuish) {
+            containerCandidates.push({ el, inScope, roleRank: ["listbox", "radiogroup", "menu"].includes(role) ? 0 : 1 });
+          }
+        };
+        if (doc.body && typeof doc.body.querySelectorAll === "function") {
+          for (const el of Array.from(doc.body.querySelectorAll("div, ul, section"))) consider(el);
+        }
+        containerCandidates.sort((a, b) => (a.inScope === b.inScope ? a.roleRank - b.roleRank : a.inScope ? -1 : 1));
+        for (const { el: container } of containerCandidates.slice(0, 4)) {
+          try { container.scrollTop = 0; } catch (_e) {}
+          await sleep(150);
+          lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+          if (lastRes.selected) return lastRes;
+          for (let s = 0; s < 12; s++) {
+            try {
+              container.scrollTop = (container.scrollTop || 0) + Math.max(200, Math.floor((container.clientHeight || 300) * 0.8));
+            } catch (_e) {}
+            await sleep(180);
+            lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+            if (lastRes.selected) return lastRes;
+            if (typeof container.scrollHeight === "number" && (container.scrollTop || 0) >= container.scrollHeight - (container.clientHeight || 0)) break;
+          }
+        }
+      } catch (_e) {}
+
       return lastRes;
     }
     return clickDropdownOptionInDocument(doc, optionPattern, scope);
