@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.25).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.26).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -72,18 +72,25 @@ async function ensureContentScriptInjected(tabId) {
   }
 }
 
-/** Wide portfolio scan: ek temporary (background) tab me Business Info page
- *  kholkar content inject karke SCAN_PORTFOLIOS bhejo, result lekar tab band
- *  kar do. Current tab se <2 portfolios mile hon tabhi chalti hai — fresh
- *  page par switcher zyada reliably khulta hai, isliye saare portfolios
- *  milne ke chances badh jate hain. User ka asal tab kabhi disturb nahi
- *  hota. Timeout par jo mila wahi return (null bhi ho sakta hai). */
-function wideScanViaTempTab(seedUrl) {
+/** Wide portfolio scan (v3.2.26): EK hi temporary (background) tab me diye
+ *  gaye pages ek-ek karke kholkar har page par SCAN_PORTFOLIOS chalao aur
+ *  results merge karke lautao. Pehle har page ke liye alag tab khulta tha
+ *  (user ko tab-jhalak dikhti thi) — ab ek hi background tab navigate hota
+ *  hai, aur kaafi portfolios (≥3 unique, ≥2 naam wale) milte hi aage ke
+ *  pages skip ho jate hain. User ka asal tab kabhi disturb nahi hota.
+ *  Overall timeout 100s; timeout par jo mila wahi return hota hai. */
+function wideScanViaTempTabMulti(seedUrls) {
   return new Promise((resolve) => {
+    const urls = (Array.isArray(seedUrls) ? seedUrls : []).filter(Boolean);
+    const byId = new Map();
+    const hints = new Set();
+    let dangerPopup = false;
     let settled = false;
     let tempId = null;
     let timer = null;
-    const finish = (val) => {
+    let idx = 0;
+    let busy = false;
+    const finish = () => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
@@ -91,10 +98,34 @@ function wideScanViaTempTab(seedUrl) {
       if (tempId != null) {
         try { chrome.tabs.remove(tempId); } catch (_e) {}
       }
-      resolve(val);
+      resolve({ ok: true, candidates: [...byId.values()], nameHints: [...hints], dangerPopup });
+    };
+    const enoughFound = () => {
+      const cs = [...byId.values()];
+      return cs.length >= 3 && cs.filter((c) => c && c.name).length >= 2;
+    };
+    const advance = () => {
+      if (settled) return;
+      if (idx >= urls.length || (idx > 0 && enoughFound())) { finish(); return; }
+      const url = urls[idx++];
+      if (tempId == null) {
+        try {
+          chrome.tabs.create({ url, active: false }, (tab) => {
+            if (!tab || tab.id == null) { finish(); return; }
+            tempId = tab.id;
+          });
+        } catch (_e) { finish(); }
+      } else {
+        try {
+          chrome.tabs.update(tempId, { url }, () => {
+            try { void chrome.runtime.lastError; } catch (_e) {}
+          });
+        } catch (_e) { finish(); }
+      }
     };
     const onUpdated = (tabId, info) => {
-      if (settled || tabId !== tempId || !info || info.status !== "complete") return;
+      if (settled || tabId !== tempId || !info || info.status !== "complete" || busy) return;
+      busy = true;
       (async () => {
         await new Promise((r) => setTimeout(r, 3000));
         if (settled) return;
@@ -102,18 +133,24 @@ function wideScanViaTempTab(seedUrl) {
         await new Promise((r) => setTimeout(r, 800));
         if (settled) return;
         safeSendMessage(tempId, { type: "SCAN_PORTFOLIOS" }, (resp) => {
-          finish(resp && resp.ok ? resp : null);
+          busy = false;
+          if (resp && resp.ok) {
+            if (resp.dangerPopup) dangerPopup = true;
+            for (const c of resp.candidates || []) {
+              if (!c || !c.id) continue;
+              const prev = byId.get(String(c.id));
+              if (!prev) byId.set(String(c.id), c);
+              else if (!prev.name && c.name) prev.name = c.name;
+            }
+            for (const h of resp.nameHints || []) hints.add(h);
+          }
+          advance();
         });
-      })().catch(() => finish(null));
+      })().catch(() => { busy = false; advance(); });
     };
     try { chrome.tabs.onUpdated.addListener(onUpdated); } catch (_e) {}
-    timer = setTimeout(() => finish(null), 40000);
-    try {
-      chrome.tabs.create({ url: seedUrl, active: false }, (tab) => {
-        if (!tab || tab.id == null) { finish(null); return; }
-        tempId = tab.id;
-      });
-    } catch (_e) { finish(null); }
+    timer = setTimeout(() => finish(), 100000);
+    advance();
   });
 }
 
@@ -453,7 +490,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let allCandidates = [...(resp.candidates || [])];
         let allHints = [...(resp.nameHints || [])];
         let wideUsed = false;
-        // Tagda wide scan (v3.2.25): current tab se 3 se kam mile, ya 2 se
+        let dangerPopupSeen = Boolean(resp.dangerPopup);
+        // Tagda wide scan (v3.2.26): current tab se 3 se kam mile, ya 2 se
         // kam naam wale mile, to temp tabs me 3 pages (Business Info / Home /
         // WhatsApp accounts) par switcher + harvest dobara chalao aur sab
         // merge karo — account ke SAARE portfolios pakadne ke liye. User ka
@@ -465,12 +503,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             withBusinessId("https://business.facebook.com/latest/", tab.url),
             withBusinessId("https://business.facebook.com/latest/settings/whatsapp_accounts", tab.url),
           ];
-          const seenIds = new Set(allCandidates.map((c) => String((c && c.id) || "")));
-          const hintSetWide = new Set(allHints);
-          for (const seedUrl of seedUrls) {
-            if (seenIds.size >= 10 && namedCountNow() >= 3) break;
-            const wide = await wideScanViaTempTab(seedUrl);
-            if (!wide) continue;
+          // Ek hi background tab teeno pages ghumega (tab baar-baar nahi
+          // khulta); kaafi portfolios milte hi multi-scan khud ruk jayega.
+          const wide = await wideScanViaTempTabMulti(seedUrls);
+          if (wide && ((wide.candidates || []).length || (wide.nameHints || []).length || wide.dangerPopup)) {
+            wideUsed = true;
+            if (wide.dangerPopup) dangerPopupSeen = true;
+            const seenIds = new Set(allCandidates.map((c) => String((c && c.id) || "")));
             for (const c of wide.candidates || []) {
               if (!c || !c.id) continue;
               const cid = String(c.id);
@@ -482,10 +521,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 if (prev && !prev.name && c.name) prev.name = c.name;
               }
             }
-            for (const h of wide.nameHints || []) hintSetWide.add(h);
-            if ((wide.candidates || []).length || (wide.nameHints || []).length) wideUsed = true;
+            allHints = [...new Set([...allHints, ...(wide.nameHints || [])])];
           }
-          allHints = [...hintSetWide];
         }
         const store = await getStorage([PORTFOLIOS_KEY, ACTIVE_PORTFOLIO_KEY]);
         const merged = sanitizePortfolios([...allCandidates, ...(store[PORTFOLIOS_KEY] || [])]);
@@ -502,7 +539,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             allHints.map((n) => String(n || "").trim()).filter((n) => n && !candNameSet.has(n.toLowerCase()))
           ),
         ].slice(0, 20);
-        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: allCandidates.length, nameHints, wideScan: wideUsed });
+        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: allCandidates.length, nameHints, wideScan: wideUsed, dangerPopup: dangerPopupSeen });
       });
     });
     return true;

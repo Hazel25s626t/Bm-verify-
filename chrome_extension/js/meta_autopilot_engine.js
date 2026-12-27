@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.25).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.26).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -122,7 +122,7 @@
       return res && res.ok ? res : null;
     }
 
-    // ===== CREATE PORTFOLIO FROM PDF (v3.2.25) =====
+    // ===== CREATE PORTFOLIO FROM PDF (v3.2.26) =====
     // Naya Business Portfolio banana: engine wizard fill karega (PDF naam/
     // proprietor/email). Create ke baad Meta email-confirm mang sakta hai ya
     // naye portfolio par redirect kar sakta hai — pending flag (localStorage,

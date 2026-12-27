@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.25).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.26).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -640,8 +640,26 @@
    * The caller (background/dashboard) stores + lets the user pick which
    * portfolio all further work targets.
    */
+  /** True jab element asal me upar (topmost) ho apne center point par —
+   *  coordinate taps tabhi safe hain. elementFromPoint na mile to true
+   *  (purana vyavhaar; harness/edge cases me tap fail nahi hoga). */
+  function isElementTopmostAtCenter(doc, el) {
+    try {
+      if (!doc || !el || typeof el.getBoundingClientRect !== "function" || typeof doc.elementFromPoint !== "function") return true;
+      const r = el.getBoundingClientRect();
+      if (!r || !r.width) return true;
+      const x = Math.round(r.left + r.width / 2);
+      const y = Math.round(r.top + r.height / 2);
+      const hit = doc.elementFromPoint(x, y);
+      if (!hit) return true;
+      return hit === el || (typeof el.contains === "function" && el.contains(hit)) || (typeof hit.contains === "function" && hit.contains(el));
+    } catch (_e) {
+      return true;
+    }
+  }
+
   async function scanBusinessPortfolios(doc) {
-    const result = { current: null, candidates: [], nameHints: [] };
+    const result = { current: null, candidates: [], nameHints: [], dangerPopup: false };
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return result;
     const idFromText = (u) => {
       const m = String(u || "").match(/[?&]business_id=(\d{5,25})/);
@@ -832,6 +850,83 @@
         }
       } catch (_e) {}
     };
+    // Tagda harvest #4 (v3.2.26): cookies + web storage se business IDs —
+    // switcher tap kiye BINA. document.cookie me readable business cookies,
+    // local/session storage ke values me business_id patterns (JSON ho ya
+    // URL-style); naam aas-paas ke "name" field se pair hota hai. Sirf ID
+    // mile to bhi candidate banta hai (Dashboard me "BM ID <id>" dikhega,
+    // us portfolio ka page khulte hi naam auto-pair ho jayega). c_user
+    // jaise dusre cookies intentionally match nahi hote (regex me
+    // "business" prefix lazmi hai).
+    const collectCookieStorageHarvest = () => {
+      const idRe = /business[_-]?id["']?\s*[:=]\s*"?(\d{10,25})/gi;
+      const nameRe = /"(?:name|business_name|businessName)"\s*:\s*"([^"\n]{2,80})"/g;
+      const scanText = (rawText, source) => {
+        const txt = String(rawText || "").slice(0, 200000);
+        if (!txt) return;
+        idRe.lastIndex = 0;
+        let m;
+        while ((m = idRe.exec(txt))) {
+          const bid = m[1];
+          let nm = "";
+          try {
+            const win0 = Math.max(0, m.index - 400);
+            const win1 = Math.min(txt.length, m.index + m[0].length + 400);
+            const win = txt.slice(win0, win1);
+            nameRe.lastIndex = 0;
+            let nm2;
+            let bestDist = Infinity;
+            while ((nm2 = nameRe.exec(win))) {
+              const dist = Math.abs(win0 + nm2.index - m.index);
+              if (dist < bestDist) { bestDist = dist; nm = nm2[1]; }
+            }
+          } catch (_e) {}
+          add(nm, bid, source);
+        }
+      };
+      try {
+        const cookieStr = String((doc && doc.cookie) || "");
+        if (cookieStr) {
+          scanText(cookieStr, "cookie");
+          try {
+            const dec = decodeURIComponent(cookieStr);
+            if (dec !== cookieStr) scanText(dec, "cookie");
+          } catch (_e) {}
+        }
+      } catch (_e) {}
+      const storages = [];
+      try {
+        const dv = doc && doc.defaultView;
+        if (dv) {
+          if (dv.localStorage) storages.push(["localStorage", dv.localStorage]);
+          if (dv.sessionStorage) storages.push(["sessionStorage", dv.sessionStorage]);
+        }
+      } catch (_e) {}
+      try {
+        if (typeof localStorage !== "undefined" && !storages.some((s) => s[1] === localStorage)) storages.push(["localStorage", localStorage]);
+        if (typeof sessionStorage !== "undefined" && !storages.some((s) => s[1] === sessionStorage)) storages.push(["sessionStorage", sessionStorage]);
+      } catch (_e) {}
+      for (const [kind, store] of storages) {
+        if (!store) continue;
+        try {
+          const keys = [];
+          if (typeof store.length === "number" && typeof store.key === "function") {
+            const len = Math.min(store.length, 300);
+            for (let i = 0; i < len; i++) {
+              const k = store.key(i);
+              if (k) keys.push(k);
+            }
+          } else if (typeof Object.keys === "function") {
+            keys.push(...Object.keys(store).slice(0, 300));
+          }
+          for (const k of keys) {
+            let v = null;
+            try { v = typeof store.getItem === "function" ? store.getItem(k) : store[k]; } catch (_e) {}
+            if (v && String(v).length >= 8) scanText(String(v), kind === "localStorage" ? "localstorage" : "sessionstorage");
+          }
+        } catch (_e) {}
+      }
+    };
     const findSwitcherTrigger = (curName) => {
       try {
         const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], [role="combobox"], a[href], div[tabindex], span[tabindex]')).filter(
@@ -842,6 +937,9 @@
         for (const el of els) {
           const txt = normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
           if (!txt || txt.length > 160) continue;
+          // SAFETY: Remove/Delete wale elements ko trigger kabhi mat banao —
+          // galat tap se portfolio remove flow khul sakta hai.
+          if (/remove|delete/i.test(txt)) continue;
           let s = 0;
           if (curName && txt.toLowerCase() === curName.toLowerCase()) s += 60;
           else if (curName && txt.toLowerCase().includes(curName.toLowerCase())) s += 35;
@@ -858,6 +956,7 @@
             if (r2 && r2.left >= 0 && r2.left < 420 && r2.top < 400) s += 5;
           } catch (_e) {}
           if (/settings|search|sign out|log out/i.test(txt) && s < 30) s -= 20;
+          if (/manage|see\s+all|view\s+all/i.test(txt)) s -= 30;
           if (s > bestScore) { bestScore = s; best = el; }
         }
         return bestScore >= 25 ? best : null;
@@ -881,6 +980,7 @@
     collectAttrHarvest();
     collectScriptHarvest();
     collectReactPropsHarvest();
+    collectCookieStorageHarvest();
 
     // Portfolio switcher kholkar SAARE portfolios harvest karo. Live mobile
     // par menu der se render hota hai aur pehla tap kabhi miss hota hai —
@@ -890,10 +990,40 @@
     {
       const trig = findSwitcherTrigger(curName);
       if (trig) {
+        // SAFETY GUARD: scan ke dauran kahin Meta ka "Remove/Delete business
+        // portfolio" dialog aa jaye to use turant band karo (Cancel/Back/
+        // Escape) — Remove/Delete/Confirm button KABHI nahi dabega. Dialog
+        // scope me hi check hota hai (page text me "delete business" waise
+        // bhi hota hai, isliye poora page text nahi dekhte).
+        const closeDangerPopupIfAny = () => {
+          try {
+            const dialogs = Array.from(doc.body.querySelectorAll('[role="dialog"], [aria-modal="true"], [role="alertdialog"]')).filter(
+              (el) => !isInsideAssistant(el) && isElementVisible(el)
+            );
+            for (const d of dialogs) {
+              const txt = normalizeText(d.innerText || d.textContent || "");
+              if (!/remove\s+(the\s+|this\s+)?business\s+portfolio|delete\s+(the\s+|this\s+)?business\s+portfolio|remove\s+business\s+from|remove\s+yourself\s+from|leave\s+(this\s+)?(business|portfolio)\b/i.test(txt)) continue;
+              const btns = Array.from(d.querySelectorAll('button, [role="button"], a')).filter((el) => isElementVisible(el));
+              const cancel = btns.find((el) => /^(cancel|back|close|no)\b/i.test(normalizeText(el.innerText || el.textContent || "")));
+              try { if (cancel) cancel.click(); } catch (_e) {}
+              try { doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); } catch (_e) {}
+              result.dangerPopup = true;
+              return true;
+            }
+          } catch (_e) {}
+          return false;
+        };
         const tapTrigger = async (method) => {
           try {
-            if (method === "click") trig.click();
-            else tapElementRobust(trig, { pointer: method === "pointer" });
+            if (method === "click") {
+              trig.click();
+            } else if (isElementTopmostAtCenter(doc, trig)) {
+              // Coordinate tap tabhi jab trigger asal me upar ho — menu/peeche
+              // kuch aur ho to tap galat item (jaise Remove) par ja sakta hai.
+              tapElementRobust(trig, { pointer: method === "pointer" });
+            } else {
+              trig.click();
+            }
           } catch (_e) {
             try { trig.click(); } catch (_e2) {}
           }
@@ -918,6 +1048,10 @@
           } catch (_e) {}
           return false;
         };
+        if (closeDangerPopupIfAny()) {
+          // Pehle se khula khatarnaak popup band — scan yahin safe-close
+          try { doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); } catch (_e) {}
+        }
         await tapTrigger("robust");
         let lastCount = byId.size;
         let stablePolls = 0;
@@ -931,20 +1065,34 @@
           collectMenuItems();
           scrollMenuStep();
           collectMenuItems();
+          // Pehle khatarnaak dialog band karo — uske khule rehte koi tap nahi.
+          if (closeDangerPopupIfAny()) break;
           let menuPresent = false;
+          let dialogPresent = false;
           try { menuPresent = Boolean(doc.body.querySelector('[role="listbox"], [role="menu"]')); } catch (_e) {}
+          try {
+            dialogPresent = Array.from(doc.body.querySelectorAll('[role="dialog"], [aria-modal="true"]')).some(
+              (el) => !isInsideAssistant(el) && isElementVisible(el)
+            );
+          } catch (_e) {}
           if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
-          if (poll === 3 && !menuPresent && byId.size <= 1) await tapTrigger("click");
-          if (poll === 7 && byId.size <= 1) await tapTrigger("pointer");
-          if (poll === 12 && !menuPresent && byId.size <= 1) await tapTrigger("robust");
-          if (menuPresent && stablePolls >= 4) break;
-          if (!menuPresent && stablePolls >= 6 && poll >= 7) break;
+          // Retry taps TABHI jab koi overlay (menu ya dialog-sheet) khula na
+          // ho — khule sheet ke neeche coordinate tap galat item (jaise
+          // Leave/Remove) par ja sakta hai (live incident v3.2.26).
+          const overlayOpen = menuPresent || dialogPresent;
+          if (poll === 3 && !overlayOpen && byId.size <= 1) await tapTrigger("click");
+          if (poll === 7 && !overlayOpen && byId.size <= 1) await tapTrigger("pointer");
+          if (poll === 12 && !overlayOpen && byId.size <= 1) await tapTrigger("robust");
+          if (overlayOpen && stablePolls >= 4) break;
+          if (!overlayOpen && stablePolls >= 6 && poll >= 7) break;
         }
+        closeDangerPopupIfAny();
         collectLinks();
         collectMenuItems();
         collectAttrHarvest();
         collectScriptHarvest();
         collectReactPropsHarvest();
+        collectCookieStorageHarvest();
         try {
           doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         } catch (_e) {}
@@ -961,7 +1109,7 @@
   }
 
   /**
-   * NAYA Business Portfolio banao PDF details se (v3.2.25): portfolio
+   * NAYA Business Portfolio banao PDF details se (v3.2.26): portfolio
    * switcher kholkar "Create a business portfolio" tap karo, wizard me
    * Portfolio name = PDF legal name, First/Last name = proprietor (PDF),
    * Business email = PDF official email bharo, phir Create dabao.
@@ -995,6 +1143,7 @@
         for (const el of els) {
           const txt = normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
           if (!txt || txt.length > 160) continue;
+          if (/remove|delete/i.test(txt)) continue;
           let s = 0;
           if (curName && txt.toLowerCase() === curName.toLowerCase()) s += 60;
           else if (curName && txt.toLowerCase().includes(curName.toLowerCase())) s += 35;
@@ -1015,7 +1164,7 @@
     };
     const tap = async (el, method) => {
       try {
-        if (method === "click") el.click();
+        if (method === "click" || !isElementTopmostAtCenter(doc, el)) el.click();
         else tapElementRobust(el, { pointer: method === "pointer" });
       } catch (_e) {
         try { el.click(); } catch (_e2) {}

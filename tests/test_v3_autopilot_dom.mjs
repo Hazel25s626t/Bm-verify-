@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.25");
+    assert.equal(manifest.version, "3.2.26");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.25 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.26 strictly scoped to business.facebook.com");
   }
 
 
@@ -3321,8 +3321,117 @@ async function runTests() {
     console.log("✓ Test 63 PASS: Create Portfolio email guard — bina genuine email switcher nahi khulta");
   }
 
+
+  // TEST 64: Scan safety (live screenshot 03-43) — switcher tap ke baad Meta
+  //          ka "Remove yourself from VIVEK Agency" dialog khul jata hai.
+  //          Scan ko DANGER button ("Leave VIVEK Agency") KABHI nahi dabana;
+  //          Cancel dabakar dialog band karna hai aur dangerPopup=true
+  //          report karna hai, taaki user ko warning dikhe.
+  {
+    let trigClicks64 = 0, cancelClicked64 = false, leaveClicked64 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "VIVEK Agency", text: "VIVEK Agency" });
+        trig.click = () => {
+          trigClicks64 += 1;
+          if (trigClicks64 > 1) return;
+          const menu = makeEl("div", { role: "listbox" });
+          const only = makeEl("div", { role: "option", text: "VIVEK Agency 1111111111111" });
+          only.parentElement = menu;
+          menu.children.push(only);
+          menu.parentElement = body;
+          body.children.push(menu);
+          const dlg = makeEl("div", { role: "dialog" });
+          const h = makeEl("div", { text: "Remove yourself from VIVEK Agency" });
+          const p = makeEl("div", { text: "If you remove yourself from VIVEK Agency, you won't have access to any of the ad accounts and Pages assigned to you." });
+          const cancelBtn = makeEl("button", { text: "Cancel" });
+          cancelBtn.click = () => { cancelClicked64 = true; body.children = body.children.filter((c) => c !== dlg); };
+          const leaveBtn = makeEl("button", { text: "Leave VIVEK Agency" });
+          leaveBtn.click = () => { leaveClicked64 = true; };
+          dlg.children.push(h, p, cancelBtn, leaveBtn);
+          [h, p, cancelBtn, leaveBtn].forEach((c) => { c.parentElement = dlg; });
+          dlg.parentElement = body;
+          body.children.push(dlg);
+        };
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "VIVEK Agency\nBusiness portfolio ID: 1111111111111\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res64 = await engine.scanBusinessPortfolios(doc);
+    assert.equal(leaveClicked64, false, "SAFETY: 'Leave VIVEK Agency' (danger) button KABHI nahi dabna chahiye");
+    assert.equal(cancelClicked64, true, "Remove-dialog Cancel dabakar band hona chahiye");
+    assert.equal(res64.dangerPopup, true, "dangerPopup=true report hona chahiye taaki user ko warning dikhe");
+    assert.ok(trigClicks64 <= 2, `Danger dialog ke baad retry taps nahi hone chahiye (trigClicks=${trigClicks64})`);
+    console.log("✓ Test 64 PASS: scan safety — 'Remove yourself from' dialog Cancel se band, Leave kabhi nahi dabaya, warning report");
+  }
+
+  // TEST 65: Trigger safety — page par sirf "Remove business portfolio from
+  //          account" jaisa khatarnaak element hai to scan use trigger
+  //          bana kar TAP hi nahi karega (finder use skip karta hai).
+  {
+    let removeClicked65 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const danger = makeEl("button", { "aria-label": "Remove business portfolio from account", text: "Remove business portfolio from account" });
+        danger.click = () => { removeClicked65 = true; };
+        danger.parentElement = body;
+        body.children.push(danger);
+        body.innerText = "Current Trader\nBusiness portfolio ID: 1111111111111\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res65 = await engine.scanBusinessPortfolios(doc);
+    assert.equal(removeClicked65, false, "SAFETY: Remove wala element trigger ban kar tap NAHI hona chahiye");
+    const ids65 = (res65.candidates || []).map((c) => c.id);
+    assert.deepEqual(ids65, ["1111111111111"], `Sirf URL wala current portfolio milna chahiye (got ${JSON.stringify(ids65)})`);
+    console.log("✓ Test 65 PASS: trigger finder remove/delete elements skip karta hai — khatarnaak element tap nahi hua");
+  }
+
+
+  // TEST 66: Cookie/storage harvest (user suggestion v3.2.26) — switcher
+  //          tap kiye BINA cookies + localStorage se business IDs milne
+  //          chahiye; storage JSON me naam id ke saath pair banta hai, aur
+  //          c_user jaisa dusra cookie BM ID nahi banta.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "Current Trader", text: "Current Trader" });
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "Current Trader\nBusiness portfolio ID: 1111111111111\nSettings";
+        body.textContent = body.innerText;
+        const fakeStore = {
+          _data: {
+            selectedBusiness: '{"business_id":"4444444444444","name":"Cookie Four Traders"}',
+            junk: "no ids here at all, just some random text value",
+          },
+          get length() { return Object.keys(this._data).length; },
+          key(i) { return Object.keys(this._data)[i] || null; },
+          getItem(k) { return k in this._data ? this._data[k] : null; },
+        };
+        body._ls66 = fakeStore;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    doc.cookie = "c_user=999888777; datr=abc123; business_id=5555555555555; wd=412x915";
+    doc.defaultView = { localStorage: doc.body._ls66, sessionStorage: null };
+    const res66 = await engine.scanBusinessPortfolios(doc);
+    const ids66 = (res66.candidates || []).map((c) => c.id);
+    assert.ok(ids66.includes("1111111111111"), "current URL portfolio milna chahiye");
+    assert.ok(ids66.includes("5555555555555"), `cookie se business_id milna chahiye (got ${JSON.stringify(ids66)})`);
+    assert.ok(ids66.includes("4444444444444"), `localStorage se business_id milna chahiye (got ${JSON.stringify(ids66)})`);
+    const cand444 = (res66.candidates || []).find((c) => c.id === "4444444444444");
+    assert.equal(cand444 && cand444.name, "Cookie Four Traders", "storage JSON se naam pair hona chahiye");
+    assert.ok(!ids66.includes("999888777"), "c_user cookie ko BM ID nahi samajhna chahiye");
+    console.log("✓ Test 66 PASS: cookie + localStorage se business IDs (bina switcher tap), naam pair, c_user excluded");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 63 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 66 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

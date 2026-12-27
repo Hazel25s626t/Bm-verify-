@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.25 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.26 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -747,7 +747,7 @@
         if (r && r.ok) {
           portfolioState = { portfolios: r.portfolios || [], active: r.active || null, hints: r.nameHints || [] };
           renderPortfolios();
-          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile${r.wideScan ? " (wide scan: naya tab kholkar switcher dobara check kiya)" : ""}. Total saved: ${portfolioState.portfolios.length}.${(r.nameHints || []).length ? ` Switcher me ${(r.nameHints || []).length} aur naam mile jinka BM ID nahi mila — neeche hints se unke ID add kar do.` : ""} Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.`);
+          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile${r.wideScan ? " (wide scan: naya tab kholkar switcher dobara check kiya)" : ""}. Total saved: ${portfolioState.portfolios.length}.${(r.nameHints || []).length ? ` Switcher me ${(r.nameHints || []).length} aur naam mile jinka BM ID nahi mila — neeche hints se unke ID add kar do.` : ""} Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.${r.dangerPopup ? " ⚠️ Scan ke dauran remove-dialog band kiya gaya — kuch bhi delete/remove NAHI hua." : ""}`);
         } else {
           pfMsg((r && r.error) || "Scan nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara Scan dabao.", false);
         }
