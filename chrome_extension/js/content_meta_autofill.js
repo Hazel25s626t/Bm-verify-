@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.9).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.10).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -779,7 +779,10 @@
     if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
     const btn = ENGINE.findBusinessDetailsEditButton(document);
     if (!btn) return false;
-    try { btn.click(); } catch (_e) { return false; }
+    try {
+      if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(btn);
+      else btn.click();
+    } catch (_e) { return false; }
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
       await new Promise((r) => setTimeout(r, 300));

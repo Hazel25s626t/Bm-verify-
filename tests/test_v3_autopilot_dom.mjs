@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.9");
+    assert.equal(manifest.version, "3.2.10");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.9 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.10 strictly scoped to business.facebook.com");
   }
 
 
@@ -1638,8 +1638,176 @@ async function runTests() {
     console.log("✓ Test 29 PASS: MASTER runs ① Business Info → ② WhatsApp → ③ BM Verification one-by-one, persisting autostart across every page navigation");
   }
 
+
+  // TEST 30: EXACT user screenshot layout (Helium mobile, 28 Dec) — ONE long card:
+  //          Portfolio Edit (top) ... Business details heading + its Edit (red-circled)
+  //          ... Unverified status ... toggles ... Profile contact Edits.
+  //          Pilot must auto-tap ONLY the Business-details Edit (never Portfolio).
+  {
+    let portfolioEditClicked30 = false, bizEditClicked30 = false, profileEditClicked30 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const mk = (tag, attrs, children) => makeEl(tag, attrs, children);
+        const searchInp = mk("input", { id: "settings-search-30", placeholder: "Search settings", value: "" });
+        const headerWrap = mk("div", {}, [mk("div", { text: "Settings" }), searchInp]);
+
+        const portEditBtn = mk("button", {}, [mk("svg", {}), mk("span", { text: "Edit" })]);
+        portEditBtn.click = () => { portfolioEditClicked30 = true; };
+        const portRow = mk("div", {}, [
+          mk("div", { text: "M" }),
+          mk("div", {}, [
+            mk("div", { text: "Test Portfolio" }),
+            mk("div", { text: "Business portfolio ID: 1234567890" }),
+            mk("div", { text: "Primary Page: None" }),
+          ]),
+          mk("div", {}, [portEditBtn]),
+        ]);
+        const portHeader = mk("div", {}, [
+          mk("span", { text: "Business portfolio info" }),
+          mk("button", { text: "Permanently delete business" }),
+        ]);
+
+        const bizEditBtn = mk("button", {}, [mk("svg", {}), mk("span", { text: "Edit" })]);
+        bizEditBtn.click = () => { bizEditClicked30 = true; };
+        const bizHeaderRow = mk("div", {}, [
+          mk("div", {}, [mk("span", { text: "Business details" })]),
+          mk("div", {}, [bizEditBtn]),
+        ]);
+        const fieldRow = (label, value) =>
+          mk("div", {}, [mk("div", {}, [mk("span", { text: label })]), mk("div", { text: value })]);
+        const fieldsWrap = mk("div", {}, [
+          fieldRow("Legal business name", "TEST AGENCY"),
+          fieldRow("Address", "TEST STREET, City TESTCITY TESTSTATE 110001 India"),
+          fieldRow("Business phone number", "+910000000000"),
+          fieldRow("Website", "https://example.invalid/"),
+          fieldRow("Tax ID", "UDYAM-XX-00-0000000"),
+        ]);
+        const bizSection = mk("div", {}, [bizHeaderRow, fieldsWrap]);
+
+        const statusSection = mk("div", {}, [
+          mk("div", { text: "Business verification status" }),
+          mk("div", { text: "Unverified" }),
+          mk("div", { text: "Your business must be verified to access certain Meta products." }),
+          mk("button", { text: "View details" }),
+        ]);
+        const toggleRow = (label) =>
+          mk("div", {}, [mk("button", { role: "switch", text: label })]);
+        const profileEditBtn = mk("button", {}, [mk("svg", {}), mk("span", { text: "Edit" })]);
+        profileEditBtn.click = () => { profileEditClicked30 = true; };
+        const profileSection = mk("div", {}, [
+          mk("div", { text: "Profile contact info" }),
+          mk("div", {}, [mk("span", { text: "Name" }), mk("div", { text: "Test User" }), profileEditBtn]),
+        ]);
+
+        const bigCard = mk("div", {}, [
+          portHeader,
+          portRow,
+          bizSection,
+          statusSection,
+          toggleRow("Pages and notifications"),
+          toggleRow("Access recommendations"),
+          toggleRow("Meta One"),
+          profileSection,
+        ]);
+        const pageContainer = mk("div", {}, [bigCard]);
+        body.children.push(headerWrap, pageContainer);
+        headerWrap.parentElement = body; pageContainer.parentElement = body;
+        body.innerText =
+          "Settings Business portfolio info Test Portfolio Business portfolio ID: 1234567890 Primary Page: None Edit " +
+          "Business details Legal business name TEST AGENCY Address Business phone number Website Tax ID " +
+          "Business verification status Unverified View details Profile contact info Name Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const r30 = await pilot.executeSingleStepNow();
+    assert.equal(r30.action, "clicked_business_info_edit", "Must auto-tap the Business-details Edit on the exact screenshot layout");
+    assert.equal(bizEditClicked30, true, "Business-details Edit (red-circled in screenshot) must be clicked");
+    assert.equal(portfolioEditClicked30, false, "Portfolio Edit (top) must NEVER be clicked");
+    assert.equal(profileEditClicked30, false, "Profile-contact Edit (bottom) must NEVER be clicked");
+    console.log("✓ Test 30 PASS: exact long-card screenshot layout — Business-details Edit auto-tapped, Portfolio/Profile Edits untouched");
+  }
+
+
+  // TEST 31: Mobile-layout variants — (a) "Business details" is bare text inside the
+  //          header ROW (no exact-text heading element); (b) Edit tap opens the editor
+  //          and Auto-Pilot fills + Saves in the SAME tick (no manual tap needed)
+  {
+    // (a) bare-text heading row
+    let portClicked31 = false, bizClicked31 = false;
+    const { doc: docA31 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const portBtn = makeEl("button", {}, [makeEl("span", { text: "Edit" })]);
+        portBtn.click = () => { portClicked31 = true; };
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => { bizClicked31 = true; };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [
+            makeEl("div", { text: "Test Portfolio Business portfolio ID: 2641 Primary Page: None" }),
+            portBtn,
+          ]),
+          makeEl("div", { text: "Business details" }, [bizBtn]),
+          makeEl("div", {}, [
+            makeEl("div", {}, [makeEl("span", { text: "Legal business name" }), makeEl("div", { text: "TEST AGENCY" })]),
+          ]),
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Business portfolio info Test Portfolio Business portfolio ID Edit Business details Edit Legal business name TEST AGENCY";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilotA31 = makePilot(docA31, state);
+    const ra31 = await pilotA31.executeSingleStepNow();
+    assert.equal(bizClicked31, true, "Bare-text heading row: Business-details Edit must still be found and tapped");
+    assert.equal(portClicked31, false, "Portfolio Edit must not be clicked");
+    assert.equal(ra31.action, "clicked_business_info_edit");
+
+    // (b) Edit opens editor -> fill + Save in same tick
+    let bizClicked31b = false, saveClicked31b = false;
+    let legalInput31 = null, streetInput31 = null;
+    const { doc: docB31 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => {
+          bizClicked31b = true;
+          const dlg = makeEl("div", { role: "dialog", text: "Edit business details" });
+          const l1 = makeEl("label", { for: "b31-i1", text: "Legal business name" });
+          const i1 = makeEl("input", { id: "b31-i1", value: "OLD WRONG NAME" });
+          const l2 = makeEl("label", { for: "b31-i2", text: "Street address" });
+          const i2 = makeEl("input", { id: "b31-i2", value: "" });
+          const sBtn = makeEl("div", { role: "button", text: "Save" });
+          sBtn.click = () => { saveClicked31b = true; };
+          legalInput31 = i1;
+          streetInput31 = i2;
+          dlg.children.push(l1, i1, l2, i2, sBtn);
+          [l1, i1, l2, i2, sBtn].forEach((c) => { c.parentElement = dlg; });
+          dlg.parentElement = body;
+          body.children.push(dlg);
+        };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [makeEl("div", {}, [makeEl("span", { text: "Business details" })])]),
+          makeEl("div", {}, [bizBtn]),
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Business details Edit Legal business name TEST AGENCY";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilotB31 = makePilot(docB31, state);
+    const rb31 = await pilotB31.executeSingleStepNow();
+    assert.equal(bizClicked31b, true, "Edit must be tapped (part b)");
+    assert.ok(legalInput31 && legalInput31.value === "A J TRADERS", `After editor opens, pilot must fill in the SAME tick (got '${legalInput31 && legalInput31.value}')`);
+    assert.equal(saveClicked31b, true, "After filling, pilot must click Save in the same tick");
+    assert.ok(streetInput31 && /MISHRPUR/i.test(streetInput31.value || ""), `Street address must also be filled same-tick (got '${streetInput31 && streetInput31.value}')`);
+    assert.equal(rb31.ok, true, "Same-tick fill+save result must be ok: " + JSON.stringify(rb31));
+    console.log("✓ Test 31 PASS: bare-text heading found; Edit-open waits then fills + Saves in same tick (no manual tap, no re-click toggle)");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 29 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 31 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

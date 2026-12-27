@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.9).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.10).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -612,10 +612,10 @@
             /legal\s+business\s+name|street\s+address|business\s+phone|pin\s*code/i.test(
               (modal && (modal.innerText || modal.textContent)) || fullPageText
             );
-          const editScope = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
+          let editScope = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
           const editorInputCount = editScope ? ENGINE.collectEditableControls(doc, editScope).length : 0;
-          const editorOpen = Boolean((modal && looksLikeBizEditModal) || editorInputCount >= 2);
-          const fillScope = editScope || modal || undefined;
+          let editorOpen = Boolean((modal && looksLikeBizEditModal) || editorInputCount >= 2);
+          let fillScope = editScope || modal || undefined;
           if (editorOpen) stage1EditAttempts = 0;
 
           if (!editorOpen) {
@@ -631,25 +631,48 @@
               addLog(`Stage 1: Clicking 'Business details -> Edit' in Meta... (attempt ${stage1EditAttempts})`, "info");
               editBtn.scrollIntoView?.({ behavior: "smooth", block: "center" });
               await humanTapDelay();
-              // Full pointer sequence: Meta Comet icon buttons can miss a bare
-              // .click() when the handler sits on the svg/path inside.
-              try {
-                if (typeof MouseEvent !== "undefined" && typeof editBtn.dispatchEvent === "function") {
-                  editBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-                  editBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-                }
-              } catch (_e) {}
-              editBtn.click();
-              // If that tap did not open the editor and nothing mutated to
-              // retrigger the observer, retry automatically (bounded above).
-              if (isRunningMode() && stage1EditAttempts < 3 && typeof setTimeout === "function") {
-                setTimeout(() => {
-                  tick(true).catch(() => {});
-                }, 1200);
+              // Robust tap: pointer sequence + click on the button AND its
+              // inner clickable child (Comet handlers often sit inside;
+              // a bare outer .click() can miss on the mobile layout).
+              if (typeof ENGINE.tapElementRobust === "function") {
+                ENGINE.tapElementRobust(editBtn);
+              } else {
+                editBtn.click();
               }
-              return { ok: true, action: "clicked_business_info_edit" };
+              // Wait for the editor to actually OPEN (slow phones can take
+              // seconds; re-clicking meanwhile can toggle the drawer shut).
+              // ~15 x 400ms = up to 6s in a real browser. If it opens, fall
+              // through and fill in this SAME tick.
+              let openedScope = null;
+              for (let w = 0; w < 15 && !openedScope; w++) {
+                await ENGINE.sleep(400);
+                const s2 = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
+                const n2 = s2 ? ENGINE.collectEditableControls(doc, s2).length : 0;
+                if (n2 >= 2 || ENGINE.isBusinessDetailsEditorOpen(doc)) openedScope = s2 || ENGINE.findActiveMetaModal(doc);
+              }
+              if (openedScope) {
+                addLog("✓ Stage 1: Business details editor opened — filling now...", "ok");
+                stage1EditAttempts = 0;
+                editorOpen = true;
+                editScope = openedScope;
+                fillScope = editScope || modal || undefined;
+              } else {
+                // Editor did not open yet: retry automatically (bounded to
+                // 3 attempts above, then an honest pause message).
+                if (isRunningMode() && stage1EditAttempts < 3 && typeof setTimeout === "function") {
+                  setTimeout(() => {
+                    tick(true).catch(() => {});
+                  }, 1500);
+                }
+                return { ok: true, action: "clicked_business_info_edit" };
+              }
             } else {
-              addLog("Stage 1: Could not find 'Business details -> Edit' button automatically — click the pencil/Edit icon next to Business details in Meta (Auto-Pilot fills as soon as the editor opens).", "warn");
+              let diagTxt = "";
+              try {
+                const d = ENGINE.diagnoseCurrentMetaPage(doc);
+                diagTxt = ` (diagnose: editor_open=${d.editor_open}, edit_found=${d.edit_button_found}, editable_inputs=${d.editable_inputs})`;
+              } catch (_e) {}
+              addLog(`Stage 1: Could not find 'Business details -> Edit' button automatically${diagTxt} — click the pencil/Edit icon next to Business details in Meta (Auto-Pilot fills as soon as the editor opens).`, "warn");
               return { ok: false, reason: "no_edit_btn" };
             }
           }

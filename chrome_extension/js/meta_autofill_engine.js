@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.9).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.10).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -648,7 +648,7 @@
     const headingEls = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p"))
       .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
       .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
-      .filter((h) => /^business\s+details\s*:?$/i.test(h.txt));
+      .filter((h) => /^business\s+details(\s+edit)?\s*:?$/i.test(h.txt));
     const depthOf = (el) => {
       let d = 0;
       let cur = el;
@@ -669,6 +669,11 @@
             for (let i = 0; i < 5 && anc && anc !== cur; i++) {
               const atxt = normalizeText(anc.innerText || anc.textContent || "");
               if (/^(portfolio\s+name|primary\s+page|business\s+portfolio\s+id)\b/i.test(atxt)) return false;
+              // Also excluded once the climb reaches a Portfolio-section
+              // ancestor (its text mentions the portfolio ID / primary page)
+              // — at that level "first Edit in DOM order" would be-upstream
+              // Portfolio Edit, so prefer to keep climbing / use sandwich.
+              if (anc !== b && /business\s+portfolio\s+id|primary\s+page/i.test(atxt)) return false;
               anc = anc.parentElement;
             }
             return true;
@@ -679,6 +684,57 @@
           }
         }
         cur = cur.parentElement;
+      }
+    }
+
+    // 1.5) Document-order sandwich: Edit button between the "Business details"
+    //      heading and the "Legal business name" label (exact layout in the
+    //      user's 28 Dec screenshot — Portfolio Edit is before the heading,
+    //      Profile-contact Edit is after the fields).
+    {
+      const sandwichHeadings = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p"))
+        .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+        .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
+        .filter((h) => /^business\s+details\b/i.test(h.txt) && h.txt.length <= 45)
+        .sort((a, b) => depthOf(b.el) - depthOf(a.el));
+      const legalEls = Array.from(doc.body.querySelectorAll("span, div, label, p"))
+        .filter((el) => !isInsideAssistant(el) && isElementVisible(el) && /^legal\s+business\s+name\b/i.test(normalizeText(el.textContent || "")));
+      let orderMap = null;
+      const orderIndex = (el) => {
+        if (!orderMap) {
+          orderMap = new Map();
+          let idx = 0;
+          const walk = (node) => {
+            if (!node) return;
+            orderMap.set(node, idx++);
+            const kids = node.children || node.childNodes;
+            if (kids) Array.from(kids).forEach(walk);
+          };
+          walk(doc.body);
+        }
+        return orderMap.has(el) ? orderMap.get(el) : null;
+      };
+      const posOf = (base, el) => {
+        if (!el || base === el) return 0;
+        if (typeof base.compareDocumentPosition === "function" && typeof el.compareDocumentPosition === "function") {
+          try { return base.compareDocumentPosition(el) & 4 ? 1 : -1; } catch (_e) { /* fall through */ }
+        }
+        const a = orderIndex(base);
+        const b2 = orderIndex(el);
+        if (a === null || b2 === null) return 0;
+        return b2 > a ? 1 : -1;
+      };
+      for (const { el: heading } of sandwichHeadings.slice(0, 3)) {
+        const legalEl = legalEls.find((le) => posOf(heading, le) === 1) || null;
+        const cands = Array.from(
+          doc.body.querySelectorAll('button, [role="button"], a[role="button"], a[href], div[tabindex], span[tabindex]')
+        )
+          .filter(isEditLike)
+          .filter((b) => posOf(heading, b) === 1 && (!legalEl || posOf(b, legalEl) === 1));
+        if (cands.length) {
+          const explicit = cands.filter(isExplicitEdit);
+          return explicit.length ? explicit[0] : cands[0];
+        }
       }
     }
 
@@ -1054,7 +1110,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.9: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.10: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1881,6 +1937,35 @@
   }
 
   /**
+   * Tap an element the way a finger would: pointer sequence on the element
+   * and on its inner clickable child (Comet often binds the handler to the
+   * inner span/div), then a real .click() on both. Bare .click() on the
+   * outer wrapper can miss when the handler sits inside.
+   */
+  function tapElementRobust(el) {
+    if (!el) return false;
+    const targets = [];
+    try {
+      const inner =
+        (typeof el.querySelector === "function" && el.querySelector("span, div, svg")) || el.firstElementChild || null;
+      if (inner && inner !== el) targets.push(inner);
+    } catch (_e) {}
+    targets.push(el);
+    for (const target of targets) {
+      try {
+        if (typeof MouseEvent !== "undefined" && typeof target.dispatchEvent === "function") {
+          target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+        }
+      } catch (_e) {}
+    }
+    for (const target of targets) {
+      try { target.click?.(); } catch (_e) {}
+    }
+    return true;
+  }
+
+  /**
    * Safely click a specific visible Meta navigation button matching pattern.
    * HARD GUARD: Refuses to click any final Submit button unless allowFinalSubmit === true!
    */
@@ -2062,6 +2147,7 @@
     detectMetaPageContext,
     detectActivePortfolioName,
     findBusinessDetailsEditButton,
+    tapElementRobust,
     isBusinessDetailsEditorOpen,
     findBusinessDetailsEditScope,
     buildMetaUrlPreservingBusinessId,
