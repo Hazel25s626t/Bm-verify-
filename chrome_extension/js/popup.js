@@ -125,6 +125,12 @@ $("btn-whatsapp").addEventListener("click", async () => {
   else showMsg((r && r.error) || "Could not launch WhatsApp creation.", false);
 });
 
+$("btn-show-active-tab").addEventListener("click", async () => {
+  const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+  if (r && r.ok) showMsg("📺 Active Meta tab saamne la diya — panel wahin khula hai.", true);
+  else showMsg((r && r.error) || "Could not show the active Meta tab.", false);
+});
+
 $("btn-hud").addEventListener("click", async () => {
   const r = await sendBg({ type: "INJECT_OR_SHOW_PANEL_ACTIVE_TAB" });
   if (r && r.ok) showMsg(r.message || "🛡️ Auto-Pilot HUD opened on Meta!", true);

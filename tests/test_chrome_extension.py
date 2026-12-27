@@ -23,7 +23,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.11"
+    assert manifest["version"] == "3.2.12"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -37,7 +37,7 @@ def test_manifest_v3_security_and_files() -> None:
     assert (EXT_DIR / manifest["action"]["default_popup"]).exists()
     csp = manifest.get("content_security_policy", {}).get("extension_pages", "")
     # Chrome MV3 rejects the whole manifest if extension_pages CSP contains
-    # insecure values such as "blob:" (v3.2.11 load failure on Android/Helium).
+    # insecure values such as "blob:" (v3.2.12 load failure on Android/Helium).
     assert "blob:" not in csp, csp
     # Some Chromium builds (Android Helium) also reject a worker-src directive
     # in MV3 extension_pages (v3.2.2 still failed to load). Keep the exact
@@ -89,6 +89,13 @@ def test_manifest_v3_security_and_files() -> None:
     assert "hud-fill-business-info" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Fill button"
     assert "hud-start-bm-verify" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Start Verification button"
     assert "hud-mini-task" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Mini (collapsed) panel needs the quick task buttons too"
+    assert "makePanelDraggable" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel must be draggable anywhere (header/pill grip)"
+    assert "quickActionsHtml" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Expanded panel needs the persistent Quick Actions (MASTER + separate + Stop)"
+    assert "hud-show-tab" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs the Show Active Tab option"
+    assert "tl-stage15" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Tools needs the WhatsApp Accounts page navigation"
+    assert "SHOW_ACTIVE_META_TAB" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "btn-show-active-tab" in popup_html, "Popup needs the Show Active Tab button"
+    assert "btn-show-active-tab" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs the Show Active Tab button"
     assert "hud-mini-stop" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Mini panel needs the Stop button"
     assert "findWhatsAppAddButton" in (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8"), "Engine needs the correct WhatsApp + Add finder"
     assert "hud-stop-btn" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs Stop All Process buttons"
@@ -310,11 +317,11 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.11 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.12 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.11"
+    assert root_manifest["version"] == "3.2.12"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

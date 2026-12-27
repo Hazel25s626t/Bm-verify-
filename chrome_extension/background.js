@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.11).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.12).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -176,6 +176,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           return;
         }
         sendResponse({ ok: true, stopped: true, resp: resp || null });
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "SHOW_ACTIVE_META_TAB") {
+    // Bring the tab where the extension is working to the front: focus its
+    // window, activate the tab, and expand the panel there.
+    findBestMetaTab().then(async ({ tab }) => {
+      if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
+        chrome.tabs.create({ url: STAGE1_URL }, (created) => {
+          sendResponse({ ok: true, openedNewTab: true, tabId: created && created.id });
+        });
+        return;
+      }
+      await ensureContentScriptInjected(tab.id);
+      try {
+        if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true });
+      } catch (_e) {}
+      chrome.tabs.update(tab.id, { active: true }, () => {
+        safeSendMessage(tab.id, { type: "SHOW_PANEL_EXPANDED" }, (resp) => {
+          sendResponse({ ok: true, tabId: tab.id, resp: resp || null });
+        });
       });
     });
     return true;

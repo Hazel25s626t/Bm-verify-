@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.11).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.12).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -73,6 +73,76 @@
         })
       : null;
 
+  const PANEL_POS_KEY = "bm_verify_panel_pos_v1";
+  function loadPanelPos() {
+    try {
+      const raw = localStorage.getItem(PANEL_POS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed.left === "number" && typeof parsed.top === "number" ? parsed : null;
+    } catch (_e) { return null; }
+  }
+  function savePanelPos(pos) {
+    try { localStorage.setItem(PANEL_POS_KEY, JSON.stringify(pos)); } catch (_e) {}
+  }
+  function applyPanelPos(host, pos) {
+    if (!host || !pos) return;
+    const w = host.offsetWidth || 360;
+    const h = host.offsetHeight || 120;
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 640;
+    const left = Math.min(Math.max(6, pos.left), Math.max(6, vw - w - 6));
+    const top = Math.min(Math.max(6, pos.top), Math.max(6, vh - Math.min(h, vh) - 6));
+    host.style.setProperty("right", "auto", "important");
+    host.style.setProperty("left", `${left}px`, "important");
+    host.style.setProperty("top", `${top}px`, "important");
+  }
+  // Drag the panel anywhere by its header/pill (like moving a tab/window).
+  // Position persists across page reloads; double-click resets to top-right.
+  // A drag suppresses the trailing click so buttons don't fire accidentally.
+  function makePanelDraggable(host, handle) {
+    if (!host || !handle || handle.__bmDragWired) return;
+    handle.__bmDragWired = true;
+    handle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const rect = host.getBoundingClientRect();
+      let moved = false;
+      const onMove = (e) => {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        handle.style.cursor = "grabbing";
+        applyPanelPos(host, { left: rect.left + dx, top: rect.top + dy });
+      };
+      const onUp = () => {
+        document.removeEventListener("pointermove", onMove, true);
+        document.removeEventListener("pointerup", onUp, true);
+        handle.style.cursor = "";
+        if (moved) {
+          const r2 = host.getBoundingClientRect();
+          savePanelPos({ left: r2.left, top: r2.top });
+          const suppress = (ce) => {
+            ce.stopPropagation();
+            ce.preventDefault();
+            document.removeEventListener("click", suppress, true);
+          };
+          document.addEventListener("click", suppress, true);
+          setTimeout(() => document.removeEventListener("click", suppress, true), 400);
+        }
+      };
+      document.addEventListener("pointermove", onMove, true);
+      document.addEventListener("pointerup", onUp, true);
+    });
+    handle.addEventListener("dblclick", () => {
+      try { localStorage.removeItem(PANEL_POS_KEY); } catch (_e) {}
+      host.style.setProperty("left", "auto", "important");
+      host.style.setProperty("right", "16px", "important");
+      host.style.setProperty("top", "72px", "important");
+    });
+  }
+
   function ensureHost() {
     let host = document.getElementById(HOST_ID);
     if (!host) {
@@ -88,6 +158,11 @@
       host.__bmShadow = host.attachShadow({ mode: "open" });
     } else if (!host.__bmShadow) {
       host.__bmShadow = host.attachShadow({ mode: "open" });
+    }
+    applyPanelPos(host, loadPanelPos());
+    if (!host.__bmResizeWired) {
+      host.__bmResizeWired = true;
+      window.addEventListener("resize", () => applyPanelPos(host, loadPanelPos()));
     }
     return host.__bmShadow;
   }
@@ -161,6 +236,15 @@
       if (expand) panelExpanded = true;
       render();
     };
+    const showActiveTabNow = async () => {
+      manualStatusMsg = "📺 Extension wala tab saamne la raha hoon…";
+      panelExpanded = true;
+      render();
+      const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+      manualStatusMsg =
+        r && r.ok ? "📺 Yehi tab hai jahan extension work kar raha hai — panel yahin dikhega." : (r && r.error) || "Meta tab nahi mila.";
+      render();
+    };
 
     if (!panelExpanded) {
       shadow.innerHTML = `
@@ -168,36 +252,46 @@
           .launcher {
             display: inline-flex; align-items: center; gap: 8px;
             background: #0b1120; color: #f8fafc; border: 1.5px solid rgba(99,102,241,0.6);
-            border-radius: 999px; padding: 9px 15px; cursor: pointer;
+            border-radius: 999px; padding: 9px 15px; cursor: grab; touch-action: none; user-select: none;
             font-size: 12.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .dot { width: 9px; height: 9px; border-radius: 50%; background: ${st.dot}; ${st.pulse ? "box-shadow:0 0 0 4px rgba(16,185,129,0.3);" : ""} }
-          .mini-bar { display: inline-flex; align-items: center; gap: 6px; }
-          .mini-btn {
-            width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(99,102,241,0.6);
-            background: #0b1120; color: #fff; font-size: 15px; cursor: pointer;
-            display: inline-flex; align-items: center; justify-content: center;
-            box-shadow: 0 8px 20px rgba(15,23,42,0.3);
+          .mini-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+          .mini-chips { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; max-width: 292px; }
+          .mini-chip {
+            border-radius: 999px; border: 1px solid rgba(99,102,241,0.55);
+            background: #0b1120; color: #f8fafc; font-size: 10.5px; font-weight: 700;
+            padding: 6px 10px; cursor: pointer; box-shadow: 0 6px 16px rgba(15,23,42,0.28);
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
-          .mini-btn:hover { background: #1e1b4b; }
-          .mini-stop { border-color: rgba(220,38,38,0.7); }
+          .mini-chip:hover { background: #1e1b4b; }
+          .chip-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); border-color: rgba(167,139,250,0.8); }
+          .chip-master:hover { background: #6d28d9; }
+          .mini-stop { border-color: rgba(220,38,38,0.75); background: #450a0a; }
+          .mini-grip { opacity: .65; font-size: 11px; }
         </style>
-        <div class="mini-bar">
-          <button class="launcher" id="hud-expand" type="button">
+        <div class="mini-card">
+          <button class="launcher" id="hud-expand" type="button" title="Tap = panel kholo · Drag = panel kahin bhi le jao · Double-click = default jagah">
             <span class="dot"></span>
             <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
+            <span class="mini-grip">⠿</span>
           </button>
-          <button class="mini-btn hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀</button>
-          <button class="mini-btn hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋</button>
-          <button class="mini-btn hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬</button>
-          <button class="mini-btn hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️</button>
-          <button class="mini-btn mini-stop" id="hud-mini-stop" type="button" title="Stop All Process">🛑</button>
+          <div class="mini-chips">
+            <button class="mini-chip chip-master hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀 MASTER</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋 Fill Info</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬 WhatsApp</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️ BM Verify</button>
+            <button class="mini-chip hud-show-tab" type="button" title="Show Active Tab — extension wala tab saamne lao">📺 Tab</button>
+            <button class="mini-chip mini-stop" id="hud-mini-stop" type="button" title="Stop All Process">🛑 Stop</button>
+          </div>
         </div>
       `;
       shadow.getElementById("hud-expand").addEventListener("click", () => {
         panelExpanded = true;
         render();
       });
+      try { makePanelDraggable(shadow.host, shadow.getElementById("hud-expand")); } catch (_e) {}
       shadow.querySelectorAll(".hud-mini-task").forEach((b) => {
         b.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -211,6 +305,12 @@
           stopAllNow(false);
         });
       }
+      shadow.querySelectorAll(".hud-show-tab").forEach((b) => {
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          showActiveTabNow();
+        });
+      });
       return;
     }
 
@@ -378,25 +478,55 @@
     } else if (activeDrawer === "tools") {
       drawerHtml = `
         <div class="drawer">
-          <div class="drawer-title">Direct Controls &amp; Step Navigation</div>
+          <div class="drawer-title">🧰 Tools</div>
+          <div class="tool-group-title">Run — sab kaam order mein ya alag‑alag</div>
+          <button class="btn btn-master sm hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All in Order</button>
           <div class="grid-2">
-            <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 1 · Edit Business Info Now</button>
-            <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit? (Diagnose Page)</button>
-            <button class="btn btn-slate sm" id="tl-stage1" type="button">📋 Fill Business Info Page</button>
-            <button class="btn btn-slate sm" id="tl-stage2" type="button">🛡️ Business Verification Page</button>
-          </div>
-          <div class="grid-2">
-            <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
-            <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
-          </div>
-          <div class="grid-2">
-            <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
-            <button class="btn btn-slate sm" id="tl-audit" type="button">🔍 Audit Screen vs PDF</button>
+            <button class="btn btn-indigo-soft sm hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+            <button class="btn btn-indigo-soft sm hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+            <button class="btn btn-green sm hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
             <button class="btn btn-red sm hud-stop-btn" type="button">🛑 Stop All Process</button>
           </div>
+          <div class="tool-group-title">Is page par actions</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 Edit Business Info Now</button>
+            <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
+            <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
+            <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
+          </div>
+          <div class="tool-group-title">Pages par jayein</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-stage1" type="button">📋 Business Info Page</button>
+            <button class="btn btn-slate sm" id="tl-stage15" type="button">💬 WhatsApp Accounts Page</button>
+            <button class="btn btn-slate sm" id="tl-stage2" type="button">🛡️ Business Verification Page</button>
+            <button class="btn btn-slate sm hud-show-tab" id="tl-show-tab" type="button">📺 Show Active Tab</button>
+          </div>
+          <div class="tool-group-title">Check / Diagnose</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit?</button>
+            <button class="btn btn-slate sm" id="tl-audit" type="button">📋 Audit Screen vs PDF</button>
+          </div>
+          <div class="fine-print">💡 Panel ko header (⠿) pakad kar kahin bhi ghaseet sakte hain — jagah yaad rahegi. Header par double‑click = wapas default (upar‑right).</div>
         </div>
       `;
     }
+
+    const isRunningNow = ["running_full", "running_stage1", "running_stage2", "running_whatsapp"].includes(snap.mode);
+    const quickActionsHtml =
+      isRunningNow || snap.mode === "awaiting_submit_approval"
+        ? ""
+        : `
+          <div class="qa-box">
+            <div class="qa-title">Quick Actions — sab kaam, order ya alag‑alag</div>
+            <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All in Order (Info → WhatsApp → Verify)</button>
+            <div class="grid-2">
+              <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+              <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+              <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+              <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+            </div>
+            <button class="btn btn-ghost hud-show-tab" type="button">📺 Show Active Tab — extension wala tab saamne lao</button>
+          </div>`;
 
     const recentLogs = (snap.logs || []).slice(0, 4);
     const logsHtml = recentLogs.length
@@ -477,6 +607,11 @@
         .btn-red:hover { background: #b91c1c; }
         .btn-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); color: #fff; box-shadow: 0 4px 14px rgba(124,58,237,0.32); font-size: 13px; padding: 11px; line-height: 1.35; }
         .btn-master:hover { background: #6d28d9; }
+        .hdr { cursor: grab; touch-action: none; user-select: none; }
+        .hdr-grip { color: #94a3b8; font-size: 15px; line-height: 1; cursor: grab; padding-right: 2px; }
+        .qa-box { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
+        .qa-title { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #64748b; }
+        .tool-group-title { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-top: 4px; }
         .btn-slate { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
         .btn-slate:hover { background: #e2e8f0; }
         .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
@@ -539,8 +674,9 @@
       </style>
 
       <div class="hud">
-        <div class="hdr">
+        <div class="hdr" title="Drag karke panel kahin bhi le jayein · Double-click = default jagah reset">
           <div class="brand">
+            <span class="hdr-grip">⠿</span>
             <span class="brand-ico">⚡</span>
             <div>
               <div class="brand-name">BM Verify Auto-Pilot</div>
@@ -575,6 +711,7 @@
           }
 
           ${heroActionHtml}
+          ${quickActionsHtml}
           ${manualStatusMsg ? `<div class="manual-msg">${escHtml(manualStatusMsg)}</div>` : ""}
           ${logsHtml}
 
@@ -591,6 +728,8 @@
         </div>
       </div>
     `;
+
+    try { makePanelDraggable(shadow.host, shadow.querySelector(".hdr")); } catch (_e) {}
 
     // Wire header controls
     shadow.getElementById("hud-min").addEventListener("click", () => {
@@ -709,6 +848,10 @@
       b.addEventListener("click", () => launchByMode(b.getAttribute("data-mode")));
     });
 
+    shadow.querySelectorAll(".hud-show-tab").forEach((b) => {
+      b.addEventListener("click", () => showActiveTabNow());
+    });
+
     const stepNowBtn = shadow.getElementById("hud-step-now");
     if (stepNowBtn) {
       stepNowBtn.addEventListener("click", async () => {
@@ -821,6 +964,9 @@
         render();
       });
       shadow.getElementById("tl-stage2").addEventListener("click", () => { window.location.href = stage2Url; });
+      shadow.getElementById("tl-stage15").addEventListener("click", () => {
+        window.location.href = ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, location.href);
+      });
       shadow.getElementById("tl-attach-pdf").addEventListener("click", async () => {
         const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
         if (!pdfRes || !pdfRes.ok) {

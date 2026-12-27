@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.11 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.12 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -489,6 +489,15 @@
         r.ok ? "ok" : "warn"
       );
       setTimeout(refreshMetaTabIndicator, 1500);
+    });
+
+    $("btn-show-active-tab").addEventListener("click", async () => {
+      const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+      setBanner(
+        r && r.ok ? "📺 Active Meta tab saamne la diya — extension wahin work kar raha hai." : (r && r.error) || "Install extension to show the active tab.",
+        r && r.ok ? "ok" : "warn"
+      );
+      setTimeout(refreshMetaTabIndicator, 800);
     });
 
     $("btn-stop-all").addEventListener("click", async () => {
