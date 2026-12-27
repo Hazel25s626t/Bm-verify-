@@ -696,6 +696,112 @@ async function runTests() {
     console.log("✓ Test 13 PASS: Upload Documents selects 'UDYAM Registration Certificate (MSME)', attaches original .pdf & warns on .jpg screenshot");
   }
 
+  // TEST 13b: Screenshots 01-36-04 + 01-36-20 — TWO upload areas sharing the same
+  // "Select a document type" placeholder. Zone-scoped dropdowns must set UDYAM in
+  // area 1 and Business Registration in area 2, the PDF must land in BOTH hidden
+  // file inputs, the "Upload" picker bars must NOT be clicked, then Next.
+  {
+    let udyamOptClicked = false, bizRegOptClicked = false, up1Clicked = false, up2Clicked = false, nextClicked = false;
+    let attachedName1 = "", attachedName2 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optUdyam = makeEl("div", { role: "option", text: "UDYAM Registration Certificate (MSME) Recommended" });
+        optUdyam.click = () => { udyamOptClicked = true; combo1.innerText = optUdyam.innerText; combo1.textContent = optUdyam.innerText; };
+        const list1 = makeEl("div", { role: "listbox" }, [optUdyam]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp1.dispatchEvent = (ev) => { if (ev.type === "change" && inp1.files && inp1.files[0]) attachedName1 = inp1.files[0].name; };
+        const up1 = makeEl("div", { role: "button", text: "Upload" });
+        up1.click = () => { up1Clicked = true; };
+        const zone1 = makeEl("div", {}, [heading1, combo1, list1, inp1, up1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg = makeEl("div", { role: "option", text: "Business Registration or License Document" });
+        optBizReg.click = () => { bizRegOptClicked = true; combo2.innerText = optBizReg.innerText; combo2.textContent = optBizReg.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg]);
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => { if (ev.type === "change" && inp2.files && inp2.files[0]) attachedName2 = inp2.files[0].name; };
+        const up2 = makeEl("div", { role: "button", text: "Upload" });
+        up2.click = () => { up2Clicked = true; };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, inp2, up2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title, zone1, zone2, nextBtn]);
+        body.children.push(dlg);
+        body.innerText = "Upload documents Verify legal business name Select a document type Upload Verify phone number Select a document type Upload Back Next";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r = await pilot.executeSingleStepNow();
+    assert.equal(udyamOptClicked, true, "Zone 1 (legal name) must select UDYAM Registration Certificate (MSME)");
+    assert.equal(bizRegOptClicked, true, "Zone 2 (phone) must select Business Registration or License Document");
+    assert.equal(attachedName1, "Print _ Udyam Registration Certificate (23).pdf", "Zone 1 hidden file input must receive the original PDF");
+    assert.equal(attachedName2, "Print _ Udyam Registration Certificate (23).pdf", "Zone 2 hidden file input must receive the same original PDF");
+    assert.equal(up1Clicked, false, "Must NOT click the Upload file-picker bar (area 1)");
+    assert.equal(up2Clicked, false, "Must NOT click the Upload file-picker bar (area 2)");
+    assert.equal(nextClicked, true, "Next must be clicked once both areas show the PDF");
+    assert.equal(r.attached_all_zones, true);
+    console.log("✓ Test 13b PASS: Two-zone upload — zone-scoped UDYAM/Business-Reg dropdowns, PDF in BOTH inputs, Upload bars untouched, Next clicked");
+  }
+
+  // TEST 13c: Screenshot 01-36-20 — area 1 already shows an attached .jpg screenshot
+  // with a trash/remove button. Auto-Pilot must remove that preview, attach the
+  // original PDF to both areas, and advance (no screenshot deadlock).
+  {
+    let trashClicked = false, nextClicked = false;
+    let attachedName1 = "", attachedName2 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optUdyam = makeEl("div", { role: "option", text: "UDYAM Registration Certificate (MSME) Recommended" });
+        optUdyam.click = () => { combo1.innerText = optUdyam.innerText; combo1.textContent = optUdyam.innerText; };
+        const list1 = makeEl("div", { role: "listbox" }, [optUdyam]);
+        const fileNameEl = makeEl("div", { text: "Screenshot_2026-12-25-01-36-20_photo.jpg" });
+        const trashBtn = makeEl("button", { "aria-label": "Remove file" });
+        trashBtn.click = () => { trashClicked = true; fileNameEl.innerText = ""; fileNameEl.textContent = ""; };
+        const preview = makeEl("div", {}, [fileNameEl, trashBtn]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp1.dispatchEvent = (ev) => { if (ev.type === "change" && inp1.files && inp1.files[0]) attachedName1 = inp1.files[0].name; };
+        const zone1 = makeEl("div", {}, [heading1, combo1, list1, preview, inp1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg = makeEl("div", { role: "option", text: "Business Registration or License Document" });
+        optBizReg.click = () => { combo2.innerText = optBizReg.innerText; combo2.textContent = optBizReg.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg]);
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => { if (ev.type === "change" && inp2.files && inp2.files[0]) attachedName2 = inp2.files[0].name; };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, inp2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title, zone1, zone2, nextBtn]);
+        body.children.push(dlg);
+        // NOTE: no `body.textContent = body.innerText` here — the fake DOM setter
+        // would bake a stale snapshot (incl. the .jpg filename) into body text
+        // forever, unlike a real browser's live text after trash removal.
+        body.innerText = "Upload documents Verify legal business name Select a document type Verify phone number Select a document type Back Next";
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r = await pilot.executeSingleStepNow();
+    assert.equal(trashClicked, true, "Must click the preview trash/remove button for the attached .jpg screenshot");
+    assert.equal(attachedName1, "Print _ Udyam Registration Certificate (23).pdf", "Zone 1 must receive the original PDF after screenshot removal");
+    assert.equal(attachedName2, "Print _ Udyam Registration Certificate (23).pdf", "Zone 2 must receive the original PDF");
+    assert.equal(r.screenshot_warning, undefined, "Must not deadlock on the removed screenshot");
+    assert.equal(nextClicked, true, "Next must be clicked after both areas show the PDF");
+    console.log("✓ Test 13c PASS: Attached .jpg screenshot preview removed via trash button, original PDF attached to both areas, Next clicked");
+  }
+
   // TEST 14: Screenshot 01-36-37 (Send text) + Screenshot 01-36-51 (OTP HARD PAUSE & AUTO-RESUME) + CAPTCHA GUARD
   {
     let sendTextClicked = false;
@@ -776,10 +882,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.0");
+    assert.equal(manifest.version, "3.2.1");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.0 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.1 strictly scoped to business.facebook.com");
   }
 
   engine.sleep = origSleep;

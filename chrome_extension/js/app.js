@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.0 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.1 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -313,12 +313,21 @@
       if (!p.website) missing.push("genuine HTTPS website");
       if (!p.proprietor_name) missing.push("proprietor name (optional)");
 
-      setBanner(
-        `✓ Extracted '${p.business_name || "Business"}' (${p.udyam_registration_number || "No Reg. No."}) — ${p.city_district || ""}, ${p.state || ""} ${p.pin_code || ""}. Original PDF locked unmodified.${
-          missing.length ? " Double-check: " + missing.join(", ") + "." : ""
-        }`,
-        "ok"
-      );
+      if (!p.business_name && !p.udyam_registration_number) {
+        // PDF itself is locked/stored for Meta upload, but its text layer could
+        // not be read in this browser — never claim a successful extraction.
+        setBanner(
+          `⚠️ PDF attached & locked unmodified ('${file.name}'), but its text could not be read in this browser. Paste the certificate text below or type your genuine details in Step 2 — the locked PDF will still be used for Meta upload.`,
+          "err"
+        );
+      } else {
+        setBanner(
+          `✓ Extracted '${p.business_name || "Business"}' (${p.udyam_registration_number || "No Reg. No."}) — ${p.city_district || ""}, ${p.state || ""} ${p.pin_code || ""}. Original PDF locked unmodified.${
+            missing.length ? " Double-check: " + missing.join(", ") + "." : ""
+          }`,
+          "ok"
+        );
+      }
     } catch (err) {
       setBanner("PDF extraction error: " + (err.message || err), "err");
     }
@@ -342,7 +351,10 @@
     // PDF dropzone & file picker
     const dz = $("pdf-dropzone");
     const fi = $("pdf-file-input");
-    dz.addEventListener("click", () => fi.click());
+    dz.addEventListener("click", (e) => {
+      if (e.target === fi) return; // input sits inside the dropzone; its click bubbles here
+      fi.click();
+    });
     dz.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -543,5 +555,27 @@
     setInterval(refreshMetaTabIndicator, 4000);
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  // CRITICAL: bootstrap.js injects this classic script dynamically after the
+  // ES modules load. On slower loads (Brave, side panel) that can be AFTER
+  // DOMContentLoaded has already fired — a plain listener then never runs,
+  // init() never wires the dropzone/file-picker, and PDF attach looks dead.
+  // Start immediately when the document is already parsed; guard once.
+  let _initStarted = false;
+  function initOnce() {
+    if (_initStarted) return;
+    _initStarted = true;
+    Promise.resolve()
+      .then(init)
+      .catch((err) => {
+        console.error("BM Verify dashboard init failed:", err);
+        try {
+          setBanner("Dashboard failed to start: " + (err && err.message ? err.message : err) + " — please reload the extension page.", "err");
+        } catch (_e) {}
+      });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initOnce);
+  } else {
+    initOnce();
+  }
 })();
