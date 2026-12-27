@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.15).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.16).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -23,6 +23,7 @@
   }
 
   let currentState = null;
+  let activePortfolio = null; // Dashboard Scan & Select se chuna hua target portfolio {name,id}
   let panelExpanded = true;
   let activeDrawer = ""; // "" | "edit" | "copy" | "tools"
   let manualStatusMsg = "";
@@ -51,6 +52,10 @@
   async function refreshState() {
     const res = await sendBg({ type: "GET_PROFILE_STATE" });
     if (res && res.ok && res.state) currentState = res.state;
+    try {
+      const pf = await sendBg({ type: "GET_PORTFOLIO_STATE" });
+      if (pf && pf.ok) activePortfolio = pf.active || null;
+    } catch (_e) {}
   }
 
   async function copyText(text, btnEl) {
@@ -219,7 +224,12 @@
         running_whatsapp: /whatsapp_accounts/,
         running_stage2: /security_center/,
       }[mode];
-      if (pilot && hereRe && hereRe.test(location.href)) {
+      let wrongPortfolio = false;
+      try {
+        const curBid = new URL(location.href).searchParams.get("business_id") || "";
+        wrongPortfolio = Boolean(activePortfolio && activePortfolio.id && curBid && curBid !== String(activePortfolio.id));
+      } catch (_e) {}
+      if (pilot && hereRe && hereRe.test(location.href) && !wrongPortfolio) {
         pilot.startPilot(mode);
       } else {
         const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode, openFreshPage: true });
@@ -340,6 +350,19 @@
       });
       return;
     }
+
+    // Selected target portfolio (Dashboard Scan & Select) indicator
+    let targetPortfolioHtml = "";
+    try {
+      if (activePortfolio && activePortfolio.id) {
+        const curBid = new URL(location.href).searchParams.get("business_id") || "";
+        const tName = escHtml(activePortfolio.name || activePortfolio.id);
+        targetPortfolioHtml =
+          curBid && curBid !== String(activePortfolio.id)
+            ? `<div class="target-pf-warn">⚠️ Target portfolio: <strong>${tName}</strong> — ye page dusre portfolio ka hai. Fill/Verify dabane par sahi portfolio ka page khulega.</div>`
+            : `<div class="target-pf-ok">🎯 Target portfolio: <strong>${tName}</strong> ✓ isi par kaam hoga</div>`;
+      }
+    } catch (_e) {}
 
     // Contextual primary action area
     let heroActionHtml = "";
@@ -611,6 +634,8 @@
           background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px;
         }
         .biz-name { font-weight: 700; font-size: 13.5px; color: #0f172a; }
+        .target-pf-ok { margin-top: 6px; font-size: 11.5px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 5px 8px; }
+        .target-pf-warn { margin-top: 6px; font-size: 11.5px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 5px 8px; }
         .biz-meta { font-size: 11.3px; color: #475569; margin-top: 2px; }
         .pipeline { display: flex; align-items: center; gap: 5px; }
         .p-step {
@@ -734,6 +759,7 @@
               ? `<div class="biz-card">
                   <div class="biz-name">${escHtml(snap.businessName || "(Name missing)")}</div>
                   <div class="biz-meta">${escHtml(snap.regNo || "No Reg. No.")} · ${escHtml([profile.city_district, profile.state].filter(Boolean).join(", ") || "Address missing")}</div>
+                  ${targetPortfolioHtml}
                 </div>`
               : ""
           }
@@ -1053,6 +1079,17 @@
         sendResponse({ ok: true, diagnosis: d });
         return true;
       }
+      if (msg.type === "SCAN_PORTFOLIOS") {
+        (async () => {
+          try {
+            const res = await ENGINE.scanBusinessPortfolios(document);
+            sendResponse({ ok: true, current: res.current, candidates: res.candidates });
+          } catch (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+          }
+        })();
+        return true;
+      }
       if (msg.type === "PING_PANEL") {
         sendResponse({ ok: true, mounted: true });
         return true;
@@ -1114,6 +1151,10 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === "local" && changes.bm_verify_extension_state_v1 && changes.bm_verify_extension_state_v1.newValue) {
         currentState = changes.bm_verify_extension_state_v1.newValue;
+        render();
+      }
+      if (area === "local" && changes.bm_active_portfolio_v1) {
+        activePortfolio = changes.bm_active_portfolio_v1.newValue || null;
         render();
       }
     });

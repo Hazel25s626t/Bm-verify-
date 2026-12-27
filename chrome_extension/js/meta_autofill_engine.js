@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.15).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.16).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -609,6 +609,140 @@
   }
 
   /**
+   * Scan the logged-in Meta session for Business Portfolios (BMs):
+   *  - current portfolio from the URL business_id + header name;
+   *  - candidate portfolios from business_id links on the page and from the
+   *    portfolio-switcher menu (opened best-effort when needed — selecting
+   *    nothing, Escape closes it again).
+   * Returns { current: {name,id,source}|null, candidates: [{name,id,source}] }.
+   * The caller (background/dashboard) stores + lets the user pick which
+   * portfolio all further work targets.
+   */
+  async function scanBusinessPortfolios(doc) {
+    const result = { current: null, candidates: [] };
+    if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return result;
+    const idFromText = (u) => {
+      const m = String(u || "").match(/[?&]business_id=(\d{5,25})/);
+      return m ? m[1] : "";
+    };
+    const byId = new Map();
+    const BLOCK_NAMES = new Set(["", "settings", "business settings", "meta business suite", "business portfolio", "select portfolio", "switch portfolio", "search settings", "home", "menu", "create", "add portfolio", "create portfolio"]);
+    const add = (rawName, idRaw, source) => {
+      const id = String(idRaw || "").replace(/\D/g, "");
+      if (!id || id.length < 5 || id.length > 25) return;
+      let name = normalizeText(rawName || "");
+      if (id) name = normalizeText(name.split(id).join(" "));
+      name = normalizeText(name.replace(/business\s+portfolio\s+id\s*:?/gi, " ").replace(/\bID\s*[:#]?\s*\d{5,}\b/gi, " "));
+      const firstSeg = name.split(/[|·•]/).map((s) => s.trim()).filter(Boolean)[0] || name;
+      name = firstSeg.length > 80 ? firstSeg.slice(0, 80).trim() : firstSeg;
+      const prev = byId.get(id);
+      if (prev) {
+        if (!prev.name && name && !BLOCK_NAMES.has(name.toLowerCase())) prev.name = name;
+        return;
+      }
+      byId.set(id, { name: BLOCK_NAMES.has(name.toLowerCase()) || /^\d+$/.test(name) ? "" : name, id, source });
+    };
+    const collectLinks = () => {
+      try {
+        Array.from(doc.body.querySelectorAll("a[href]")).forEach((a) => {
+          const href = a.getAttribute && a.getAttribute("href");
+          const bid = idFromText(href || "");
+          if (bid) add(normalizeText(a.innerText || a.textContent || ""), bid, "link");
+        });
+      } catch (_e) {}
+    };
+    const collectMenuItems = () => {
+      try {
+        const els = Array.from(
+          doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] div, [role="listbox"] li, li, button, a')
+        ).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+        for (const el of els) {
+          const txt = normalizeText(el.innerText || el.textContent || "");
+          if (!txt || txt.length > 220) continue;
+          let id = "";
+          const href = el.getAttribute && el.getAttribute("href");
+          if (href) id = idFromText(href);
+          if (!id) {
+            const m = txt.match(/\b(\d{10,25})\b/);
+            if (m) id = m[1];
+          }
+          if (!id) {
+            try {
+              const inner = el.querySelector && el.querySelector('a[href*="business_id"]');
+              if (inner) id = idFromText(inner.getAttribute("href") || "");
+            } catch (_e) {}
+          }
+          if (id) add(txt, id, "menu");
+        }
+      } catch (_e) {}
+    };
+    const findSwitcherTrigger = (curName) => {
+      try {
+        const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], [role="combobox"]')).filter(
+          (el) => !isInsideAssistant(el) && isElementVisible(el)
+        );
+        let best = null;
+        let bestScore = -Infinity;
+        for (const el of els) {
+          const txt = normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+          if (!txt || txt.length > 160) continue;
+          let s = 0;
+          if (curName && txt.toLowerCase() === curName.toLowerCase()) s += 60;
+          else if (curName && txt.toLowerCase().includes(curName.toLowerCase())) s += 35;
+          if (/portfolio|switch/i.test(txt)) s += 25;
+          try {
+            const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+            if (r && r.top < 200) s += 10;
+          } catch (_e) {}
+          try {
+            if (typeof el.querySelector === "function" && el.querySelector("img")) s += 5;
+          } catch (_e) {}
+          if (/settings|search|sign out|log out/i.test(txt) && s < 30) s -= 20;
+          if (s > bestScore) { bestScore = s; best = el; }
+        }
+        return bestScore >= 25 ? best : null;
+      } catch (_e) {
+        return null;
+      }
+    };
+
+    const url = (doc.location && doc.location.href) || "";
+    const curId = idFromText(url);
+    let curName = detectActivePortfolioName(doc);
+    if (!curName) {
+      try {
+        const m2 = normalizeText(doc.body.innerText || "").match(/([A-Z0-9 &.,'-]{2,60})\s+Business portfolio\b/i);
+        if (m2 && m2[1]) curName = normalizeText(m2[1]);
+      } catch (_e) {}
+    }
+    if (curId) add(curName, curId, "current-url");
+    collectLinks();
+    collectMenuItems();
+
+    if (byId.size < 2 || !curName) {
+      const trig = findSwitcherTrigger(curName);
+      if (trig) {
+        try {
+          tapElementRobust(trig, { pointer: true });
+        } catch (_e) {
+          try { trig.click(); } catch (_e2) {}
+        }
+        await sleep(1200);
+        collectLinks();
+        collectMenuItems();
+        try {
+          doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        } catch (_e) {}
+      }
+    }
+
+    result.candidates = Array.from(byId.values());
+    if (curId) result.current = byId.get(curId) || { name: curName, id: curId, source: "current-url" };
+    else if (curName) result.current = { name: curName, id: "", source: "header" };
+    return result;
+  }
+
+  /**
    * Locate the exact "Edit" button for "Business details" on /latest/settings/business_info
    * (screenshot 01-32-00) — NEVER clicks the top Portfolio Name "Edit" button by mistake!
    */
@@ -1181,7 +1315,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.15: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.16: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -2569,6 +2703,7 @@
     detectLiveOtpOrCaptcha,
     detectMetaPageContext,
     detectActivePortfolioName,
+    scanBusinessPortfolios,
     findBusinessDetailsEditButton,
     tapElementRobust,
     isBusinessDetailsEditorOpen,

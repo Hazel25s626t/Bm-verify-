@@ -13,7 +13,7 @@
       <div class="brand">
         <div class="brand-logo">⚡</div>
         <div>
-          <div class="brand-title">BM Verify Auto-Pilot <span class="ver-pill">v3.2.15 PRO</span></div>
+          <div class="brand-title">BM Verify Auto-Pilot <span class="ver-pill">v3.2.16 PRO</span></div>
           <div class="brand-sub">Official Udyam PDF → Business Info → Security Centre BM Verify</div>
         </div>
       </div>
@@ -118,6 +118,34 @@
           <strong>Safety Guardrails:</strong> Scoped strictly to <code>business.facebook.com</code> · Auto-overwrites stale entries (<code>INDIA</code>, <code>yopmail.com</code>) · Hard-pauses for manual OTP/CAPTCHA and auto-resumes · Requires your explicit approval before final Submit.
         </div>
       </article>
+    </section>
+
+    <!-- STEP 1.6: PORTFOLIO SCAN & SELECT (multiple Business Portfolios / BMs) -->
+    <section class="card" id="portfolios-section">
+      <div class="section-label">🏢 Business Portfolios (BMs) — Scan Karo, Select Karo, Kaam Usi Par</div>
+      <p class="hint">Multiple portfolios hain to pehle yahan se <strong>Scan</strong> karke list banao, phir jis portfolio par work karna hai use <strong>🎯 Use this Portfolio</strong> se select karo. Uske baad Fill / WhatsApp / BM Verify / MASTER — saare buttons <strong>usi selected portfolio</strong> par chalenge. Scan khule hue Meta Business Suite tab (current session) se hota hai aur portfolio switcher bhi kholkar dekhta hai. Koi portfolio miss ho jaye to neeche naam + BM ID manually add kar sakte ho.</p>
+      <div class="pf-stats">
+        <div class="pf-stat">Total Portfolios: <strong id="pf-count">0</strong></div>
+        <div class="pf-stat">🎯 Selected: <strong id="pf-selected-name">Koi select nahi</strong></div>
+      </div>
+      <div class="launch-grid">
+        <button class="btn btn-indigo" id="btn-scan-portfolios" type="button">🔍 Scan BMs from Meta Session</button>
+        <button class="btn btn-outline" id="btn-clear-active-pf" type="button">Selected Clear Karo</button>
+      </div>
+      <div id="pf-msg" class="hint" role="status"></div>
+      <div class="pf-grid" id="portfolio-grid"></div>
+      <div class="section-label" style="margin-top:14px">Manual Add (scan me miss ho to)</div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="pf-name">Portfolio Name</label>
+          <input id="pf-name" type="text" placeholder="e.g. My Agency" />
+        </div>
+        <div class="field">
+          <label for="pf-id">Business Portfolio ID (BM ID)</label>
+          <input id="pf-id" type="text" inputmode="numeric" placeholder="e.g. 123456789012345" />
+        </div>
+      </div>
+      <button class="btn btn-green" id="btn-pf-add" type="button">＋ Add Portfolio</button>
     </section>
 
     <!-- STEP 2: VERIFY EXTRACTED DETAILS & AUTO-PILOT CONFIG -->
@@ -318,7 +346,7 @@
         <button class="tab-btn active" data-tab="checklist" role="tab" aria-selected="true" type="button">✅ Readiness Checklist</button>
         <button class="tab-btn" data-tab="audit" role="tab" aria-selected="false" type="button">🔍 Meta Screen Audit &amp; 13-Step Preview</button>
         <button class="tab-btn" data-tab="pdf" role="tab" aria-selected="false" type="button">📄 Original PDF Viewer</button>
-        <button class="tab-btn" data-tab="install" role="tab" aria-selected="false" type="button">⬇ Download &amp; Install v3.2.15</button>
+        <button class="tab-btn" data-tab="install" role="tab" aria-selected="false" type="button">⬇ Download &amp; Install v3.2.16</button>
       </div>
 
       <!-- TAB 1: CHECKLIST -->
@@ -366,18 +394,18 @@
       <div class="tab-pane" id="pane-install">
         <div class="install-grid">
           <div class="install-box">
-            <h3 class="sub-h">Install v3.2.15 Pro Extension in Chrome / Brave (30 seconds)</h3>
+            <h3 class="sub-h">Install v3.2.16 Pro Extension in Chrome / Brave (30 seconds)</h3>
             <ol class="install-steps">
-              <li><strong>Download &amp; Unzip</strong> the v3.2.15 extension package using the button on the right.</li>
+              <li><strong>Download &amp; Unzip</strong> the v3.2.16 extension package using the button on the right.</li>
               <li>Open <code>chrome://extensions</code> (or <code>brave://extensions</code>) and turn ON <strong>Developer mode</strong> (top-right).</li>
               <li>Click <strong>Load unpacked</strong> and select the unzipped <code>bm-verify-chrome-extension</code> folder.</li>
               <li>Pin <strong>BM Verify Pilot</strong> to your toolbar, drop your Udyam PDF, and click <strong>Launch Full Auto-Verification</strong>!</li>
             </ol>
           </div>
           <div class="install-box install-dl">
-            <div class="dl-title">BM Verify Auto-Pilot v3.2.15</div>
+            <div class="dl-title">BM Verify Auto-Pilot v3.2.16</div>
             <div class="muted small">Manifest V3 · Zero external servers · Scoped strictly to business.facebook.com</div>
-            <a class="btn btn-green" id="btn-download-zip" href="/downloads/bm-verify-chrome-extension.zip" download>⬇ Download Chrome Extension ZIP (v3.2.15)</a>
+            <a class="btn btn-green" id="btn-download-zip" href="/downloads/bm-verify-chrome-extension.zip" download>⬇ Download Chrome Extension ZIP (v3.2.16)</a>
             <div class="mono small muted" id="ext-mode-note"></div>
           </div>
         </div>
@@ -386,7 +414,7 @@
   </main>
 
   <footer class="footer">
-    <span>BM Verify Auto-Pilot v3.2.15 · Udyam PDF → Business Info → Security Centre BM Verify</span>
+    <span>BM Verify Auto-Pilot v3.2.16 · Udyam PDF → Business Info → Security Centre BM Verify</span>
     <span>Strict Safety: No OTP/CAPTCHA bypass · No unreviewed final submit · Original PDF unmodified</span>
   </footer>
 

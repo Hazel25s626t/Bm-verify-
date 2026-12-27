@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.15");
+    assert.equal(manifest.version, "3.2.16");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.15 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.16 strictly scoped to business.facebook.com");
   }
 
 
@@ -2473,8 +2473,44 @@ async function runTests() {
     console.log("✓ Test 44 PASS: slow WhatsApp category list — verify pass 2 re-opens trigger, selects Professional Services, Continue clicked");
   }
 
+
+  // TEST 45: Portfolio Scan (BMs) — current URL portfolio + switcher menu
+  //          discovery: opening the portfolio switcher must reveal the
+  //          other portfolios (link business_id + menu-item ID text) so the
+  //          user can pick which portfolio to work on. (Fake IDs only.)
+  {
+    let trigClicked45 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { text: "Acme Traders" });
+        trig.click = () => {
+          trigClicked45 = true;
+          const opt = makeEl("div", { role: "option", text: "Gamma Holdings ID: 3333333333333" });
+          const link = makeEl("a", { href: "/latest/settings/business_info?business_id=2222222222222", text: "Beta Ventures" });
+          opt.parentElement = body; link.parentElement = body;
+          body.children.push(opt, link);
+        };
+        body.children.push(trig); trig.parentElement = body;
+        body.innerText = "Acme Traders Business portfolio ID: 1111111111111 Primary Page: None Business details Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res45 = await engine.scanBusinessPortfolios(doc);
+    const ids45 = (res45.candidates || []).map((c) => c.id).sort();
+    assert.deepEqual(ids45, ["1111111111111", "2222222222222", "3333333333333"], `Scan must find current + switcher portfolios (got ${JSON.stringify(ids45)})`);
+    assert.equal(res45.current && res45.current.id, "1111111111111", "Current portfolio must come from the URL business_id");
+    assert.ok(/Acme Traders/i.test(res45.current.name || ""), `Current name must be detected (got '${res45.current && res45.current.name}')`);
+    assert.equal(trigClicked45, true, "Switcher trigger must be opened to discover the other portfolios");
+    const byId45 = {};
+    for (const c of res45.candidates) byId45[c.id] = c;
+    assert.ok(/Beta Ventures/i.test(byId45["2222222222222"].name || ""), "Link-discovered portfolio name must be kept");
+    assert.ok(/Gamma Holdings/i.test(byId45["3333333333333"].name || ""), "Menu-discovered portfolio name must be kept (ID stripped)");
+    console.log("✓ Test 45 PASS: BM scan finds current portfolio + opens switcher + collects other portfolios (link + menu ID)");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 44 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 45 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.15).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.16).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -9,6 +9,8 @@
 const STORAGE_KEY = "bm_verify_extension_state_v1";
 const PDF_B64_KEY = "bm_verify_original_pdf_b64";
 const PENDING_AUTOSTART_KEY = "bm_verify_pending_autostart";
+const PORTFOLIOS_KEY = "bm_portfolios_v1";
+const ACTIVE_PORTFOLIO_KEY = "bm_active_portfolio_v1";
 
 // Extension files live either at the extension root (loaded from
 // chrome_extension/) or under chrome_extension/ (loaded from the repo root).
@@ -81,6 +83,54 @@ function withBusinessId(targetUrl, currentUrl) {
   } catch (_err) {
     return targetUrl;
   }
+}
+
+function getStorage(keys) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.get(keys, (v) => resolve(v || {}));
+    } catch (_e) {
+      resolve({});
+    }
+  });
+}
+
+function setStorage(obj) {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.local.set(obj, () => resolve(true));
+    } catch (_e) {
+      resolve(false);
+    }
+  });
+}
+
+/** Selected work portfolio (dashboard Scan & Select) wins over the tab's current business_id. */
+function applyActivePortfolio(urlStr, active) {
+  try {
+    const u = new URL(urlStr);
+    const id = active && active.id ? String(active.id).replace(/\D/g, "") : "";
+    if (id) u.searchParams.set("business_id", id);
+    return u.toString();
+  } catch (_e) {
+    return urlStr;
+  }
+}
+
+function sanitizePortfolios(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    const id = String((raw && raw.id) || "").replace(/\D/g, "");
+    if (!id || id.length < 5 || id.length > 25 || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      name: String((raw && raw.name) || "").trim().slice(0, 120),
+      id,
+      source: String((raw && raw.source) || "manual").slice(0, 20),
+    });
+  }
+  return out;
 }
 
 /** tabs.sendMessage that never fails silently: reports chrome.runtime.lastError to the caller. */
@@ -216,10 +266,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     });
 
     findBestMetaTab().then(async ({ tab }) => {
+      const pfStore = await getStorage([ACTIVE_PORTFOLIO_KEY]);
+      const activePf = pfStore[ACTIVE_PORTFOLIO_KEY] || null;
+      const navUrl = applyActivePortfolio(navigateUrl, activePf);
+      let wrongPortfolio = false;
+      try {
+        const tabBid = tab && tab.url ? new URL(tab.url).searchParams.get("business_id") || "" : "";
+        wrongPortfolio = Boolean(activePf && tabBid && tabBid !== String(activePf.id));
+      } catch (_e) {}
       if (tab && tab.id && tab.url && tab.url.startsWith("https://business.facebook.com/")) {
         await ensureContentScriptInjected(tab.id);
-        if (openFreshPage && navigateUrl && tab.url !== navigateUrl) {
-          chrome.tabs.update(tab.id, { active: true, url: withBusinessId(navigateUrl, tab.url) }, () => {
+        if ((openFreshPage || wrongPortfolio) && navUrl && tab.url !== navUrl) {
+          chrome.tabs.update(tab.id, { active: true, url: navUrl }, () => {
             waitForTabComplete(tab.id, async () => {
               await ensureContentScriptInjected(tab.id);
               safeSendMessage(tab.id, { type: "START_AUTOPILOT_ON_TAB", mode }, () => {
@@ -234,7 +292,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           });
         }
       } else {
-        chrome.tabs.create({ url: withBusinessId(navigateUrl, tab && tab.url) }, (created) => {
+        chrome.tabs.create({ url: applyActivePortfolio(withBusinessId(navigateUrl, tab && tab.url), activePf) }, (created) => {
           if (created && created.id) {
             waitForTabComplete(created.id, async () => {
               await ensureContentScriptInjected(created.id);
@@ -246,6 +304,73 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             sendResponse({ ok: true, openedNewTab: true });
           }
         });
+      }
+    });
+    return true;
+  }
+
+  if (msg.type === "GET_PORTFOLIO_STATE") {
+    getStorage([PORTFOLIOS_KEY, ACTIVE_PORTFOLIO_KEY]).then((store) => {
+      sendResponse({
+        ok: true,
+        portfolios: sanitizePortfolios(store[PORTFOLIOS_KEY] || []),
+        active: store[ACTIVE_PORTFOLIO_KEY] || null,
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "SET_PORTFOLIOS") {
+    const list = sanitizePortfolios(msg.portfolios || []);
+    setStorage({ [PORTFOLIOS_KEY]: list }).then((ok) => {
+      sendResponse({ ok, portfolios: list });
+    });
+    return true;
+  }
+
+  if (msg.type === "SET_ACTIVE_PORTFOLIO") {
+    const clean = sanitizePortfolios(msg.portfolio ? [msg.portfolio] : [])[0] || null;
+    setStorage({ [ACTIVE_PORTFOLIO_KEY]: clean }).then((ok) => {
+      sendResponse({ ok, active: clean });
+    });
+    return true;
+  }
+
+  if (msg.type === "SCAN_PORTFOLIOS") {
+    findBestMetaTab().then(async ({ tab }) => {
+      if (!tab || !tab.id || !tab.url || !tab.url.startsWith("https://business.facebook.com/")) {
+        sendResponse({ ok: false, error: "Koi Meta Business Suite tab nahi mila — pehle Business Suite kholo, phir Scan dabao." });
+        return;
+      }
+      await ensureContentScriptInjected(tab.id);
+      safeSendMessage(tab.id, { type: "SCAN_PORTFOLIOS" }, async (resp) => {
+        if (!resp || !resp.ok) {
+          sendResponse({ ok: false, error: "Scan nahi ho paya — Meta tab par extension panel load hone do, phir dobara Scan dabao." });
+          return;
+        }
+        const store = await getStorage([PORTFOLIOS_KEY, ACTIVE_PORTFOLIO_KEY]);
+        const merged = sanitizePortfolios([...(resp.candidates || []), ...(store[PORTFOLIOS_KEY] || [])]);
+        let active = store[ACTIVE_PORTFOLIO_KEY] || null;
+        if (!active && resp.current && resp.current.id) {
+          active = { name: String(resp.current.name || "").slice(0, 120), id: String(resp.current.id), source: "scan" };
+        }
+        const toSave = { [PORTFOLIOS_KEY]: merged };
+        if (active) toSave[ACTIVE_PORTFOLIO_KEY] = active;
+        await setStorage(toSave);
+        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: (resp.candidates || []).length });
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === "OPEN_PORTFOLIO_PAGE") {
+    const stageUrl = msg.stage === "security_center" ? STAGE2_URL : msg.stage === "whatsapp_accounts" ? WHATSAPP_URL : STAGE1_URL;
+    const url = applyActivePortfolio(stageUrl, msg.businessId ? { id: msg.businessId } : null);
+    findBestMetaTab().then(({ tab }) => {
+      if (tab && tab.id) {
+        chrome.tabs.update(tab.id, { active: true, url }, () => sendResponse({ ok: true }));
+      } else {
+        chrome.tabs.create({ url }, () => sendResponse({ ok: true }));
       }
     });
     return true;

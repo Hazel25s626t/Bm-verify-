@@ -30,9 +30,10 @@ function showMsg(text, ok = true) {
 }
 
 async function refresh() {
-  const [profRes, tabRes] = await Promise.all([
+  const [profRes, tabRes, pfRes] = await Promise.all([
     sendBg({ type: "GET_PROFILE_STATE" }),
     sendBg({ type: "GET_META_TAB_STATUS" }),
+    sendBg({ type: "GET_PORTFOLIO_STATE" }),
   ]);
 
   const state = profRes && profRes.ok ? profRes.state : null;
@@ -81,9 +82,22 @@ async function refresh() {
 
   $("btn-open-dash").textContent =
     biz && !isDemo ? "📊 Open Pro Dashboard & Edit Details" : "🚀 Open Pro Dashboard & Upload PDF";
+
+  const pfEl = $("popup-active-portfolio");
+  if (pfEl) {
+    const act = pfRes && pfRes.ok ? pfRes.active : null;
+    pfEl.textContent = act
+      ? `🏢 Selected portfolio: ${act.name || ""} (${act.id}) — saara kaam isi par hoga`
+      : "🏢 Portfolio: select nahi hai — Dashboard me Scan & Select karo";
+  }
 }
 
 $("btn-open-dash").addEventListener("click", () => {
+  sendBg({ type: "OPEN_FULL_TAB" });
+  window.close();
+});
+
+$("btn-open-portfolios").addEventListener("click", () => {
   sendBg({ type: "OPEN_FULL_TAB" });
   window.close();
 });

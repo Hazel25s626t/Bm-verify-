@@ -1,5 +1,5 @@
 /**
- * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.15).
+ * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.16).
  *
  * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) with
  * automatic main-thread fallback for strict Brave/Chrome MV3 CSPs, plus optional

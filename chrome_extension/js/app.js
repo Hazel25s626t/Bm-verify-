@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.15 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.16 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -444,6 +444,124 @@
       $(id).addEventListener("change", savePilotConfigFromUI);
     });
 
+    /* ===== Portfolio Scan & Select (multiple portfolios / BMs) ===== */
+    let portfolioState = { portfolios: [], active: null };
+    function pfMsg(text, ok = true) {
+      const el = $("pf-msg");
+      if (el) {
+        el.textContent = text;
+        el.style.color = ok ? "#047857" : "#b91c1c";
+      }
+    }
+    async function loadPortfolioState() {
+      try {
+        const r = await sendBg({ type: "GET_PORTFOLIO_STATE" });
+        if (r && r.ok) portfolioState = { portfolios: r.portfolios || [], active: r.active || null };
+      } catch (_e) {}
+      renderPortfolios();
+    }
+    function renderPortfolios() {
+      const grid = $("portfolio-grid");
+      if (!grid) return;
+      const countEl = $("pf-count");
+      if (countEl) countEl.textContent = String(portfolioState.portfolios.length);
+      const selEl = $("pf-selected-name");
+      if (selEl) {
+        selEl.textContent = portfolioState.active
+          ? `${portfolioState.active.name || "(no name)"} · ID ${portfolioState.active.id}`
+          : "Koi portfolio select nahi hai";
+      }
+      grid.innerHTML = "";
+      if (!portfolioState.portfolios.length) {
+        const d = document.createElement("div");
+        d.className = "pf-empty";
+        d.textContent = "Abhi koi portfolio scan/add nahi hai. Upar '🔍 Scan BMs from Meta Session' dabayein (Meta tab khula ho), ya neeche naam + BM ID manually add karein.";
+        grid.appendChild(d);
+        return;
+      }
+      for (const pf of portfolioState.portfolios) {
+        const isActive = Boolean(portfolioState.active && String(portfolioState.active.id) === String(pf.id));
+        const card = document.createElement("div");
+        card.className = "pf-card" + (isActive ? " pf-selected" : "");
+        const title = document.createElement("div");
+        title.className = "pf-name";
+        title.textContent = pf.name || "(Untitled portfolio)";
+        card.appendChild(title);
+        const idEl = document.createElement("div");
+        idEl.className = "pf-id";
+        idEl.textContent = `BM ID: ${pf.id}`;
+        card.appendChild(idEl);
+        const chips = document.createElement("div");
+        chips.className = "pf-chips";
+        const c1 = document.createElement("span");
+        c1.className = "pf-chip" + (isActive ? " pf-chip-active" : "");
+        c1.textContent = isActive ? "✓ SELECTED — isi par kaam hoga" : "Business Manager";
+        chips.appendChild(c1);
+        if (pf.source) {
+          const c2 = document.createElement("span");
+          c2.className = "pf-chip";
+          c2.textContent = pf.source === "manual" ? "Manual" : "Scanned";
+          chips.appendChild(c2);
+        }
+        card.appendChild(chips);
+        const btns = document.createElement("div");
+        btns.className = "pf-actions";
+        const mkBtn = (label, cls, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn " + cls;
+          b.textContent = label;
+          b.addEventListener("click", fn);
+          btns.appendChild(b);
+          return b;
+        };
+        if (!isActive) mkBtn("🎯 Use this Portfolio", "btn-indigo", () => selectPortfolio(pf));
+        mkBtn("📋 Business Info Kholo", "btn-outline", () => openPortfolioPage(pf, "business_info"));
+        mkBtn("🛡️ BM Verify Kholo", "btn-outline", () => openPortfolioPage(pf, "security_center"));
+        mkBtn("✕ Remove", "btn-red", () => removePortfolio(pf));
+        card.appendChild(btns);
+        grid.appendChild(card);
+      }
+    }
+    async function selectPortfolio(pf) {
+      const r = await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: pf.name || "", id: String(pf.id) } });
+      if (r && r.ok) {
+        portfolioState.active = r.active || { name: pf.name || "", id: String(pf.id) };
+        const cfg = $("cfg-expected-portfolio");
+        if (cfg && pf.name) cfg.value = pf.name;
+        try {
+          await savePilotConfigFromUI();
+        } catch (_e) {}
+        renderPortfolios();
+        pfMsg(`🎯 Selected portfolio: ${pf.name || pf.id} — ab saare buttons (Fill / WhatsApp / Verify / MASTER) isi par chalenge.`);
+      } else {
+        pfMsg("Select nahi ho paya — dashboard ko extension ke andar kholo (chrome-extension:// page).", false);
+      }
+    }
+    async function removePortfolio(pf) {
+      const list = portfolioState.portfolios.filter((x) => String(x.id) !== String(pf.id));
+      const r = await sendBg({ type: "SET_PORTFOLIOS", portfolios: list });
+      if (r && r.ok) {
+        portfolioState.portfolios = list;
+        if (portfolioState.active && String(portfolioState.active.id) === String(pf.id)) {
+          portfolioState.active = null;
+          await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: null });
+        }
+        renderPortfolios();
+        pfMsg("Portfolio remove kar diya.");
+      }
+    }
+    async function openPortfolioPage(pf, stage) {
+      if (!portfolioState.active || String(portfolioState.active.id) !== String(pf.id)) await selectPortfolio(pf);
+      const r = await sendBg({ type: "OPEN_PORTFOLIO_PAGE", stage, businessId: String(pf.id) });
+      pfMsg(
+        r && r.ok
+          ? `🌐 ${pf.name || pf.id} ka page khul raha hai (${stage === "security_center" ? "BM Verify" : "Business Info"})...`
+          : "Page nahi khula — Meta tab/session check karein.",
+        Boolean(r && r.ok)
+      );
+    }
+
     // 1-CLICK LAUNCH BUTTONS -> META BUSINESS SUITE!
     $("btn-launch-full-auto").addEventListener("click", async () => {
       await savePilotConfigFromUI();
@@ -490,6 +608,61 @@
       );
       setTimeout(refreshMetaTabIndicator, 1500);
     });
+
+    // Portfolio Scan & Select bindings
+    if ($("btn-scan-portfolios")) {
+      $("btn-scan-portfolios").addEventListener("click", async () => {
+        const scanBtn = $("btn-scan-portfolios");
+        scanBtn.disabled = true;
+        const oldTxt = scanBtn.textContent;
+        scanBtn.textContent = "🔍 Scanning… Meta session se portfolios dhundh rahe hain…";
+        pfMsg("Scanning… khule hue Meta Business Suite tab se portfolios collect ho rahe hain (portfolio switcher bhi kholkar dekhenge).");
+        const r = await sendBg({ type: "SCAN_PORTFOLIOS" });
+        scanBtn.disabled = false;
+        scanBtn.textContent = oldTxt;
+        if (r && r.ok) {
+          portfolioState = { portfolios: r.portfolios || [], active: r.active || null };
+          renderPortfolios();
+          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile. Total saved: ${portfolioState.portfolios.length}. Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.`);
+        } else {
+          pfMsg((r && r.error) || "Scan nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara Scan dabao.", false);
+        }
+      });
+    }
+    if ($("btn-clear-active-pf")) {
+      $("btn-clear-active-pf").addEventListener("click", async () => {
+        const r = await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: null });
+        if (r && r.ok) {
+          portfolioState.active = null;
+          renderPortfolios();
+          pfMsg("Selected portfolio clear kar diya — ab kaam current Meta tab wale portfolio par hoga.");
+        }
+      });
+    }
+    if ($("btn-pf-add")) {
+      $("btn-pf-add").addEventListener("click", async () => {
+        const nameEl = $("pf-name");
+        const idEl = $("pf-id");
+        const name = nameEl ? nameEl.value.trim() : "";
+        const id = idEl ? idEl.value.replace(/\D/g, "") : "";
+        if (!name || !/^\d{5,25}$/.test(id)) {
+          pfMsg("Sahi Portfolio Name aur BM ID (Business portfolio ID — sirf digits) dono daalein.", false);
+          return;
+        }
+        const list = [...portfolioState.portfolios.filter((x) => String(x.id) !== id), { name, id, source: "manual" }];
+        const r = await sendBg({ type: "SET_PORTFOLIOS", portfolios: list });
+        if (r && r.ok) {
+          portfolioState.portfolios = r.portfolios || list;
+          if (nameEl) nameEl.value = "";
+          if (idEl) idEl.value = "";
+          renderPortfolios();
+          pfMsg(`✓ Add ho gaya: ${name} (${id}). Ab card par '🎯 Use this Portfolio' dabayein.`);
+        } else {
+          pfMsg("Add nahi ho paya — dashboard ko extension ke andar kholo.", false);
+        }
+      });
+    }
+    loadPortfolioState();
 
     $("btn-show-active-tab").addEventListener("click", async () => {
       const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
