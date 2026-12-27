@@ -1,4 +1,4 @@
-# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.0 PRO — Chrome/Brave Extension + Local Web UI + CLI)
+# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.1 PRO — Chrome/Brave Extension + Local Web UI + CLI)
 
 A **100% local-first** automation toolkit engineered to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, allow instant manual add/edit of genuine details, and run a **visible 2-stage Auto-Pilot** on Meta Business Suite (`https://business.facebook.com/*`):
 
@@ -20,6 +20,15 @@ These Meta choices are **permanent defaults** — everything else is filled from
 | Select your business (no exact public-record match) | **My business isn't listed** |
 | Upload documents → Verify legal business name | **UDYAM Registration Certificate (MSME)** + your original unmodified `.pdf` |
 
+
+### v3.2.1 — "Can't attach PDF" fixes (step-by-step audited)
+
+- **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
+- **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
+- **PDF.js worker fallbacks repaired for v4:** explicit module-worker and blob-shim tiers (manifest CSP now allows `worker-src 'self' blob:`) replace the broken `workerSrc=""` retry.
+- **Honest messages:** if a PDF is locked but its text can't be read in your browser, the banner now says so instead of claiming extraction; dropzone file-input double-click guard added.
+- **Meta Upload-documents step rebuilt zone-by-zone:** legal-name dropdown (UDYAM) and phone dropdown (Business Registration) are now selected **inside their own area** (both share the same placeholder text), attached `.jpg` screenshot previews are removed via their trash button, the original PDF is attached to **both** hidden file inputs, the `↑ Upload` file-picker bar is never clicked, and **Next** is clicked only when every area shows the PDF.
+
 Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` choice is replaced with the permanent `Not yet registered` (a choice you explicitly make afterwards in Step 2 → Auto-Pilot Configuration is always respected). All other values — legal business name, Udyam number, street address, town/city, Indian state (never `INDIA`), PIN, +91 mobile — come only from the PDF you drop in (verified against a real 2026-format Udyam PDF: name, `UDYAM-BR-…` number, BIHAR state, PIN and mobile all extract correctly, with repeated address tokens de-duplicated). A genuine HTTPS website is **not** printed on Udyam certificates, so it stays blank until you enter your real one in Step 2 — the extension never invents one (no `yopmail.com`-style placeholders) and pauses on the Phone & Website screen until you provide it.
 
 ---
@@ -31,7 +40,7 @@ Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` c
   - **3-Step Command Center (`chrome_extension/index.html`):** `1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`.
   - **Floating On-Page Auto-Pilot HUD (`chrome_extension/js/content_meta_autofill.js`):** Shadow DOM HUD mounted cleanly on `document.documentElement` with live activity feed, 2-stage tracker, quick edit/copy/PDF tools, and clear OTP / Final Review banners.
   - **Compact 320px Command Popup (`chrome_extension/popup.html`).**
-- **How to install (all three load the identical v3.2.0 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.0 — saved profiles are migrated automatically (see Permanent Selections below).
+- **How to install (all three load the identical v3.2.1 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.1 — saved profiles are migrated automatically (see Permanent Selections below).
 
 ---
 

@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.0).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.1).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -825,11 +825,16 @@
     let cur = el.parentElement;
     for (let depth = 0; depth < 5 && cur && cur !== (doc && doc.body); depth++) {
       const cands = Array.from(cur.querySelectorAll("label, span, div, p, legend, h3, h4")).filter(isLeafCandidate);
-      // compareDocumentPosition(n) from el: DOCUMENT_POSITION_PRECEDING (2) => n is before el
-      const preceding = cands.filter((n) => el.compareDocumentPosition(n) & 2);
-      if (preceding.length) return normalizeText(preceding[preceding.length - 1].textContent);
-      const following = cands.filter((n) => el.compareDocumentPosition(n) & 4);
-      if (following.length) return normalizeText(following[0].textContent);
+      // compareDocumentPosition(n) from el: DOCUMENT_POSITION_PRECEDING (2) => n is before el.
+      // Fallback (non-standard DOMs): querySelectorAll already returns DOM order.
+      if (typeof el.compareDocumentPosition === "function") {
+        const preceding = cands.filter((n) => el.compareDocumentPosition(n) & 2);
+        if (preceding.length) return normalizeText(preceding[preceding.length - 1].textContent);
+        const following = cands.filter((n) => el.compareDocumentPosition(n) & 4);
+        if (following.length) return normalizeText(following[0].textContent);
+      } else if (cands.length) {
+        return normalizeText(cands[cands.length - 1].textContent);
+      }
       cur = cur.parentElement;
     }
     return "";
@@ -946,7 +951,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.1: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1171,6 +1176,27 @@
     return { selected: false, reason: `Option not found for ${String(pattern)}` };
   }
 
+  /** Click a matching option in Meta's (usually portal-rendered) dropdown menu anywhere on the page. */
+  async function clickDropdownOptionInDocument(doc, optionPattern, scope) {
+    const menuEls = Array.from(doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] div, li, span, div')).filter((el) => {
+      if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      if (role === "dialog" || role === "listbox") return false;
+      if (el.children && el.children.length > 2) return false;
+      const txt = normalizeText(el.innerText || el.textContent);
+      return txt.length >= 2 && txt.length <= 140 && optionPattern.test(txt);
+    });
+    if (!menuEls.length) return { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
+    const opt =
+      menuEls.find((e) => /^(option|menuitem)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
+      menuEls.find((e) => !e.children || e.children.length === 0) ||
+      menuEls[menuEls.length - 1];
+    const label = normalizeText(opt.innerText || opt.textContent);
+    opt.click();
+    if (opt.style) opt.style.outline = "2px solid #10b981";
+    return { selected: true, label };
+  }
+
   /**
    * Select an option inside Meta's custom non-<select> dropdown (e.g., Country=India in 01-33-43,
    * Select a document type=UDYAM Registration Certificate (MSME) in 01-36-04).
@@ -1206,36 +1232,140 @@
       }
     }
 
-    // 3. Click trigger to open Meta's custom dropdown menu
+    // 3. Click trigger to open Meta's custom dropdown menu. Prefer a real
+    //    combobox and the FIRST in DOM order: several Meta dropdowns share the
+    //    same placeholder text, so "last match" picked the wrong area.
     if (triggers.length) {
-      const trig = triggers[triggers.length - 1];
+      const comboboxes = triggers.filter((el) => String(el.getAttribute?.("role") || "").toLowerCase() === "combobox");
+      const trig = comboboxes.length ? comboboxes[0] : triggers[0];
       trig.click();
       await sleep(350);
     }
 
-    // 4. Search visible dropdown menu options anywhere on document.body (prefer leaf [role="option"] over listbox container!)
-    const menuEls = Array.from(doc.body.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] div, li, span, div')).filter((el) => {
-      if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) return false;
-      const role = String(el.getAttribute?.("role") || "").toLowerCase();
-      if (role === "dialog" || role === "listbox") return false;
-      if (el.children && el.children.length > 2) return false;
-      const txt = normalizeText(el.innerText || el.textContent);
-      return txt.length >= 2 && txt.length <= 140 && optionPattern.test(txt);
-    });
+    // 4. Search visible dropdown menu options anywhere on document.body (portal menus live outside the modal!)
+    return clickDropdownOptionInDocument(doc, optionPattern, scope);
+  }
 
-    if (menuEls.length) {
-      // Prefer exact [role="option"] / [role="menuitem"] first, then deepest matching element
-      const opt =
-        menuEls.find((e) => /^(option|menuitem)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
-        menuEls.find((e) => !e.children || e.children.length === 0) ||
-        menuEls[menuEls.length - 1];
-      const label = normalizeText(opt.innerText || opt.textContent);
-      opt.click();
-      if (opt.style) opt.style.outline = "2px solid #10b981";
-      return { selected: true, label };
+
+  /** Filename-like tokens ending in .jpg/.jpeg/.png (never the bare "jpg, png" formats list). */
+  function scanAttachedImageFilenames(text) {
+    const found = [];
+    const re = /[A-Za-z0-9][A-Za-z0-9._\-]*\.(jpe?g|png)\b/gi;
+    let m;
+    while ((m = re.exec(String(text || ""))) !== null) {
+      const name = m[0].trim();
+      if (name && !found.some((f) => f.toLowerCase() === name.toLowerCase())) found.push(name);
+    }
+    return found;
+  }
+
+  /**
+   * Find the smallest upload-zone container for one heading ("Verify legal
+   * business name" / "Verify phone number"): contains that heading, does NOT
+   * contain the other heading, and owns a dropdown trigger or file input.
+   * Both Meta areas share identical placeholder text, so zone scoping is the
+   * only reliable way to pick the right dropdown / file input per area.
+   */
+  function findUploadZoneRoot(scope, headingPattern, otherHeadingPattern) {
+    if (!scope || typeof scope.querySelectorAll !== "function") return null;
+    const candidates = [scope, ...Array.from(scope.querySelectorAll("div, section, fieldset, li, span, label, h1, h2, h3, h4"))];
+    const hits = [];
+    for (const c of candidates) {
+      if (isInsideAssistant(c)) continue;
+      const txt = normalizeText(c.innerText || c.textContent || "");
+      if (!headingPattern.test(txt)) continue;
+      if (otherHeadingPattern && otherHeadingPattern.test(txt)) continue;
+      const hasControl =
+        (typeof c.querySelector === "function" &&
+          (c.querySelector('[role="combobox"]') || c.querySelector('[aria-haspopup="listbox"]') || c.querySelector('input[type="file"]') || c.querySelector("select"))) ||
+        c === scope;
+      if (!hasControl) continue;
+      hits.push({ el: c, len: txt.length });
+    }
+    hits.sort((a, b) => a.len - b.len);
+    return hits.length ? hits[0].el : null;
+  }
+
+  /**
+   * Select a document type inside ONE upload zone only (portal menu is still
+   * searched document-wide after that zone's trigger is clicked).
+   */
+  async function selectZoneDocumentType(doc, headingPattern, otherHeadingPattern, optionPattern, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    const zoneRoot = findUploadZoneRoot(scope, headingPattern, otherHeadingPattern);
+    if (!zoneRoot) return { selected: false, zoneFound: false, reason: "Upload zone not found on this screen" };
+
+    // Native <select> inside this zone only
+    if (typeof zoneRoot.querySelectorAll === "function") {
+      const selects = Array.from(zoneRoot.querySelectorAll("select")).filter((el) => !isInsideAssistant(el));
+      for (const sel of selects) {
+        const hit = Array.from(sel.options || []).find((o) => optionPattern.test(normalizeText(o.text || o.value)));
+        if (hit) {
+          sel.value = hit.value;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return { selected: true, zoneFound: true, label: normalizeText(hit.text), native: true };
+        }
+      }
     }
 
-    return { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
+    const triggers = Array.from(zoneRoot.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"], button, div')).filter((el) => {
+      if (el === zoneRoot || isInsideAssistant(el) || !isElementVisible(el)) return false;
+      if (el.children && el.children.length > 3) return false;
+      const txt = normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" "));
+      return txt.length <= 140 && (/select\s+a\s+document\s+type/i.test(txt) || optionPattern.test(txt));
+    });
+    if (!triggers.length) return { selected: false, zoneFound: true, reason: "Zone dropdown trigger not found" };
+
+    const comboboxes = triggers.filter((el) => String(el.getAttribute?.("role") || "").toLowerCase() === "combobox");
+    const trig = comboboxes.length ? comboboxes[0] : triggers[0];
+    const curTxt = normalizeText(trig.innerText || trig.textContent);
+    if (optionPattern.test(curTxt)) return { selected: true, zoneFound: true, alreadySelected: true, label: curTxt };
+
+    trig.click();
+    await sleep(350);
+    const res = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+    return { ...res, zoneFound: true };
+  }
+
+  /**
+   * Remove already-attached .jpg/.png screenshot previews in Meta's upload
+   * areas by clicking their preview remove/trash button. Only buttons whose
+   * label says remove/delete/trash are clicked first; an icon-only button
+   * inside the small preview container itself is accepted as a fallback.
+   * Returns { clicked, filenames } — caller re-scans to confirm removal.
+   */
+  function removeScreenshotPreviews(doc, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return { clicked: 0, filenames: [] };
+    const scopeText = normalizeText(scope.innerText || scope.textContent || "");
+    const filenames = scanAttachedImageFilenames(scopeText);
+    if (!filenames.length) return { clicked: 0, filenames: [] };
+
+    const candidates = [scope, ...Array.from(scope.querySelectorAll("div, section, span, li, figure"))].filter((el) => !isInsideAssistant(el));
+    const containers = candidates
+      .map((el) => ({ el, txt: normalizeText(el.innerText || el.textContent || "") }))
+      .filter((c) => filenames.some((f) => c.txt.toLowerCase().includes(f.toLowerCase())))
+      .sort((a, b) => a.txt.length - b.txt.length);
+
+    const clickedEls = new Set();
+    let clicked = 0;
+    for (const { el: container, txt } of containers) {
+      if (clicked >= filenames.length) break;
+      if (typeof container.querySelectorAll !== "function") continue;
+      const btns = Array.from(container.querySelectorAll('button, [role="button"], a[role="button"]')).filter(
+        (b) => !isInsideAssistant(b) && isElementVisible(b) && !clickedEls.has(b)
+      );
+      const labeled = btns.find((b) => /remove|delete|trash/i.test(normalizeText([b.innerText, b.textContent, b.getAttribute?.("aria-label"), b.getAttribute?.("title")].filter(Boolean).join(" "))));
+      const iconOnly = !labeled && txt.length < 300 ? btns.find((b) => !normalizeText([b.innerText, b.textContent, b.getAttribute?.("aria-label")].filter(Boolean).join(" "))) : null;
+      const target = labeled || iconOnly;
+      if (!target) continue;
+      try {
+        target.click();
+        clickedEls.add(target);
+        clicked += 1;
+      } catch (_err) {}
+    }
+    return { clicked, filenames };
   }
 
   /**
@@ -1269,71 +1399,144 @@
   }
 
   /**
-   * Attach unmodified original Udyam .pdf to Meta's file input (including visually hidden ones!).
+   * Attach unmodified original Udyam .pdf to EVERY empty Meta upload area
+   * (legal-name zone + phone zone; inputs are usually visually hidden).
+   * Zones already showing the PDF are kept, zones showing a .jpg/.png
+   * screenshot are reported (never silently overwritten), disabled inputs
+   * (document type not chosen yet) are reported with guidance.
    */
   function attachOriginalPdfToVisibleInput(doc, pdfPayload, customScope) {
     const scope = customScope || getActiveFormScope(doc);
-    const allFileInputs =
-      scope && typeof scope.querySelectorAll === "function"
-        ? Array.from(scope.querySelectorAll('input[type="file"]')).filter((el) => !isInsideAssistant(el))
+    const collectInputs = (root) =>
+      root && typeof root.querySelectorAll === "function"
+        ? Array.from(root.querySelectorAll('input[type="file"]')).filter((el) => !isInsideAssistant(el))
         : [];
-    const pageText = normalizeText((scope && (scope.innerText || scope.textContent)) || "").toLowerCase();
-    const hasScreenshotWarning = /\.(jpg|jpeg|png)\b/.test(pageText);
+    let allFileInputs = collectInputs(scope);
+    if (!allFileInputs.length && doc && doc.body && scope !== doc.body) {
+      // Modal detection may have picked a small container; Meta upload inputs
+      // (incl. portal-rendered ones) still live directly in the page.
+      allFileInputs = collectInputs(doc.body);
+    }
+    const scopeText = normalizeText((scope && (scope.innerText || scope.textContent)) || "");
+    const imageFilenames = scanAttachedImageFilenames(scopeText);
 
     if (!pdfPayload || !pdfPayload.base64) {
       return {
         attached: false,
-        has_screenshot_warning: hasScreenshotWarning,
-        reason: "No original Udyam PDF is stored locally yet. Upload your official Udyam .pdf first.",
+        has_screenshot_warning: imageFilenames.length > 0,
+        screenshotCount: 0,
+        totalFileInputs: allFileInputs.length,
+        reason: "No original Udyam PDF is stored locally yet. Upload your official Udyam .pdf in the extension dashboard first.",
       };
     }
 
     const filename = pdfPayload.filename || "udyam_certificate.pdf";
 
-    const uploadBtns = findVisibleMetaButtons(doc, scope).filter((b) => /upload|add\s+document|choose\s+file|select\s+file/i.test(b.text));
-    uploadBtns.forEach((b) => {
-      if (b.element && b.element.style) {
-        b.element.style.outline = "3px solid #4f46e5";
-        b.element.style.boxShadow = "0 0 0 4px rgba(79,70,229,0.22)";
-      }
-    });
-
     if (!allFileInputs.length) {
+      const uploadBtns = findVisibleMetaButtons(doc, scope).filter((b) => /upload|add\s+document|choose\s+file|select\s+file/i.test(b.text));
+      uploadBtns.forEach((b) => {
+        if (b.element && b.element.style) {
+          b.element.style.outline = "3px solid #4f46e5";
+          b.element.style.boxShadow = "0 0 0 4px rgba(79,70,229,0.22)";
+        }
+      });
       return {
         attached: false,
-        has_screenshot_warning: hasScreenshotWarning,
+        has_screenshot_warning: imageFilenames.length > 0,
+        screenshotCount: 0,
+        totalFileInputs: 0,
         filename,
         highlighted_upload_buttons: uploadBtns.map((b) => b.text),
         reason: uploadBtns.length
-          ? `Highlighted Meta's '${uploadBtns[0].text}' button in indigo! Click it and choose your original unmodified PDF: ${filename}`
-          : `No file upload slot visible yet. Original PDF ready: ${filename}`,
+          ? `No upload slot is open in this dialog yet, so the PDF could not be attached automatically. First select a document type in EACH area (Verify legal business name -> 'UDYAM Registration Certificate (MSME)'; Verify phone number -> 'Business Registration or License Document'), then press Attach PDF again — or click the highlighted Upload button in Meta and choose: ${filename}`
+          : `No upload slot visible yet. Select a document type in each upload area first, then press Attach PDF again. Original PDF ready: ${filename}`,
       };
     }
 
+    let file;
     try {
       const bytes = base64ToUint8Array(pdfPayload.base64);
-      const file = new File([bytes], filename, { type: "application/pdf", lastModified: Date.now() });
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      const input = allFileInputs[0];
-      input.files = dt.files;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-      return {
-        attached: true,
-        has_screenshot_warning: hasScreenshotWarning,
-        filename,
-        sha256: pdfPayload.sha256 || "",
-        reason: `Attached your original unmodified PDF (${filename}) to Meta!`,
-      };
+      file = new File([bytes], filename, { type: "application/pdf", lastModified: Date.now() });
     } catch (_err) {
       return {
         attached: false,
-        has_screenshot_warning: hasScreenshotWarning,
+        has_screenshot_warning: imageFilenames.length > 0,
+        screenshotCount: 0,
+        totalFileInputs: allFileInputs.length,
         filename,
-        reason: `Meta requires clicking its Upload button manually. Select your original unmodified PDF: ${filename}`,
+        reason: "The stored original PDF could not be read (stored data invalid). Drop your Udyam .pdf into the extension dashboard again, then retry Attach PDF.",
       };
     }
+
+    let attachedCount = 0;
+    let alreadyAttachedCount = 0;
+    let screenshotCount = 0;
+    let disabledCount = 0;
+    let failedCount = 0;
+
+    for (const input of allFileInputs) {
+      const existing = input.files && input.files.length ? input.files[0] : null;
+      if (existing && /\.pdf$/i.test(existing.name || "")) {
+        alreadyAttachedCount += 1;
+        continue;
+      }
+      if (existing) {
+        screenshotCount += 1;
+        continue;
+      }
+      if (input.disabled) {
+        disabledCount += 1;
+        continue;
+      }
+      let ok = false;
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+        if (!input.files || !input.files.length) {
+          try {
+            Object.defineProperty(input, "files", { value: dt.files, configurable: true });
+          } catch (_e2) {}
+        }
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        ok = Boolean(input.files && input.files.length && /\.pdf$/i.test(input.files[0].name || filename));
+      } catch (_err) {
+        ok = false;
+      }
+      if (ok) attachedCount += 1;
+      else failedCount += 1;
+    }
+
+    const totalFileInputs = allFileInputs.length;
+    const emptyRemaining = failedCount + disabledCount;
+    const textScreenshot = imageFilenames.length > 0;
+    const attached = attachedCount + alreadyAttachedCount > 0;
+    const allPdfAttached =
+      attached && screenshotCount === 0 && !textScreenshot && emptyRemaining === 0 && attachedCount + alreadyAttachedCount === totalFileInputs;
+
+    const parts = [];
+    if (attachedCount) parts.push(`attached the original PDF to ${attachedCount} upload area(s)`);
+    if (alreadyAttachedCount) parts.push(`${alreadyAttachedCount} area(s) already showed the PDF`);
+    if (screenshotCount || textScreenshot) parts.push(`a .jpg/.png screenshot is still attached in Meta — click the trash icon on that preview so the PDF can take its place`);
+    if (disabledCount) parts.push(`${disabledCount} upload area(s) are still greyed out — select a document type there first (legal name: UDYAM Registration Certificate (MSME); phone: Business Registration or License Document)`);
+    if (failedCount) parts.push(`${failedCount} upload area(s) did not accept the file — click that area's Upload bar in Meta and choose: ${filename}`);
+    if (!parts.length) parts.push(`no upload area was ready yet — select a document type in each area, then press Attach PDF again`);
+
+    return {
+      attached,
+      attachedCount,
+      alreadyAttachedCount,
+      screenshotCount,
+      disabledCount,
+      failedCount,
+      totalFileInputs,
+      allPdfAttached,
+      has_screenshot_warning: screenshotCount > 0 || textScreenshot,
+      filename,
+      sha256: pdfPayload.sha256 || "",
+      reason: `Attached check: ${parts.join("; ")}. (${filename})`,
+    };
   }
 
   /**
@@ -1404,7 +1607,7 @@
 
     const pageText = normalizeText((scope && scope.innerText) || "").toLowerCase();
     if (/not\s+yet\s+registered/.test(pageText)) {
-      targets.push({ pattern: /^registered$/i, label: "Registered (matches Udyam registration!)" });
+      targets.push({ pattern: /^not\s+yet\s+registered$/i, label: "Not yet registered (permanent workflow selection)" });
     }
     if (/sole\s+proprietorship/.test(pageText)) {
       targets.push({ pattern: /^sole\s+proprietorship$/i, label: "Sole Proprietorship" });
@@ -1558,6 +1761,10 @@
     selectCustomDropdownOption,
     selectAutocompleteSuggestion,
     attachOriginalPdfToVisibleInput,
+    selectZoneDocumentType,
+    findUploadZoneRoot,
+    removeScreenshotPreviews,
+    scanAttachedImageFilenames,
     findVisibleMetaButtons,
     clickSafeMetaButton,
     highlightSafeChoices,

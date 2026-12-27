@@ -1,5 +1,5 @@
 /**
- * BM Verify v3.2.0 — ES module bootstrap for the extension UI page (index.html).
+ * BM Verify v3.2.1 — ES module bootstrap for the extension UI page (index.html).
  * Classic <script> tags cannot parse `export` syntax, so every module is loaded
  * here and exposed on globalThis.BmVerify* before the classic app.js runs.
  */
@@ -20,7 +20,7 @@ globalThis.BmVerifyExtractor = Extractor;
 const s = document.createElement("script");
 s.src = "js/app.js";
 s.onerror = () => {
-  const b = document.getElementById("banner") || document.body;
+  const b = document.getElementById("status-banner") || document.body;
   b.textContent = "Failed to load app.js — please reload the extension page.";
 };
 document.body.appendChild(s);

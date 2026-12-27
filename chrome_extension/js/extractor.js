@@ -1,5 +1,5 @@
 /**
- * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.0).
+ * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.1).
  *
  * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) with
  * automatic main-thread fallback for strict Brave/Chrome MV3 CSPs, plus optional
@@ -1200,27 +1200,41 @@ export async function extractUdyamFromPdfFile(file) {
   try {
     const pdfjs = await getPdfJs();
     let pdfDoc = null;
+    const docParams = {
+      data: new Uint8Array(arrayBuffer.slice(0)),
+      isEvalSupported: false,
+      useSystemFonts: true,
+      disableFontFace: true,
+    };
     try {
-      const loadingTask = pdfjs.getDocument({
-        data: new Uint8Array(arrayBuffer.slice(0)),
-        isEvalSupported: false,
-        useSystemFonts: true,
-        disableFontFace: true,
-        useWorkerFetch: false,
-      });
-      pdfDoc = await loadingTask.promise;
+      pdfDoc = await pdfjs.getDocument(docParams).promise;
     } catch (_workerErr) {
-      // Strict Brave / MV3 CSP fallback: disable worker & parse on main thread!
-      pdfjs.GlobalWorkerOptions.workerSrc = "";
-      const loadingTask = pdfjs.getDocument({
-        data: new Uint8Array(arrayBuffer.slice(0)),
-        isEvalSupported: false,
-        disableFontFace: true,
-        useWorkerFetch: false,
-        worker: null,
-      });
-      pdfDoc = await loadingTask.promise;
-      engineUsed = "pdfjs-dist (main-thread fallback)";
+      // Strict Brave / MV3 CSP fallbacks (PDF.js v4 removed the fake-worker
+      // path — setting workerSrc="" only falls back to a wrong default URL):
+      //  Tier 1b: explicit module Worker instance via workerPort.
+      //  Tier 1c: blob-shim module worker (manifest CSP allows worker-src blob:).
+      const workerUrl = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
+      let lastErr = _workerErr;
+      if (typeof Worker !== "undefined") {
+        try {
+          pdfjs.GlobalWorkerOptions.workerPort = new Worker(workerUrl, { type: "module" });
+          pdfDoc = await pdfjs.getDocument({ ...docParams, data: new Uint8Array(arrayBuffer.slice(0)) }).promise;
+          engineUsed = "pdfjs-dist (explicit module worker fallback)";
+        } catch (e1b) {
+          lastErr = e1b;
+        }
+      }
+      if (!pdfDoc && typeof Worker !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+        try {
+          const shimUrl = URL.createObjectURL(new Blob([`import ${JSON.stringify(workerUrl)};`], { type: "text/javascript" }));
+          pdfjs.GlobalWorkerOptions.workerPort = new Worker(shimUrl, { type: "module" });
+          pdfDoc = await pdfjs.getDocument({ ...docParams, data: new Uint8Array(arrayBuffer.slice(0)) }).promise;
+          engineUsed = "pdfjs-dist (blob-shim module worker fallback)";
+        } catch (e1c) {
+          lastErr = e1c;
+        }
+      }
+      if (!pdfDoc) throw lastErr;
     }
 
     const pageTexts = [];

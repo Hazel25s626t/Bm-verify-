@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.0).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.1).
  *
  * Drives BOTH stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -582,71 +582,134 @@
         // STAGE 2: MODAL 10 — UPLOAD DOCUMENTS (01-36-04 & 01-36-20)
         // =========================================================
         if (ctx.screen_id === "bm_verify_upload_docs") {
-          const modalText = ENGINE.normalizeText((modal && (modal.innerText || modal.textContent)) || "").toLowerCase();
-          const hasScreenshot = /\.(jpg|jpeg|png)\b/.test(modalText) || /\.(jpg|jpeg|png)\b/.test(fullPageText.toLowerCase());
+          // Step-by-step (screenshots 01-36-04 -> 01-36-20), TWO upload areas:
+          //  1) "Verify legal business name" -> UDYAM Registration Certificate (MSME)
+          //  2) remove any attached .jpg/.png screenshot preview (trash icon)
+          //  3) "Verify phone number" -> Business Registration or License Document
+          //  4) attach ORIGINAL .pdf to EVERY empty upload area (same document
+          //     may be uploaded more than once — Meta says so itself)
+          //  5) click Next ONLY when every area shows the PDF. Never click the
+          //     full-width "Upload" bar: that is a file-picker trigger.
           const pdfPayload = await fetchOriginalPdfPayload();
+          const modalScope = modal || undefined;
 
-          // 1. Select "UDYAM Registration Certificate (MSME)" for Legal Business Name
-          const docTypeRes = await ENGINE.selectCustomDropdownOption(
-            doc,
-            /select\s+a\s+document\s+type|verify\s+legal\s+business\s+name/i,
-            /udyam\s+registration\s+certificate\s*\(msme\)|^udyam\s+registration\s+certificate\b/i,
-            modal
-          );
-          if (docTypeRes.selected) {
-            addLog(`✓ Stage 2: Selected Document Type = ${docTypeRes.label}`, "ok");
-          } else {
-            addLog("Stage 2: Select 'UDYAM Registration Certificate (MSME)' under Verify legal business name in Meta.", "info");
+          if (!pdfPayload || !pdfPayload.base64) {
+            addLog("No original Udyam PDF stored yet — drop your official Udyam .pdf into the extension dashboard, then resume Auto-Pilot.", "warn");
+            mode = "paused";
+            notify();
+            return { ok: false, reason: "no_original_pdf" };
           }
 
-          if (hasScreenshot) {
+          // 1) Legal-name zone document type (zone-scoped: both areas share the
+          //    same "Select a document type" placeholder, so a page-wide pick
+          //    can silently choose the wrong area).
+          const zone1Res = await ENGINE.selectZoneDocumentType(
+            doc,
+            /verify\s+legal\s+business\s+name/i,
+            /verify\s+phone\s+number/i,
+            /udyam\s+registration\s+certificate\s*\(msme\)|^udyam\s+registration\s+certificate\b/i,
+            modalScope
+          );
+          if (zone1Res.selected) {
+            addLog(`✓ Stage 2: Legal-name document type = ${zone1Res.label}`, "ok");
+          } else if (zone1Res.zoneFound) {
+            addLog("Stage 2: Select 'UDYAM Registration Certificate (MSME)' in the 'Verify legal business name' dropdown in Meta.", "warn");
+          } else {
+            const fb = await ENGINE.selectCustomDropdownOption(
+              doc,
+              /select\s+a\s+document\s+type/i,
+              /udyam\s+registration\s+certificate\s*\(msme\)|^udyam\s+registration\s+certificate\b/i,
+              modalScope
+            );
+            addLog(fb.selected ? `✓ Stage 2: Document Type = ${fb.label}` : "Stage 2: Select 'UDYAM Registration Certificate (MSME)' under Verify legal business name in Meta.", fb.selected ? "ok" : "warn");
+          }
+
+          // 2) Remove .jpg/.png screenshot previews via their trash/remove button.
+          let shotRes = { clicked: 0 };
+          try {
+            shotRes = ENGINE.removeScreenshotPreviews(doc, modalScope);
+          } catch (_err) {}
+          if (shotRes.clicked) {
+            addLog(`Removed ${shotRes.clicked} screenshot preview(s) from Meta upload area(s) so the original PDF can be attached.`, "ok");
+            await ENGINE.sleep(700);
+          }
+
+          // 3) Phone zone document type (same document, second area).
+          const zone2Res = await ENGINE.selectZoneDocumentType(
+            doc,
+            /verify\s+phone\s+number/i,
+            /verify\s+legal\s+business\s+name/i,
+            /business\s+registration\s+or\s+license\s+document/i,
+            modalScope
+          );
+          if (zone2Res.selected) {
+            addLog(`✓ Stage 2: Phone document type = ${zone2Res.label}`, "ok");
+          } else if (zone2Res.zoneFound) {
+            addLog("Stage 2: Select 'Business Registration or License Document' in the 'Verify phone number' dropdown in Meta.", "warn");
+          }
+          if (ctx.has_phone_section) {
+            addLog("ℹ️ Note: Meta requires the document for 'Verify phone number' to show BOTH your legal business name and phone number. The same original PDF is used — it stays unmodified.", "info");
+          }
+
+          // 4) Attach the original PDF to every empty upload area.
+          await ENGINE.sleep(400);
+          const attachRes = ENGINE.attachOriginalPdfToVisibleInput(doc, pdfPayload, modalScope);
+          if (attachRes.attachedCount) {
+            addLog(`✓ Stage 2: Attached original unmodified PDF (${attachRes.filename}) to ${attachRes.attachedCount} upload area(s).`, "ok");
+          }
+          if (attachRes.alreadyAttachedCount) {
+            addLog(`✓ Stage 2: ${attachRes.alreadyAttachedCount} upload area(s) already show the original PDF.`, "ok");
+          }
+
+          // 5a) A screenshot must NEVER be submitted — warn and wait (the
+          //     observer retries automatically once it is removed in Meta).
+          // Re-scan LIVE text (Meta re-renders after trash removal; a snapshot
+          // taken at tick start would still contain the removed filename).
+          const liveText = `${ENGINE.normalizeText((modal && (modal.innerText || modal.textContent)) || "")} ${ENGINE.normalizeText((doc.body && doc.body.innerText) || fullPageText)}`;
+          const remainingShots = ENGINE.scanAttachedImageFilenames(liveText);
+          if (attachRes.screenshotCount > 0 || remainingShots.length > 0) {
             addLog(
-              "⚠️ A .jpg/.png screenshot is currently attached in Meta! Click the trash icon on that image in Meta so your original unmodified Udyam .pdf can be attached.",
+              "⚠️ A .jpg/.png screenshot is still attached in Meta! Click the trash icon on that preview in Meta — Auto-Pilot will attach your original .pdf there automatically as soon as it is gone.",
               "warn"
             );
+            if (attachRes.reason) addLog(attachRes.reason, "info");
             notify();
             return { ok: true, screenshot_warning: true };
           }
 
-          // 2. Attach original unmodified Udyam .pdf!
-          const attachRes = ENGINE.attachOriginalPdfToVisibleInput(doc, pdfPayload, modal);
-          if (attachRes.attached) {
-            addLog(`✓ Stage 2: Attached original unmodified PDF (${attachRes.filename})!`, "ok");
-          } else {
+          // 5b) No file slot rendered yet / attach did not land: explain exactly
+          //     what to do in Meta instead of silently advancing.
+          if (!attachRes.totalFileInputs) {
             addLog(attachRes.reason, "warn");
+            notify();
+            return { ok: true, no_upload_slot: true };
+          }
+          if (!attachRes.attached) {
+            addLog(attachRes.reason, "warn");
+            notify();
+            return { ok: true, attach_failed: true };
+          }
+          if (!attachRes.allPdfAttached) {
+            addLog(`Partial attach: ${attachRes.reason}`, "warn");
+            notify();
+            return { ok: true, partial_attach: true };
           }
 
-          if (ctx.has_phone_section) {
-            const phoneDocRes = await ENGINE.selectCustomDropdownOption(
-              doc,
-              /verify\s+phone\s+number|select\s+a\s+document\s+type/i,
-              /business\s+registration\s+or\s+license\s+document/i,
-              modal
-            );
-            if (phoneDocRes.selected) {
-              addLog(`✓ Stage 2: Phone Document Type = ${phoneDocRes.label}`, "ok");
-            }
-            addLog(
-              "ℹ️ Note: Meta requires the document for 'Verify phone number' to show BOTH your legal business name and phone number. Original PDF stays unmodified.",
-              "info"
-            );
-          }
-
-          // If Meta enabled Upload / Next button after attaching original PDF, click it cleanly!
-          if (autoAdvance && attachRes.attached) {
-            await ENGINE.sleep(600);
-            const upBtn = ENGINE.clickSafeMetaButton(doc, /^upload$/i, { scope: modal || undefined });
-            if (upBtn.clicked) {
-              addLog("→ Clicked 'Upload' for original Udyam PDF.", "ok");
-              await ENGINE.sleep(1200);
-            }
-            const nxBtn = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modal || undefined });
+          // 6) Every area shows the original PDF — click Next only (never the
+          //    "Upload" file-picker bar).
+          if (autoAdvance) {
+            await ENGINE.sleep(800);
+            const nxBtn = ENGINE.clickSafeMetaButton(doc, /^next$/i, { scope: modalScope });
             if (nxBtn.clicked) {
-              addLog("→ Clicked 'Next' after Document Upload.", "ok");
+              addLog("→ Clicked 'Next' after attaching the original PDF to all upload areas.", "ok");
+            } else {
+              addLog("All upload areas show your PDF in Meta — click 'Next' there, then Auto-Pilot continues with the SMS confirmation.", "info");
             }
+          } else {
+            addLog("All upload areas show your PDF — click 'Next' in Meta when ready.", "info");
           }
           notify();
-          return { ok: true };
+          return { ok: true, attached_all_zones: true };
         }
 
         // =========================================================

@@ -81,7 +81,7 @@
         <div class="sub">Udyam PDF → Business Info → BM Verify</div>
       </div>
     </div>
-    <span class="badge-v">v3.2.0</span>
+    <span class="badge-v">v3.2.1</span>
   </div>
 
   <div class="body">
@@ -99,6 +99,9 @@
       <span><span class="dot" id="tab-dot" style="background:#94a3b8"></span><span id="tab-text">Checking Meta tab…</span></span>
       <span id="stage-prog" style="font-weight:700;color:#3730a3"></span>
     </div>
+
+    <button class="btn btn-green" id="btn-attach-udyam" type="button">📄 Attach Udyam PDF to Extension</button>
+    <input type="file" id="popup-pdf-input" accept="application/pdf,.pdf" hidden />
 
     <button class="btn btn-green" id="btn-full-auto" type="button">⚡ Launch Full Auto-Verification</button>
 
@@ -122,6 +125,6 @@
     </div>
   </div>
 
-  <script src="js/popup.js"></script>
+  <script type="module" src="js/popup.js"></script>
 </body>
 </html>
