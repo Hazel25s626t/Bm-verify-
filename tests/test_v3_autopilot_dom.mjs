@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.18");
+    assert.equal(manifest.version, "3.2.19");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.18 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.19 strictly scoped to business.facebook.com");
   }
 
 
@@ -2719,8 +2719,73 @@ async function runTests() {
     console.log("✓ Test 49 PASS: MASTER advances after Stage-1 Save regardless of config gate; countdown re-entry blocked ('advancing')");
   }
 
+
+  // TEST 50: Slow portfolio switcher — pehla tap menu NAHI kholta (live
+  //          mobile par hota hai), dusra tap (plain click retry) kholta hai.
+  //          Polling harvest ko retry karke dusra portfolio bhi milna chahiye.
+  {
+    let trigClicks50 = 0;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig50 = makeEl("button", { text: "Acme Traders" });
+        trig50.click = () => {
+          trigClicks50 += 1;
+          if (trigClicks50 >= 2) {
+            const menu50 = makeEl("div", { role: "listbox" });
+            const opt50 = makeEl("div", { role: "option", text: "Zeta Trading ID: 5555555555555" });
+            opt50.parentElement = menu50;
+            menu50.children.push(opt50);
+            menu50.parentElement = body;
+            body.children.push(menu50);
+          }
+        };
+        body.children.push(trig50); trig50.parentElement = body;
+        body.innerText = "Acme Traders Business portfolio ID: 1111111111111 Business details Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res50 = await engine.scanBusinessPortfolios(doc);
+    const ids50 = (res50.candidates || []).map((c) => c.id).sort();
+    assert.ok(trigClicks50 >= 2, `Slow switcher must be re-tapped with an alternate method (clicks=${trigClicks50})`);
+    assert.deepEqual(ids50, ["1111111111111", "5555555555555"], `Slow-menu portfolio must be found via polling+retry (got ${JSON.stringify(ids50)})`);
+    console.log("✓ Test 50 PASS: slow switcher menu — first tap missed, alternate retry opened it, polling harvested the extra portfolio");
+  }
+
+  // TEST 51: Switcher menu me bina-ID wale portfolios — naam hints me aane
+  //          chahiye (UI unse ID manually add karwa sake), ID wale normal
+  //          candidates banein, aur current portfolio ka naam hint NA bane.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig51 = makeEl("button", { text: "Acme Traders" });
+        trig51.click = () => {
+          const menu51 = makeEl("div", { role: "listbox" });
+          const o1 = makeEl("div", { role: "option", text: "Named Only Co" });
+          const o2 = makeEl("div", { role: "option", text: "Identified Co ID: 6666666666666" });
+          const o3 = makeEl("div", { role: "option", text: "Acme Traders" });
+          [o1, o2, o3].forEach((o) => { o.parentElement = menu51; menu51.children.push(o); });
+          menu51.parentElement = body;
+          body.children.push(menu51);
+        };
+        body.children.push(trig51); trig51.parentElement = body;
+        body.innerText = "Acme Traders Business portfolio ID: 1111111111111 Business details Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res51 = await engine.scanBusinessPortfolios(doc);
+    const ids51 = (res51.candidates || []).map((c) => c.id).sort();
+    assert.deepEqual(ids51, ["1111111111111", "6666666666666"], `ID wala menu portfolio candidate banna chahiye (got ${JSON.stringify(ids51)})`);
+    const hints51 = res51.nameHints || [];
+    assert.ok(hints51.includes("Named Only Co"), `Naam-only portfolio hint me aana chahiye (hints=${JSON.stringify(hints51)})`);
+    assert.ok(!hints51.includes("Acme Traders"), "Current portfolio ka naam hint nahi banna chahiye");
+    assert.ok(!hints51.some((h) => /Identified/i.test(h)), "ID wale portfolio ka naam hint me duplicate nahi hona chahiye");
+    console.log("✓ Test 51 PASS: name-only switcher entries become hints (no current-name leak), ID entries stay candidates");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 49 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 51 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

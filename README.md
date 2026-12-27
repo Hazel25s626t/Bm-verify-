@@ -1,4 +1,4 @@
-# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.18 PRO — Chrome/Brave Extension + Local Web UI + CLI)
+# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.19 PRO — Chrome/Brave Extension + Local Web UI + CLI)
 
 A **100% local-first** automation toolkit engineered to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, allow instant manual add/edit of genuine details, and run a **visible 2-stage Auto-Pilot** on Meta Business Suite (`https://business.facebook.com/*`):
 
@@ -21,7 +21,7 @@ These Meta choices are **permanent defaults** — everything else is filled from
 | Upload documents → Verify legal business name | **UDYAM Registration Certificate (MSME)** + your original unmodified `.pdf` |
 
 
-### v3.2.18 — Portfolio Scan (BMs) & Select — multi-portfolio work target
+### v3.2.19 — Portfolio Scan (BMs) & Select — multi-portfolio work target
 
 New feature (user request): when several Business Portfolios exist, scan them from the current Meta session and pick the one to work on.
 - **🔍 Scan BMs from Meta Session** (dashboard): collects the current portfolio (URL `business_id` + header name), `business_id` links on the page, and — best effort — opens the portfolio switcher to harvest its entries (links / menu ID text) without selecting anything (Escape closes it again). Results are stored and shown as selectable cards (name + BM ID + Scanned/Manual chip), similar to the reference extension's BM grid.
@@ -29,7 +29,7 @@ New feature (user request): when several Business Portfolios exist, scan them fr
 - Per card: **📋 Business Info Kholo** / **🛡️ BM Verify Kholo** (plain navigation to that portfolio, no autostart), **✕ Remove**. Manual add (name + BM ID) covers portfolios the scan misses; **Selected Clear Karo** resets to the current tab's portfolio.
 - Tests: DOM suite **45** (BM scan: current portfolio + switcher discovery via business_id link and menu-item ID).
 
-### v3.2.18 — Verify-&-retry system on every step (slow net / loading safe)
+### v3.2.19 — Verify-&-retry system on every step (slow net / loading safe)
 
 User reports addressed (28 Dec 01:57–01:59 screenshots): pencil now opens the editor but the fill does not land (slow loading — stale values remained and a manual re-tap was needed); WhatsApp steps stall the same way; upload needs the SAME document in both zones (Zone 1 legal-name = UDYAM Registration Certificate (MSME), Zone 2 phone = Business Registration or License Document) but one zone did not accept the file. User asked for a system that checks whether each task actually succeeded and retries when it did not:
 
@@ -39,7 +39,7 @@ User reports addressed (28 Dec 01:57–01:59 screenshots): pencil now opens the 
 - **Upload documents:** two-zone attach (same original PDF in both zones, Zone 1 MSME type / Zone 2 Business Registration type) now verifies each zone by preview filename / file input after attaching and retries once if a zone did not accept the file (Meta sometimes clears `input.files` after accepting — the preview is the truth). A zone already showing the CORRECT expected PDF is no longer cut (cut only wrong-name / screenshot files, then fresh select as before) — this stops the cut↔attach churn loop that kept one zone empty.
 - Tests: DOM suite **44** (41 React-revert caught by verify + re-fill + Save verified, 42 correct PDF kept not cut, 43 cleared-files preview verify, 44 slow WhatsApp category retry).
 
-### v3.2.18 — URL-first screen routing, pencil single-tap fix + separate Pencil button, WhatsApp Category select, pre-added document cut
+### v3.2.19 — URL-first screen routing, pencil single-tap fix + separate Pencil button, WhatsApp Category select, pre-added document cut
 
 User reports addressed (28 Dec 01:33–01:37 screenshots):
 - **Fill Business Information "does nothing" — root cause found:** screen detection matched Security Centre from page text (Business Info page shows "Security Centre" nav + "Business verification status") before the business_info check, so the Stage‑1 pilot instantly completed. Now **URL-first routing** (user suggestion): the settings URL decides the page — `business_info` → Stage 1, `whatsapp_accounts` → Stage 1.5 (dialog/accounts), `security_center` → Stage 2; modal screens still win by their own modal text, text clauses remain fallbacks for other URLs.
@@ -49,7 +49,7 @@ User reports addressed (28 Dec 01:33–01:37 screenshots):
 - Layout map cross-checked against the current Meta flow: Security Centre → Continue/Start verification → Get started → Country (select) → business type → registration status → details → "My business isn't listed" → SMS → Upload documents ("UDYAM Registration Certificate (MSME)" for legal name, "Business Registration or License Document" for phone) → Send text; WhatsApp Accounts → + Add → Create a new WhatsApp account → display name + Category dropdown → Use a display name only → Finish.
 - Tests: DOM suite **40** (38 URL routing beats page text, 39 pre-added PDF cut then fresh attach, 40 WhatsApp category label-select).
 
-### v3.2.18 — BM Country loop fixed (organisation spelling) + pencil-Edit solution layers + full button audit
+### v3.2.19 — BM Country loop fixed (organisation spelling) + pencil-Edit solution layers + full button audit
 
 User reports addressed (28 Dec screenshots + follow-ups):
 - **Country step loop (Continue → Get started → repeat) ROOT CAUSE:** the BM Country modal says "organi**s**ation" but detection required "organization", so the country screen fell through to Security Centre home and the home logic kept tapping Continue behind the modal. Fixed spelling (`organi[sz]ation`) — country is a SELECT (already-India floating-label trigger recognised without reopening/typing, then Next). Plus a **modal-open guard**: while any verification modal is open, home logic never taps the button behind the overlay.
@@ -57,7 +57,7 @@ User reports addressed (28 Dec screenshots + follow-ups):
 - **Full button/feature audit:** popup + dashboard ids all wired (verified programmatically); panel dead `hud-start-auto` wiring removed; **Tools page buttons and the Stage‑2 hero button now navigate AND autostart** via launchByMode (previously plain `location.href` navigation left a fresh idle pilot — perceived as "Fill button does nothing").
 - Tests: DOM suite **37** (34 organisation-spelling country+Next, 35 modal-open guard, 36 deep nav label skipped, 37 wrong-editor closed unfilled).
 
-### v3.2.18 — Draggable panel anywhere + persistent Quick Actions + 📺 Show Active Tab + professional Tools
+### v3.2.19 — Draggable panel anywhere + persistent Quick Actions + 📺 Show Active Tab + professional Tools
 
 - **Panel kahin bhi ghaseetein (drag)**: expanded panel ko header (⠿ grip) se aur mini panel ko pill se pakad kar screen mein kahin bhi le jayein — tab/window ki tarah idhar‑udhar. Position `localStorage` mein save hoti hai (page reload par bhi wahin rahega, chhoti screen/laptop par clamp hota hai). Header/pill par **double‑click = default jagah (upar‑right) reset**. Drag ke baad trailing click suppress hota hai taaki buttons galti se na dab jayein.
 - **Mini panel redesign**: sirf icon‑pill ki jagah ab compact card — status pill + labeled chips: 🚀 MASTER · 📋 Fill Info · 💬 WhatsApp · 🛡️ BM Verify · 📺 Tab · 🛑 Stop. Bina expand kiye sab kaam shuru/stop.
@@ -66,7 +66,7 @@ User reports addressed (28 Dec screenshots + follow-ups):
 - **Tools section professional UI**: grouped sections — *Run* (MASTER + teeno alag kaam + Stop), *Is page par actions* (Edit Business Info Now, Fill Visible Inputs, Select Safe Options, Attach PDF Now), *Pages par jayein* (Business Info / WhatsApp Accounts / Business Verification / Show Active Tab), *Check/Diagnose* (Why didn't it edit?, Audit) — saaf group titles ke saath.
 - Tests: pytest asserts for draggable panel / quick actions / show‑active‑tab (popup+panel+dashboard+background); DOM suite 33/33 unchanged (engines untouched).
 
-### v3.2.18 — Blue-button text+place check, mini-panel buttons, correct WhatsApp "+ Add"
+### v3.2.19 — Blue-button text+place check, mini-panel buttons, correct WhatsApp "+ Add"
 
 Fixes three reported problems (28 Dec screenshots):
 1. **No more "any blue button" clicks during BM verification.** `findPrimaryMetaButton` is now TEXT-first: blue styling alone never qualifies. A button qualifies only with verification TEXT (Start verification / Continue / Resume / Get started / Verify now / Proceed / verify‑words) **or** by sitting inside the Business verification card (same-place fallback for unfamiliar labels Meta shows there). Anchored candidates outrank identical labels elsewhere, and OPEN/Add/Turn on‑style banners/cards can never win. (Modal steps were already text-pattern based and stay so.)
@@ -74,7 +74,7 @@ Fixes three reported problems (28 Dec screenshots):
 3. **Correct WhatsApp "+ Add"**: new `findWhatsAppAddButton` (exact "+ Add"/"Add"/"Add WhatsApp…" text after the "WhatsApp accounts" heading, robust tap on button + inner span). If this business's account is already listed as a row on the accounts page, Add is NOT clicked again — the run hands over to BM verification instead of creating duplicates.
 - Tests: DOM suite **33** (wrong-blue-buttons untouched incl. banner OPEN; same-place unknown label ok; correct +Add click; existing-row detection), pytest mini-panel/finder asserts.
 
-### v3.2.18 — Business-details Edit auto-tap hardening (screenshot layout: manual tap still needed)
+### v3.2.19 — Business-details Edit auto-tap hardening (screenshot layout: manual tap still needed)
 
 User report (28 Dec screenshot): on the long Business Info card the extension still did not tap the "Business details → Edit" pencil — user had to tap it manually. Fixes:
 - **Document-order "sandwich" finder**: the correct Edit is the first Edit-like button AFTER the "Business details" heading and BEFORE the "Legal business name" label (Portfolio Edit is before the heading, Profile-contact Edit after the fields) — runs before the scored fallback and uses compareDocumentPosition with a DFS-order fallback.
@@ -84,7 +84,7 @@ User report (28 Dec screenshot): on the long Business Info card the extension st
 - **Wait-for-open**: after tapping Edit, Auto-Pilot waits up to ~6s for the editor to actually open (slow phones) and fills + Saves in the SAME tick — instead of re-clicking after 1.2s, which could toggle the drawer shut. If the button still cannot be found, the log now includes diagnose counts (editor_open / edit_found / editable_inputs).
 - Tests: DOM suite **31** — exact long-card screenshot replica (Test 30), bare-text heading row + click-to-open same-tick fill/Save (Test 31).
 
-### v3.2.18 — 🚀 MASTER button: all processes one-by-one in order
+### v3.2.19 — 🚀 MASTER button: all processes one-by-one in order
 
 - **New prominent MASTER button** (popup top, panel top, dashboard primary) — separate Fill/WhatsApp/Verify/Stop buttons remain below it:
   - Popup: "🚀 MASTER — Run All in Order · Business Info → WhatsApp → BM Verification" (launches the full run from Business Information).
@@ -93,7 +93,7 @@ User report (28 Dec screenshot): on the long Business Info card the extension st
 - **Cross-page continuation fixed (real bug):** the full run navigates between pages (Business Info save → WhatsApp accounts → Security Centre) with a 3‑second countdown. Previously the fresh pilot on the next page started idle, so the run stalled after the first navigation in a real browser. Now the pilot persists its running mode (`SET_PENDING_AUTOSTART`) before each countdown navigation and clears it on Pause/Stop (`CLEAR_PENDING_AUTOSTART` / Stop All also removes it) — the next page auto‑resumes the same MASTER run. Sequence: ① Fill Business Information (+Save) → ② Create WhatsApp Account (business name · Professional Services · Display name only · Finish) → ③ Start Business Verification (Start verification / Continue / primary blue button → all modals → documents → SMS). OTP/CAPTCHA still hard‑pause for manual entry and auto‑resume; final Submit still needs your explicit approval.
 - Tests: DOM suite **29** (new Test 29 simulates three fresh page pilots chained by the persisted autostart — Save → WhatsApp Add → Security Centre handover), pytest MASTER visibility + pending‑autostart asserts.
 
-### v3.2.18 — Separate task buttons (Fill / WhatsApp / Verify / Stop) + Security Centre Continue fix, BM-status guessing removed
+### v3.2.19 — Separate task buttons (Fill / WhatsApp / Verify / Stop) + Security Centre Continue fix, BM-status guessing removed
 
 - **Separate buttons for separate things** (toolbar popup, on-page panel, and dashboard):
   - 📋 **Fill Business Information** — opens Business Info and fills it (Stage 1 only).
@@ -103,7 +103,7 @@ User report (28 Dec screenshot): on the long Business Info card the extension st
 - **Security Centre fix (reported screenshot):** the BM-verification *status* feature is **removed** — page text containing "verified" no longer makes Auto-Pilot claim "already verified / submitted" and refuse to move. It now works **button-first, like Start verification always did**: it taps the primary blue button Meta actually shows — **Start verification**, **Continue** (incl. "Continue verification"), Resume/Restart/Get started labels, or **any other primary blue button** via the new `findPrimaryMetaButton` (blue-styled detection; Cancel/Back/Edit/Add-type labels are never picked). If the blue button is still disabled while Meta loads (skeleton sheet), it retries with random human delays until Meta enables it, instead of giving up from page text.
 - Tests: DOM suite **28** (Continue tapped despite "verified" page text; Resume/Proceed blue buttons; Cancel untouched; loading-disabled Continue retried), pytest asserts for the separate popup/panel/dashboard buttons + stop wiring.
 
-### v3.2.18 — Visible 💬 WhatsApp button + pencil-Edit auto-tap hardening
+### v3.2.19 — Visible 💬 WhatsApp button + pencil-Edit auto-tap hardening
 
 - **WhatsApp creation is now a visible, standalone option** (previously only reachable inside the full auto-run / dashboard toggle, so users reported not seeing it):
   - Toolbar popup gains **"💬 Create WhatsApp Account"** — opens WhatsApp accounts in the current portfolio (business_id preserved) and starts creation automatically there.
@@ -112,19 +112,19 @@ User report (28 Dec screenshot): on the long Business Info card the extension st
 - **Pencil-icon Edit auto-tap hardened** (users still had to tap it manually on some layouts): the Business-details Edit finder now also accepts aria-less icon-only controls (svg pencil on button/role=button/tabindex elements), any element whose accessible name contains "Edit", and link/tabindex/aria-labelled clickables inside the section card; the tap fires a full mousedown→mouseup→click pointer sequence (Comet handlers on the svg path can miss a bare `.click()`), with bounded auto-retry (3 attempts, then an honest pause telling the user to tap the pencil once — filling still starts automatically when the editor opens).
 - Tests: DOM suite **27** (standalone WhatsApp mode + wrong-page guidance, aria-less pencil button), pytest visibility asserts for popup/background/panel WhatsApp entry points.
 
-### v3.2.18 — Human-like random button-tap delay (0.2–1s) + 10-digit-only phone filling
+### v3.2.19 — Human-like random button-tap delay (0.2–1s) + 10-digit-only phone filling
 
 - **Buttons are never tapped instantly:** every Auto-Pilot button tap now waits a **random 200–1000ms** first — advance buttons (Next/Continue/Send text/Save across Country, Business Type, Registration, Identity/Address/Contact, picker, method, upload, WhatsApp wizard), plus Start verification / Continue / Get started / Edit / WhatsApp Add / final Submit. Waits between retries while Meta keeps a button disabled are randomised too. (Navigation countdowns and manual OTP/CAPTCHA pauses are unaffected.)
 - **Phone fields get only the 10-digit number:** Meta's phone inputs carry a separate +91 country-code selector, so the number box now always receives the bare 10-digit mobile (e.g. `8059856874`) — never `+91...`, even when the field is prefilled with a +91 number (Business Info/portfolio and BM Verify contact steps).
 
-### v3.2.18 — Business Info editor auto-open, Country selection-list method, WhatsApp wizard matched to real screens
+### v3.2.19 — Business Info editor auto-open, Country selection-list method, WhatsApp wizard matched to real screens
 
 - **Stage 1 editor now auto-opens** (previously the user had to tap Edit manually): editor detection is scoped to the actual dialog/drawer container with >=2 inputs (the old page-wide heuristic misfired on the closed Settings page), and the Edit button is found **heading-anchored** — nearest Edit-like button (text *or icon-only pencil*) inside the "Business details" card, never the Portfolio edit. The old ancestor-text-length scoring failed on real cards (>1500 chars of summary text).
 - **Country is a selection list, tapped — never typed** (user-confirmed from the Edit-business-details screenshot): if Country is not already India, the dropdown is opened and the **India radio row is tapped**, scrolling the list when the row is virtualised out of the DOM. Already-India is recognised without opening the list — including floating-label triggers reading "Country India". Applied in both the BM Verify country step and the Stage 1 editor Country dropdown. Option rows with radio roles are now recognised and tapped as whole rows.
 - **WhatsApp wizard matched to the real screenshots:** list page **"+ Add"** → "Choose an account setup option" → tap **"Create a new WhatsApp account"** row (never "Link...") → Details (**WhatsApp Business display name** = business name, **Category = Professional Services** recognised even when pre-selected) → Next → **"Use a display name only"** → Continue → Messaging account (**Account name** = business name) → **Finish** (success screens confirmed with Done/Continue). An already-listed account with the same display name is detected on the list page so no duplicate is created.
 - Tests: DOM suite extended to **24** (WhatsApp wizard screenshot flow, editor auto-open with icon Edit on a long card, Country scroll-and-select without typing, Stage 1 Country selection).
 
-### v3.2.18 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
+### v3.2.19 — Security Centre state recognition, WhatsApp stage (Stage 1.5), Next-button reliability
 
 - **Security Centre now recognises every state Meta shows** (previously it only looked for "Start verification" and stopped otherwise):
   - **Already verified** → logs success and completes; verification is *not* restarted.
@@ -136,15 +136,15 @@ User report (28 Dec screenshot): on the long Business Info card the extension st
 - **Contact step:** a blank website (not printed on the Udyam PDF; stale yopmail.com is still cleared, never fabricated) now **taps Next once** instead of pausing; it pauses honestly only if Meta bounces back to that screen requiring a website.
 - Tests: DOM suite extended to **20** (verified no-restart, pending-submission Continue, pending-review wait, India Next-after-retry, WhatsApp creation + completion, Stage1→WhatsApp navigation, contact blank-website behaviour).
 
-### v3.2.18 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
+### v3.2.19 — hotfix 2: CSP reverted to exact known-good v3.2.0 policy (no worker-src directive)
 
 v3.2.2 (`worker-src 'self'`) still failed to load on Android Helium ("same problem"). MV3 `extension_pages` CSP only safely customizes `script-src`/`object-src`; the bundled PDF.js worker is same-origin and is covered by the `script-src 'self'` fallback, so the policy is now byte-identical to v3.2.0's known-good string. Regression test asserts this exact value.
 
-### v3.2.18 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
+### v3.2.19 — hotfix: v3.2.1 failed to load ("Insecure CSP value blob: in worker-src")
 
 Chrome MV3 forbids `blob:` in the `extension_pages` CSP, so v3.2.1 would not load at all (reported on Android Helium: *"Failed to load extension … Could not load manifest"*). Removed `blob:` from `worker-src` in both manifests (`worker-src 'self'` — the bundled PDF.js worker in `vendor/` is same-origin, so extraction is unaffected; the blob-shim fallback now only runs where the page CSP permits it, e.g. the local web preview). A regression test now asserts the manifest CSP stays loadable.
 
-### v3.2.18 — "Can't attach PDF" fixes (step-by-step audited)
+### v3.2.19 — "Can't attach PDF" fixes (step-by-step audited)
 
 - **Dashboard attach dead on some loads — FIXED:** `app.js` only initialized on `DOMContentLoaded`, but `bootstrap.js` injects it dynamically; on slower loads (Brave/side panel) that lost the race and the dropzone/file-picker were never wired (zero feedback). Init now runs immediately when the document is already parsed, exactly once, with a visible error banner if startup ever fails.
 - **Toolbar popup can attach the PDF directly:** new **📄 Attach Udyam PDF to Extension** button in the popup (same local extractor/store; original PDF locked for Meta upload) — no dashboard visit needed just to attach.
@@ -163,7 +163,7 @@ Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` c
   - **3-Step Command Center (`chrome_extension/index.html`):** `1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`.
   - **Floating On-Page Auto-Pilot HUD (`chrome_extension/js/content_meta_autofill.js`):** Shadow DOM HUD mounted cleanly on `document.documentElement` with live activity feed, 2-stage tracker, quick edit/copy/PDF tools, and clear OTP / Final Review banners.
   - **Compact 320px Command Popup (`chrome_extension/popup.html`).**
-- **How to install (all three load the identical v3.2.18 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.18 — saved profiles are migrated automatically (see Permanent Selections below).
+- **How to install (all three load the identical v3.2.19 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.19 — saved profiles are migrated automatically (see Permanent Selections below).
 
 ---
 

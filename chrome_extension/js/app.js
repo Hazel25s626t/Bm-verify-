@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.18 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.19 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -445,7 +445,7 @@
     });
 
     /* ===== Portfolio Scan & Select (multiple portfolios / BMs) ===== */
-    let portfolioState = { portfolios: [], active: null };
+    let portfolioState = { portfolios: [], active: null, hints: [] };
     function pfMsg(text, ok = true) {
       const el = $("pf-msg");
       if (el) {
@@ -456,7 +456,7 @@
     async function loadPortfolioState() {
       try {
         const r = await sendBg({ type: "GET_PORTFOLIO_STATE" });
-        if (r && r.ok) portfolioState = { portfolios: r.portfolios || [], active: r.active || null };
+        if (r && r.ok) portfolioState = { portfolios: r.portfolios || [], active: r.active || null, hints: portfolioState.hints || [] };
       } catch (_e) {}
       renderPortfolios();
     }
@@ -521,6 +521,37 @@
         mkBtn("✕ Remove", "btn-red", () => removePortfolio(pf));
         card.appendChild(btns);
         grid.appendChild(card);
+      }
+      const hintsEl = $("portfolio-hints");
+      if (hintsEl) {
+        hintsEl.innerHTML = "";
+        for (const hintName of portfolioState.hints || []) {
+          const card = document.createElement("div");
+          card.className = "pf-card";
+          const ht = document.createElement("div");
+          ht.className = "pf-name";
+          ht.textContent = hintName;
+          card.appendChild(ht);
+          const hn = document.createElement("div");
+          hn.className = "pf-id";
+          hn.textContent = "Switcher me naam mila · BM ID nahi mila";
+          card.appendChild(hn);
+          const hb = document.createElement("button");
+          hb.type = "button";
+          hb.className = "btn btn-green";
+          hb.textContent = "＋ Is naam se ID Add Karo";
+          hb.addEventListener("click", () => {
+            const nameInp = $("pf-name");
+            const idInp = $("pf-id");
+            if (nameInp) nameInp.value = hintName;
+            if (idInp) {
+              idInp.focus();
+              idInp.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          });
+          card.appendChild(hb);
+          hintsEl.appendChild(card);
+        }
       }
     }
     async function selectPortfolio(pf) {
@@ -621,9 +652,9 @@
         scanBtn.disabled = false;
         scanBtn.textContent = oldTxt;
         if (r && r.ok) {
-          portfolioState = { portfolios: r.portfolios || [], active: r.active || null };
+          portfolioState = { portfolios: r.portfolios || [], active: r.active || null, hints: r.nameHints || [] };
           renderPortfolios();
-          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile. Total saved: ${portfolioState.portfolios.length}. Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.`);
+          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile${r.wideScan ? " (wide scan: naya tab kholkar switcher dobara check kiya)" : ""}. Total saved: ${portfolioState.portfolios.length}.${(r.nameHints || []).length ? ` Switcher me ${(r.nameHints || []).length} aur naam mile jinka BM ID nahi mila — neeche hints se unke ID add kar do.` : ""} Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.`);
         } else {
           pfMsg((r && r.error) || "Scan nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara Scan dabao.", false);
         }

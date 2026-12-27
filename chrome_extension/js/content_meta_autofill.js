@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.18).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.19).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -261,7 +261,8 @@
           await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: res.current.name || "", id: String(res.current.id) } });
         }
         const total = (setRes && setRes.portfolios) || [...found, ...existing];
-        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}). Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.`;
+        const hintsNow = (res && res.nameHints) || [];
+        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}).${hintsNow.length ? ` Switcher me ${hintsNow.length} aur naam mile jinka BM ID nahi mila (${hintsNow.slice(0, 3).join(", ")}) — Dashboard → 🏢 Portfolios me hints se unke ID add karo.` : ""} Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.`;
       } catch (e) {
         manualStatusMsg = `Scan fail: ${String((e && e.message) || e)} — Meta tab reload karke dobara try karein.`;
       }
@@ -305,23 +306,23 @@
             display: inline-flex; align-items: center; gap: 8px;
             background: #0b1120; color: #f8fafc; border: 1.5px solid rgba(99,102,241,0.6);
             border-radius: 999px; padding: 9px 15px; cursor: grab; touch-action: none; user-select: none;
-            font-size: 12.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
+            font-size: 13.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
             font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .dot { width: 9px; height: 9px; border-radius: 50%; background: ${st.dot}; ${st.pulse ? "box-shadow:0 0 0 4px rgba(16,185,129,0.3);" : ""} }
           .mini-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
-          .mini-chips { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; max-width: 292px; }
+          .mini-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; max-width: min(94vw, 360px); }
           .mini-chip {
             border-radius: 999px; border: 1px solid rgba(99,102,241,0.55);
-            background: #0b1120; color: #f8fafc; font-size: 10.5px; font-weight: 700;
-            padding: 6px 10px; cursor: pointer; box-shadow: 0 6px 16px rgba(15,23,42,0.28);
+            background: #0b1120; color: #f8fafc; font-size: 13px; font-weight: 700;
+            padding: 10px 14px; min-height: 42px; line-height: 1.2; cursor: pointer; box-shadow: 0 6px 16px rgba(15,23,42,0.28);
             font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .mini-chip:hover { background: #1e1b4b; }
           .chip-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); border-color: rgba(167,139,250,0.8); }
           .chip-master:hover { background: #6d28d9; }
           .mini-stop { border-color: rgba(220,38,38,0.75); background: #450a0a; }
-          .mini-grip { opacity: .65; font-size: 11px; }
+          .mini-grip { opacity: .65; font-size: 13px; }
         </style>
         <div class="mini-card">
           <button class="launcher" id="hud-expand" type="button" title="Tap = panel kholo · Drag = panel kahin bhi le jao · Double-click = default jagah">
@@ -1117,7 +1118,7 @@
         (async () => {
           try {
             const res = await ENGINE.scanBusinessPortfolios(document);
-            sendResponse({ ok: true, current: res.current, candidates: res.candidates });
+            sendResponse({ ok: true, current: res.current, candidates: res.candidates, nameHints: res.nameHints || [] });
           } catch (e) {
             sendResponse({ ok: false, error: String((e && e.message) || e) });
           }

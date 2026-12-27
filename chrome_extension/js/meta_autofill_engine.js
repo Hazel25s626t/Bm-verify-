@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.18).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.19).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -619,13 +619,14 @@
    * portfolio all further work targets.
    */
   async function scanBusinessPortfolios(doc) {
-    const result = { current: null, candidates: [] };
+    const result = { current: null, candidates: [], nameHints: [] };
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return result;
     const idFromText = (u) => {
       const m = String(u || "").match(/[?&]business_id=(\d{5,25})/);
       return m ? m[1] : "";
     };
     const byId = new Map();
+    const hintSet = new Set();
     const BLOCK_NAMES = new Set(["", "settings", "business settings", "meta business suite", "business portfolio", "select portfolio", "switch portfolio", "search settings", "home", "menu", "create", "add portfolio", "create portfolio"]);
     const add = (rawName, idRaw, source) => {
       const id = String(idRaw || "").replace(/\D/g, "");
@@ -676,13 +677,38 @@
             const dv = String(el.getAttribute("data-business-id") || el.getAttribute("data-business_id") || el.getAttribute("data-id") || "").replace(/\D/g, "");
             if (/^\d{10,25}$/.test(dv)) id = dv;
           }
-          if (id) add(txt, id, "menu");
+          if (id) {
+            add(txt, id, "menu");
+          } else {
+            // Naam-hint: switcher menu ke andar bina ID wala item — naam yaad
+            // rakho taaki UI dikha sake ("iska naam mila, BM ID manually add
+            // karo"). Sirf menu/listbox ke andar wale items, page ke buttons
+            // nahi; current portfolio ka naam hint nahi banta.
+            try {
+              const role = String((el.getAttribute && el.getAttribute("role")) || "").toLowerCase();
+              const inMenu =
+                typeof el.closest === "function" && el.closest('[role="listbox"], [role="menu"]');
+              if ((inMenu || role === "option" || role === "menuitem") && txt.length >= 2 && txt.length <= 60) {
+                const nm = normalizeText(txt.replace(/\bID\s*[:#]?\s*\d{5,}\b/gi, " ")).trim();
+                const lowNm = nm.toLowerCase();
+                if (
+                  nm &&
+                  !BLOCK_NAMES.has(lowNm) &&
+                  !/^\d+$/.test(nm) &&
+                  !/^(create|add|new|see all|view all|switch|select|manage)\b/i.test(lowNm) &&
+                  !(curName && lowNm === String(curName).toLowerCase())
+                ) {
+                  hintSet.add(nm.slice(0, 80));
+                }
+              }
+            } catch (_e) {}
+          }
         }
       } catch (_e) {}
     };
     const findSwitcherTrigger = (curName) => {
       try {
-        const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], [role="combobox"]')).filter(
+        const els = Array.from(doc.body.querySelectorAll('button, [role="button"], [aria-haspopup], [role="combobox"], a[href], div[tabindex], span[tabindex]')).filter(
           (el) => !isInsideAssistant(el) && isElementVisible(el)
         );
         let best = null;
@@ -700,6 +726,10 @@
           } catch (_e) {}
           try {
             if (typeof el.querySelector === "function" && el.querySelector("img")) s += 10;
+          } catch (_e) {}
+          try {
+            const r2 = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+            if (r2 && r2.left >= 0 && r2.left < 420 && r2.top < 400) s += 5;
           } catch (_e) {}
           if (/settings|search|sign out|log out/i.test(txt) && s < 30) s -= 20;
           if (s > bestScore) { bestScore = s; best = el; }
@@ -723,51 +753,61 @@
     collectLinks();
     collectMenuItems();
 
-    // Hamesha (best-effort) portfolio switcher kholkar dekho taaki Facebook
-    // account ke SAARE portfolios mil jayein — menu virtualised/scrollable
-    // ho sakta hai, isliye scroll karke step-by-step collect karte hain.
-    // Kuch select NAHI karte; Escape se band kar dete hain.
+    // Portfolio switcher kholkar SAARE portfolios harvest karo. Live mobile
+    // par menu der se render hota hai aur pehla tap kabhi miss hota hai —
+    // isliye fixed wait ki jagah polling: har poll par collect, menu scroll,
+    // aur beech me alternate tap methods retry. Kuch select NAHI karte;
+    // Escape se band kar dete hain.
     {
       const trig = findSwitcherTrigger(curName);
       if (trig) {
-        try {
-          tapElementRobust(trig, { pointer: true });
-        } catch (_e) {
-          try { trig.click(); } catch (_e2) {}
-        }
-        await sleep(1200);
-        collectLinks();
-        collectMenuItems();
-        try {
-          const menuRoot = doc.body.querySelector('[role="listbox"], [role="menu"]') || doc.body;
-          const scrollables = [];
-          const consider = (c) => {
-            try {
-              if (
-                c &&
-                typeof c.scrollHeight === "number" &&
-                typeof c.clientHeight === "number" &&
-                c.scrollHeight > c.clientHeight + 10 &&
-                !scrollables.includes(c)
-              ) {
-                scrollables.push(c);
+        const tapTrigger = async (method) => {
+          try {
+            if (method === "click") trig.click();
+            else tapElementRobust(trig, { pointer: method === "pointer" });
+          } catch (_e) {
+            try { trig.click(); } catch (_e2) {}
+          }
+          await sleep(500);
+        };
+        const scrollMenuStep = () => {
+          try {
+            const roots = [];
+            const mr = doc.body.querySelector('[role="listbox"], [role="menu"]');
+            if (mr) roots.push(mr);
+            roots.push(doc.body);
+            for (const root of roots) {
+              if (!root || typeof root.querySelectorAll !== "function") continue;
+              const cands = [root, ...Array.from(root.querySelectorAll("div, ul")).slice(0, 50)];
+              for (const c of cands) {
+                if (typeof c.scrollHeight === "number" && typeof c.clientHeight === "number" && c.scrollHeight > c.clientHeight + 10) {
+                  try { c.scrollTop = (c.scrollTop || 0) + Math.max(200, Math.floor(c.clientHeight * 0.8)); } catch (_e) {}
+                  return true;
+                }
               }
-            } catch (_e) {}
-          };
-          consider(menuRoot);
-          if (menuRoot && typeof menuRoot.querySelectorAll === "function") {
-            Array.from(menuRoot.querySelectorAll("div, ul")).slice(0, 60).forEach(consider);
-          }
-          for (const c of scrollables.slice(0, 3)) {
-            for (let sstep = 0; sstep < 8; sstep++) {
-              try {
-                c.scrollTop = (c.scrollTop || 0) + Math.max(200, Math.floor((c.clientHeight || 300) * 0.8));
-              } catch (_e) {}
-              await sleep(250);
-              collectMenuItems();
             }
+          } catch (_e) {}
+          return false;
+        };
+        await tapTrigger("robust");
+        let lastCount = byId.size;
+        let stablePolls = 0;
+        for (let poll = 0; poll < 14; poll++) {
+          await sleep(350);
+          collectLinks();
+          collectMenuItems();
+          if (poll % 2 === 1) {
+            scrollMenuStep();
+            collectMenuItems();
           }
-        } catch (_e) {}
+          let menuPresent = false;
+          try { menuPresent = Boolean(doc.body.querySelector('[role="listbox"], [role="menu"]')); } catch (_e) {}
+          if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
+          if (poll === 3 && !menuPresent && byId.size <= 1) await tapTrigger("click");
+          if (poll === 7 && byId.size <= 1) await tapTrigger("pointer");
+          if (menuPresent && stablePolls >= 3) break;
+          if (!menuPresent && stablePolls >= 6 && poll >= 7) break;
+        }
         collectLinks();
         collectMenuItems();
         try {
@@ -775,8 +815,11 @@
         } catch (_e) {}
       }
     }
-
     result.candidates = Array.from(byId.values());
+    {
+      const candNames = new Set(result.candidates.map((c) => String(c.name || "").toLowerCase()));
+      result.nameHints = Array.from(hintSet).filter((n) => !candNames.has(String(n).toLowerCase())).slice(0, 20);
+    }
     if (curId) result.current = byId.get(curId) || { name: curName, id: curId, source: "current-url" };
     else if (curName) result.current = { name: curName, id: "", source: "header" };
     return result;

@@ -17,6 +17,20 @@ EXT_DIR = REPO_ROOT / "chrome_extension"
 ZIP_PATH = REPO_ROOT / "downloads" / "bm-verify-chrome-extension.zip"
 
 
+def test_v3219_scan_all_portfolios_wide_and_mini_ui():
+    """v3.2.19: scan lists ALL account portfolios — polling harvest with
+    alternate trigger taps, name-only hints, temp-tab wide-scan fallback;
+    mini panel chips comfortably sized (were too compact)."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    app = (EXT_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    assert "nameHints" in eng and "tapTrigger" in eng and "hintSet" in eng
+    assert "wideScanViaTempTab" in bg and "wideScan" in bg
+    assert "min-height: 42px" in content and "font-size: 13px" in content
+    assert "portfolio-hints" in app
+
+
 def test_v3218_master_no_loop_no_refill():
     """v3.2.18: MASTER must never stall/loop at Stage 1 — already-saved skip,
     countdown re-entry guard, MASTER advances regardless of config gate,
@@ -48,7 +62,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.18"
+    assert manifest["version"] == "3.2.19"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -347,15 +361,15 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
         check=False,
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "ALL 49 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+    assert "ALL 51 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.18 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.19 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.18"
+    assert root_manifest["version"] == "3.2.19"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

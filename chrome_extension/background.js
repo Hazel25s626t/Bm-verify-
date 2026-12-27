@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.18).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.19).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -70,6 +70,51 @@ async function ensureContentScriptInjected(tabId) {
   } catch (_err) {
     return false;
   }
+}
+
+/** Wide portfolio scan: ek temporary (background) tab me Business Info page
+ *  kholkar content inject karke SCAN_PORTFOLIOS bhejo, result lekar tab band
+ *  kar do. Current tab se <2 portfolios mile hon tabhi chalti hai — fresh
+ *  page par switcher zyada reliably khulta hai, isliye saare portfolios
+ *  milne ke chances badh jate hain. User ka asal tab kabhi disturb nahi
+ *  hota. Timeout par jo mila wahi return (null bhi ho sakta hai). */
+function wideScanViaTempTab(seedUrl) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let tempId = null;
+    let timer = null;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { chrome.tabs.onUpdated.removeListener(onUpdated); } catch (_e) {}
+      if (tempId != null) {
+        try { chrome.tabs.remove(tempId); } catch (_e) {}
+      }
+      resolve(val);
+    };
+    const onUpdated = (tabId, info) => {
+      if (settled || tabId !== tempId || !info || info.status !== "complete") return;
+      (async () => {
+        await new Promise((r) => setTimeout(r, 3000));
+        if (settled) return;
+        await ensureContentScriptInjected(tempId);
+        await new Promise((r) => setTimeout(r, 800));
+        if (settled) return;
+        safeSendMessage(tempId, { type: "SCAN_PORTFOLIOS" }, (resp) => {
+          finish(resp && resp.ok ? resp : null);
+        });
+      })().catch(() => finish(null));
+    };
+    try { chrome.tabs.onUpdated.addListener(onUpdated); } catch (_e) {}
+    timer = setTimeout(() => finish(null), 40000);
+    try {
+      chrome.tabs.create({ url: seedUrl, active: false }, (tab) => {
+        if (!tab || tab.id == null) { finish(null); return; }
+        tempId = tab.id;
+      });
+    } catch (_e) { finish(null); }
+  });
 }
 
 /** Keep ?business_id=... across Stage 1 <-> Stage 2 navigation (Meta needs the same portfolio). */
@@ -348,8 +393,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ ok: false, error: "Scan nahi ho paya — Meta tab par extension panel load hone do, phir dobara Scan dabao." });
           return;
         }
+        // Wide scan fallback: current tab se 2 se kam mile to temp tab me
+        // Business Info page kholkar dobara scan (saare portfolios ke liye).
+        let allCandidates = [...(resp.candidates || [])];
+        let allHints = [...(resp.nameHints || [])];
+        let wideUsed = false;
+        if (allCandidates.length < 2) {
+          const seedUrl = withBusinessId("https://business.facebook.com/latest/settings/business_info", tab.url);
+          const wide = await wideScanViaTempTab(seedUrl);
+          if (wide && ((wide.candidates || []).length || (wide.nameHints || []).length)) {
+            wideUsed = true;
+            allCandidates = [...allCandidates, ...(wide.candidates || [])];
+            allHints = [...allHints, ...(wide.nameHints || [])];
+          }
+        }
         const store = await getStorage([PORTFOLIOS_KEY, ACTIVE_PORTFOLIO_KEY]);
-        const merged = sanitizePortfolios([...(resp.candidates || []), ...(store[PORTFOLIOS_KEY] || [])]);
+        const merged = sanitizePortfolios([...allCandidates, ...(store[PORTFOLIOS_KEY] || [])]);
         let active = store[ACTIVE_PORTFOLIO_KEY] || null;
         if (!active && resp.current && resp.current.id) {
           active = { name: String(resp.current.name || "").slice(0, 120), id: String(resp.current.id), source: "scan" };
@@ -357,7 +416,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const toSave = { [PORTFOLIOS_KEY]: merged };
         if (active) toSave[ACTIVE_PORTFOLIO_KEY] = active;
         await setStorage(toSave);
-        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: (resp.candidates || []).length });
+        const candNameSet = new Set(merged.map((c) => String(c.name || "").toLowerCase()));
+        const nameHints = [
+          ...new Set(
+            allHints.map((n) => String(n || "").trim()).filter((n) => n && !candNameSet.has(n.toLowerCase()))
+          ),
+        ].slice(0, 20);
+        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: allCandidates.length, nameHints, wideScan: wideUsed });
       });
     });
     return true;
