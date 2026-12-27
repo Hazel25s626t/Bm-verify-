@@ -3,7 +3,7 @@
  * Responsibilities:
  *   - Parse Udyam/MSME PDF locally with bundled pdf.js
  *   - Persist profile + PDF (Base64) + selected portfolio + step state to chrome.storage.local
- *   - Drive the content script on business.facebook.com (scan / run / pause / resume)
+ *   - Drive the content script on business.facebook.com (run / pause / resume)
  */
 'use strict';
 
@@ -35,11 +35,11 @@ async function setStore(key, val) {
 }
 
 /* ----------------------------- logging ----------------------------- */
-function log(level, text) {
+function log(level, text, ts) {
   const box = $('log');
   const line = document.createElement('div');
   line.className = 'line';
-  const t = new Date().toLocaleTimeString();
+  const t = new Date(ts || Date.now()).toLocaleTimeString();
   line.innerHTML =
     `<span class="t">${t}</span> <span class="${level}">${escapeHtml(text)}</span>`;
   box.appendChild(line);
@@ -175,6 +175,15 @@ function refreshActionState() {
   const form = readForm();
   const ready = hasId && form.name && form.udyam && form.pin.length === 6 && form.mobile.length === 10;
   for (const b of ['btnB', 'btnC', 'btnD', 'btnAll']) $(b).disabled = !ready;
+  // Tell the user exactly why the buttons are still greyed out.
+  if (!ready && !currentModule) {
+    if (!hasId) setRunningLabel('Select portfolio in Meta, then Detect Current (or paste business_id)');
+    else if (!(form.name && form.udyam && form.pin.length === 6 && form.mobile.length === 10)) {
+      setRunningLabel('Complete profile: name, Udyam ID, 6-digit PIN, 10-digit mobile');
+    }
+  } else if (ready && !currentModule) {
+    setRunningLabel('Ready');
+  }
   return ready;
 }
 
@@ -221,7 +230,18 @@ function portfolioFromTabUrl(tab) {
   return { name: fromAsset ? 'Current tab portfolio (asset_id)' : 'Current tab portfolio', business_id: m[1] };
 }
 
+/* The portfolio the user has selected in Meta itself, read from the open
+ * Business Suite tab URL (business_id= or asset_id=). No scanning: prefer the
+ * active tab, then any other open Business Suite tab that carries an id. */
 async function currentTabPortfolio() {
+  try {
+    const tabs = await allFacebookTabs();
+    const sorted = [...tabs].sort((a, b) => ((b.active ? 1 : 0) - (a.active ? 1 : 0)));
+    for (const t of sorted) {
+      const p = portfolioFromTabUrl(t);
+      if (p) return p;
+    }
+  } catch (e) { /* fall through */ }
   try {
     const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
     return portfolioFromTabUrl(tabs && tabs[0]);
@@ -346,8 +366,16 @@ async function runModule(module) {
     log('warn', 'Select a portfolio and complete the profile before running.');
     return;
   }
+  // Always lock to the portfolio currently open in Meta (re-read at run time,
+  // so switching portfolio on the website is honoured immediately).
+  let businessId = $('portfolioSel').value;
+  const cur = await currentTabPortfolio().catch(() => null);
+  if (cur && cur.business_id !== businessId) {
+    businessId = cur.business_id;
+    log('warn', `Portfolio open in Meta is ${cur.business_id} — using that.`);
+    await adoptPortfolio(cur, 'current Meta tab');
+  }
   const tab = await getTargetTab();
-  const businessId = $('portfolioSel').value;
   errorFlag = null;
   await setStore(STATE_KEY, { running: true, module, paused: false, step: 'start' });
   $('pauseBtn').disabled = false;
@@ -417,54 +445,19 @@ function wire() {
   // live-edit persistence
   for (const f of FIELDS) $(`f_${f}`).addEventListener('input', () => { persistProfile(); refreshActionState(); });
 
-  // scan portfolios (uses your logged-in Facebook session cookie in the tab;
-  // the browser sends it automatically — you never paste/copy any cookie)
-  $('scanBtn').addEventListener('click', async () => {
-    const btn = $('scanBtn');
-    btn.disabled = true;
-    log('info', 'Scanning portfolios using your Facebook session in the Business Suite tab…');
-    try {
-      const tab = await getTargetTab();
-      let res = await sendToContent(tab.id, { cmd: 'scan' });
-      let items = (res && res.items) || [];
-      if (!items.length) {
-        log('warn', 'First scan found none — retrying once (Meta sometimes loads the switcher late)…');
-        await sleep(1200);
-        res = await sendToContent(tab.id, { cmd: 'scan' });
-        items = (res && res.items) || [];
-      }
-      // Popup-side fallback that needs no content script: read business_id /
-      // asset_id straight from the tab URL and include that portfolio too.
-      const tabPortfolio = portfolioFromTabUrl(tab);
-      if (tabPortfolio && !items.some((x) => x.business_id === tabPortfolio.business_id)) {
-        items.push(tabPortfolio);
-        log('sys', `Also detected from tab URL: ${tabPortfolio.name} (${tabPortfolio.business_id})`);
-      }
-      await setStore(PORTFOLIO_KEY, items);
-      rebuildPortfolioSelect(items);
-      log('ok', `✓ Found ${items.length} portfolio(s).`);
-      if (res && res.method) log('sys', `Scan method: ${res.method}`);
-      if (res && res.session === false) {
-        log('err', 'No Facebook login session detected in that tab (c_user cookie missing). Log in to business.facebook.com in the tab, wait for it to load, then scan again.');
-      }
-      if (res && Array.isArray(res.errors)) {
-        res.errors.slice(0, 3).forEach((e) => log('warn', 'Scan note: ' + e));
-      }
-      if (!items.length && res && res.session !== false) {
-        log('warn', 'Still none found. Tips: (1) stay on business.facebook.com/latest/home, (2) click the portfolio switcher once yourself, (3) press Scan again.');
-      }
-    } catch (e) {
-      log('err', String(e.message || e));
-      // Even if the in-tab script is unreachable, the tab URL alone is enough
-      // to select the portfolio and unlock the buttons.
-      const tp = await currentTabPortfolio().catch(() => null);
-      if (tp) {
-        log('warn', 'Falling back to the portfolio in the tab URL so you can still proceed:');
-        await adoptPortfolio(tp, 'current tab URL');
-      }
-    } finally {
-      btn.disabled = false;
+  // Detect the portfolio the user has selected in Meta itself.
+  // No scanning: the open Business Suite tab URL carries business_id/asset_id.
+  $('refreshPortfolioBtn').addEventListener('click', async () => {
+    log('info', 'Detecting the portfolio currently open in Meta…');
+    const tp = await currentTabPortfolio().catch(() => null);
+    if (!tp) {
+      log('err', 'No business_id/asset_id found in any open Business Suite tab URL. In Meta, select your portfolio first (top-left switcher; the URL should show business_id=…), then tap Detect Current again. Or paste the ID manually below.');
+      refreshActionState();
+      return;
     }
+    await setStore(PORTFOLIO_KEY, [tp]);
+    await adoptPortfolio(tp, 'current Meta tab');
+    log('sys', 'Tip: to work on a different portfolio, switch to it in Meta first, then tap Detect Current again (the extension re-reads it before every run anyway).');
   });
 
   // manual business_id entry — instant unlock, no scanning needed.
@@ -539,7 +532,7 @@ function rebuildPortfolioSelect(items) {
   sel.innerHTML = '';
   const placeholder = document.createElement('option');
   placeholder.value = '';
-  placeholder.textContent = items.length ? '— choose a portfolio —' : '— none found, scan again —';
+  placeholder.textContent = items.length ? '— portfolio open in Meta —' : '— none detected yet —';
   sel.appendChild(placeholder);
   for (const it of items) {
     const o = document.createElement('option');
@@ -608,6 +601,7 @@ async function init() {
       $('preview').classList.remove('hidden');
       $('pdfStatus').textContent = `Loaded saved profile: ${saved.udyam || ''}`;
     }
+    log('ok', `Loaded saved Udyam profile: ${saved.udyam || saved.name || '(no Udyam ID)'}`);
   }
   const items = await getStore(PORTFOLIO_KEY, []);
   if (items.length) rebuildPortfolioSelect(items);
@@ -616,15 +610,29 @@ async function init() {
   try {
     const fbTabs = await allFacebookTabs();
     if (fbTabs.length) markConnected(true);
-    // Instant unlock: if nothing is selected yet, adopt the portfolio id from
-    // the current tab URL (business_id= or asset_id=) — no scan needed.
-    const selObj = await getStore(SELECTED_KEY, null);
-    if (!selObj || !selObj.business_id) {
-      const tp = await currentTabPortfolio();
-      if (tp) {
-        await adoptPortfolio(tp, 'current tab URL');
-        log('sys', 'Tip: press Scan Portfolios to also list your other portfolios.');
+    // Current-portfolio model: whatever portfolio is open in Meta wins over
+    // any previously saved selection.
+    const tp = await currentTabPortfolio();
+    if (tp) {
+      const selObj = await getStore(SELECTED_KEY, null);
+      await setStore(PORTFOLIO_KEY, [tp]);
+      if (!selObj || selObj.business_id !== tp.business_id) {
+        await adoptPortfolio(tp, 'current Meta tab');
+      } else {
+        rebuildPortfolioSelect([tp]);
+        $('portfolioSel').value = tp.business_id;
+        $('portfolioInfo').textContent = `Locked to: ${tp.name} (${tp.business_id})`;
+        refreshActionState();
       }
+    }
+  } catch (e) { /* ignore */ }
+  // Restore the previous run's log (saved by background.js) so reopening the
+  // popup doesn't hide the real error behind a fresh "ready" line.
+  try {
+    const prevLogs = await getStore('bm_logs', []);
+    if (Array.isArray(prevLogs) && prevLogs.length) {
+      prevLogs.slice(-60).forEach((e) => log(e.level || 'info', e.text, e.ts));
+      log('sys', '— previous run logs restored above —');
     }
   } catch (e) { /* ignore */ }
   log('sys', 'BM Verify ready. Upload a Udyam PDF to begin.');
