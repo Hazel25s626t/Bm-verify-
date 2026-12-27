@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.13).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.14).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -373,15 +373,26 @@
           }
         }
 
-        // Category = Professional Services (dropdown first, radio list fallback)
+        // Category = Professional Services — a SELECT dropdown (never typed
+        // into). Real Meta UI: "Category" label + subtext above an EMPTY
+        // trigger box, so label-associated selection runs first.
         const catLabel = profile.whatsapp_category || "Professional Services";
-        let catRes = await ENGINE.selectCustomDropdownOption(doc, /(categor|professional\s+services)/i, /professional\s+services/i, modal);
+        let catRes = { selected: false };
+        if (typeof ENGINE.selectDropdownByLabel === "function") {
+          try {
+            catRes = await ENGINE.selectDropdownByLabel(doc, /categor(y|ies)?/i, /professional\s+services/i, modal);
+          } catch (_e) { catRes = { selected: false }; }
+        }
+        if (!catRes.selected) {
+          catRes = await ENGINE.selectCustomDropdownOption(doc, /(categor|professional\s+services)/i, /professional\s+services/i, modal);
+        }
         if (!catRes.selected) {
           const rad = ENGINE.selectMetaRadioOption(doc, /professional\s+services/i, modal);
           if (rad.selected) catRes = { selected: true, label: rad.label };
         }
-        if (catRes.selected) addLog(`✓ Stage 1.5 (WhatsApp): Category = ${catRes.label || catLabel}`, "ok");
-        else if (/categor/i.test(dlgLow)) addLog(`Stage 1.5 (WhatsApp): please select category '${catLabel}' in Meta.`, "warn");
+        const categoryOnScreen = /categor/i.test(dlgLow);
+        if (catRes.selected) addLog(`✓ Stage 1.5 (WhatsApp): Category = ${catRes.label || catLabel} (selected from dropdown)`, "ok");
+        else if (categoryOnScreen) addLog(`Stage 1.5 (WhatsApp): Category dropdown se '${catLabel}' select nahi ho paya — Meta me Category par tap karke option chunein; Auto-Pilot next tick me dobara try karega.`, "warn");
 
         // Visibility choice = Display name only (when Meta asks)
         const dispRes = ENGINE.selectMetaRadioOption(doc, /display\s+name\s+only/i, modal);
@@ -395,7 +406,11 @@
           return { ok: false, reason: "whatsapp_phone_missing" };
         }
 
-        if (autoAdvance) {
+        if (autoAdvance && categoryOnScreen && !catRes.selected) {
+          // Meta keeps Continue greyed until a category is chosen — do not
+          // tap it pointlessly; the next tick retries the dropdown select.
+          addLog("Stage 1.5 (WhatsApp): Category select hone tak Continue nahi dabayenge (Meta use grey rakhta hai).", "info");
+        } else if (autoAdvance) {
           const adv = await clickAdvanceWithRetry(
             [/^next$/i, /^continue$/i, /^finish$/i, /^create(\s+(a\s+)?(whats(apps)?\s+)?account)?$/i, /^create\s+whatsapp.*$/i],
             modal
@@ -1080,6 +1095,24 @@
             return { ok: false, reason: "no_original_pdf" };
           }
 
+          // 0) Pehle se koi document add hai to uska cut/remove (×) button
+          //    dabakar hatao (user instruction) — phir fresh select as usual.
+          //    Kuch add nahi hai to zones untouched: normal attach path jaise pehle tha.
+          let cutRes = { clicked: 0, zonesWithPreview: 0 };
+          try {
+            cutRes = ENGINE.removeExistingUploadPreviews(doc, modalScope);
+          } catch (_err) {}
+          try {
+            const shotResPre = ENGINE.removeScreenshotPreviews(doc, modalScope);
+            if (shotResPre.clicked) cutRes.clicked += shotResPre.clicked;
+          } catch (_err) {}
+          if (cutRes.clicked) {
+            addLog(`✓ Stage 2: Pehle se added ${cutRes.clicked} document preview(s) cut/remove kar diye — ab fresh original PDF select hoga.`, "ok");
+            await ENGINE.sleep(800);
+          } else if (cutRes.zonesWithPreview) {
+            addLog("Stage 2: Document pehle se added dikh raha hai lekin uska cut/remove (×) button nahi mila — preview par bane × icon ko ek baar khud dabayein, Auto-Pilot phir PDF attach karega.", "warn");
+          }
+
           // 1) Legal-name zone document type (zone-scoped: both areas share the
           //    same "Select a document type" placeholder, so a page-wide pick
           //    can silently choose the wrong area).
@@ -1104,15 +1137,9 @@
             addLog(fb.selected ? `✓ Stage 2: Document Type = ${fb.label}` : "Stage 2: Select 'UDYAM Registration Certificate (MSME)' under Verify legal business name in Meta.", fb.selected ? "ok" : "warn");
           }
 
-          // 2) Remove .jpg/.png screenshot previews via their trash/remove button.
-          let shotRes = { clicked: 0 };
-          try {
-            shotRes = ENGINE.removeScreenshotPreviews(doc, modalScope);
-          } catch (_err) {}
-          if (shotRes.clicked) {
-            addLog(`Removed ${shotRes.clicked} screenshot preview(s) from Meta upload area(s) so the original PDF can be attached.`, "ok");
-            await ENGINE.sleep(700);
-          }
+          // 2) (Pre-added documents / screenshots were already cut in step 0 —
+          //    Meta resets the document-type dropdown after a cut, so the
+          //    selections below run fresh on the now-empty zones.)
 
           // 3) Phone zone document type (same document, second area).
           const zone2Res = await ENGINE.selectZoneDocumentType(

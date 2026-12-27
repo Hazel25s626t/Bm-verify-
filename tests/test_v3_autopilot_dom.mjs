@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.13");
+    assert.equal(manifest.version, "3.2.14");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.13 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.14 strictly scoped to business.facebook.com");
   }
 
 
@@ -2114,8 +2114,152 @@ async function runTests() {
     console.log("✓ Test 37 PASS: wrong-editor guard — portfolio editor opened by mistake is closed unfilled, never saved");
   }
 
+
+  // TEST 38: URL-first routing — Business Info page whose text contains the
+  //          "Security Centre" nav label + "Business verification status"
+  //          must detect as stage 1 business_info_page (URL wins), so the
+  //          Fill pilot taps Edit instead of instantly completing_stage1.
+  {
+    let portfolioClicked38 = false, bizClicked38 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const portBtn = makeEl("button", {}, [makeEl("span", { text: "Edit" })]);
+        portBtn.click = () => { portfolioClicked38 = true; };
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => { bizClicked38 = true; };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [
+            makeEl("div", { text: "Business portfolio ID: 1234567890 Primary Page: None" }),
+            portBtn,
+          ]),
+          makeEl("div", {}, [
+            makeEl("div", {}, [makeEl("span", { text: "Business details" })]),
+            makeEl("div", {}, [bizBtn]),
+          ]),
+          makeEl("div", {}, [makeEl("span", { text: "Legal business name" }), makeEl("div", { text: "TEST AGENCY" })]),
+          makeEl("div", {}, [makeEl("span", { text: "Business verification status" }), makeEl("div", { text: "Unverified" })]),
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Settings Security Centre Business info Business portfolio ID Edit Business details Edit Legal business name TEST AGENCY Business verification status Unverified Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=123"
+    );
+    const pilot = makePilot(doc, state);
+    const r38 = await pilot.executeSingleStepNow();
+    assert.equal(pilot.getSnapshot().context?.screen_id, "business_info_page", "business_info URL must win over Security-Centre nav text");
+    assert.equal(pilot.getSnapshot().context?.stage, 1, "Business Info page must be stage 1");
+    assert.equal(bizClicked38, true, "Fill pilot must tap the Business-details Edit (not complete_stage1 instantly)");
+    assert.equal(portfolioClicked38, false, "Must NEVER tap Portfolio Edit");
+    assert.equal(r38.action, "clicked_business_info_edit");
+    pilot.stopPilot();
+    console.log("✓ Test 38 PASS: business_info URL wins over page text — Fill pilot proceeds and taps the correct Edit");
+  }
+
+  // TEST 39: User screenshot 01-37 — legal-name upload area ALREADY shows a
+  //          .pdf ("only upload 1 document" error). Pilot must CUT that
+  //          preview via its × button first, then attach fresh to both areas.
+  {
+    let cutClicked39 = false, nextClicked39 = false;
+    let attachedName1 = "", attachedName2 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optUdyam = makeEl("div", { role: "option", text: "UDYAM Registration Certificate (MSME) Recommended" });
+        optUdyam.click = () => { combo1.innerText = optUdyam.innerText; combo1.textContent = optUdyam.innerText; };
+        const list1 = makeEl("div", { role: "listbox" }, [optUdyam]);
+        const alertEl = makeEl("div", { text: "You can only upload 1 document. To add another document, delete the ones already uploaded." });
+        const fileNameEl = makeEl("div", { text: "Print _ Udyam Registration Certificate (8).pdf" });
+        const cutBtn = makeEl("button", { text: "×" });
+        cutBtn.click = () => { cutClicked39 = true; fileNameEl.innerText = ""; fileNameEl.textContent = ""; };
+        const preview = makeEl("div", {}, [fileNameEl, cutBtn]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp1.dispatchEvent = (ev) => { if (ev.type === "change" && inp1.files && inp1.files[0]) attachedName1 = inp1.files[0].name; };
+        const zone1 = makeEl("div", {}, [heading1, combo1, list1, alertEl, preview, inp1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg = makeEl("div", { role: "option", text: "Business Registration or License Document" });
+        optBizReg.click = () => { combo2.innerText = optBizReg.innerText; combo2.textContent = optBizReg.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg]);
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => { if (ev.type === "change" && inp2.files && inp2.files[0]) attachedName2 = inp2.files[0].name; };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, inp2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked39 = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title, zone1, zone2, nextBtn]);
+        body.children.push(dlg);
+        body.innerText = "Upload documents Verify legal business name Select a document type You can only upload 1 document Verify phone number Select a document type Back Next";
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r39 = await pilot.executeSingleStepNow();
+    assert.equal(cutClicked39, true, "Pre-added PDF preview must be CUT via its × button first");
+    assert.equal(attachedName1, "Print _ Udyam Registration Certificate (23).pdf", "Zone 1 must receive the fresh original PDF after the cut");
+    assert.equal(attachedName2, "Print _ Udyam Registration Certificate (23).pdf", "Zone 2 (empty from start) must receive the PDF via the normal path");
+    assert.equal(nextClicked39, true, "Next must be clicked once both areas show the fresh PDF");
+    assert.equal(r39.screenshot_warning, undefined);
+    console.log("✓ Test 39 PASS: pre-added PDF cut (×) then fresh PDF attached to both zones, Next clicked");
+  }
+
+  // TEST 40: WhatsApp Category is a SELECT with an EMPTY trigger under its
+  //          label (user screenshot 01-33). Pilot must open that trigger via
+  //          the label association and tap "Professional Services" — never
+  //          type — then Continue becomes tappable.
+  {
+    let dnEl, anEl, phEl, trigClicked40 = false, catClicked40 = false, dispOnlyClicked40 = false, nextClicked40 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Create your WhatsApp profile" });
+        const l1 = makeEl("label", { for: "dn", text: "WhatsApp business display name" });
+        dnEl = makeEl("input", { id: "dn", value: "" });
+        const l2 = makeEl("label", { for: "an", text: "Account name" });
+        anEl = makeEl("input", { id: "an", value: "" });
+        const l3 = makeEl("label", { for: "ph", text: "Phone number" });
+        phEl = makeEl("input", { id: "ph", value: "" });
+        const catLabelEl = makeEl("div", { text: "Category" });
+        const catSubEl = makeEl("div", { text: "Select the category that best describes your business." });
+        const catTrig = makeEl("div", { role: "combobox" }, [makeEl("svg", {})]);
+        catTrig.click = () => {
+          trigClicked40 = true;
+          const li = makeEl("div", { role: "listbox" });
+          const opt = makeEl("div", { role: "option", text: "Professional Services" });
+          opt.click = () => { catClicked40 = true; catTrig.innerText = "Professional Services"; catTrig.textContent = "Professional Services"; };
+          li.children.push(opt); opt.parentElement = li;
+          li.parentElement = catField;
+          catField.children.push(li);
+        };
+        const catField = makeEl("div", {}, [catLabelEl, catSubEl, catTrig]);
+        catLabelEl.parentElement = catField; catSubEl.parentElement = catField; catTrig.parentElement = catField;
+        const dispOnly = makeEl("div", { role: "radio", "aria-label": "Display name only", text: "Display name only" });
+        dispOnly.click = () => { dispOnlyClicked40 = true; dispOnly._attrs["aria-checked"] = "true"; };
+        const contBtn = makeEl("div", { role: "button", text: "Continue" });
+        contBtn.click = () => { nextClicked40 = true; };
+        dlg.children.push(l1, dnEl, l2, anEl, l3, phEl, catField, dispOnly, contBtn);
+        [l1, dnEl, l2, anEl, l3, phEl, catField, dispOnly, contBtn].forEach((c) => { c.parentElement = dlg; });
+        catField.parentElement = dlg;
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "WhatsApp accounts Create your WhatsApp profile WhatsApp business display name Account name Phone number Category Select the category that best describes your business Display name only Back Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(dnEl.value, "A J TRADERS", "Display name must be filled with the business name");
+    assert.equal(trigClicked40, true, "Empty Category trigger under its label must be opened (select method, no typing)");
+    assert.equal(catClicked40, true, "'Professional Services' option must be tapped after the dropdown opens");
+    assert.equal(dispOnlyClicked40, true, "'Display name only' must be selected when offered");
+    assert.equal(nextClicked40, true, "Continue must be tapped after category selection");
+    console.log("✓ Test 40 PASS: WhatsApp Category label-associated SELECT — trigger opened, Professional Services tapped, Continue clicked");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 37 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 40 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

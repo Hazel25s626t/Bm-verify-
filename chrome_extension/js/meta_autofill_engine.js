@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.13).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.14).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -484,7 +484,57 @@
     //     PRIMARY (blue) button Meta actually shows — "Start verification",
     //     "Continue", or any other primary blue action (see
     //     findPrimaryMetaButton).
-    if (/security_center/.test(lowUrl) || (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified|continue/.test(fullPageText))) {
+    // URL-FIRST page routing (user guidance): the settings URL decides which
+    // page we are on — page text is a busy soup (the Business Info page shows
+    // "Security Centre" nav + "Business verification status", which previously
+    // misdetected it as Stage 2 and stopped the Fill pilot instantly).
+    if (/whatsapp/i.test(text) && /create\s+(a\s+)?(new\s+)?whatsapp|display\s+name/.test(text)) {
+      return {
+        stage: 1,
+        screen_id: "whatsapp_create_dialog",
+        type: "whatsapp_creation",
+        title: "Stage 1.5 — Create WhatsApp Business Account",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Creates the WhatsApp Business account with your business name, Professional Services category and 'Display name only'; any code/CAPTCHA step stays manual.",
+      };
+    }
+    if (/business_info/.test(lowUrl)) {
+      return {
+        stage: 1,
+        screen_id: "business_info_page",
+        type: "business_portfolio_info",
+        title: "Stage 1 — Business Info Page",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Auto-Pilot opens Business details -> Edit, fills exact Udyam PDF details, and saves.",
+      };
+    }
+    if (/whatsapp_accounts/.test(lowUrl)) {
+      return {
+        stage: 1,
+        screen_id: "whatsapp_accounts",
+        type: "whatsapp_creation",
+        title: "WhatsApp Business Accounts",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "WhatsApp Business Account page.",
+      };
+    }
+    if (/security_center/.test(lowUrl)) {
+      return {
+        stage: 2,
+        screen_id: "security_center_home",
+        type: "security_center",
+        title: "Stage 2 — Security Centre (BM Verify)",
+        must_stop_manual: false,
+        can_autofill: true,
+        guide: "Auto-Pilot clicks the primary blue button Meta shows here — 'Start verification', 'Continue', or the next blue action button.",
+      };
+    }
+    // Text fallbacks below run only on URLs carrying none of the settings
+    // path names above (redirects / other Business Suite surfaces).
+    if (/security\s+cent(er|re)/.test(fullPageText) && /start\s+verification|business\s+verification|couldn'?t\s+be\s+verified|continue/.test(fullPageText)) {
       return {
         stage: 2,
         screen_id: "security_center_home",
@@ -1114,7 +1164,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.13: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.14: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1649,6 +1699,220 @@
   }
 
   /**
+   * Select a dropdown option by its visible LABEL (WhatsApp Category fix):
+   * the real trigger is an EMPTY box sitting under its label ("Category" +
+   * subtext above, blank trigger with a chevron) — trigger-text matching can
+   * never find it. This climbs from the label element to the nearest
+   * container owning a select/combobox/button trigger, opens it (tap only —
+   * this is a SELECT field, never typed into), then picks the option,
+   * with a scroll-search fallback for long virtualised lists.
+   */
+  async function selectDropdownByLabel(doc, labelPattern, optionPattern, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function" || !doc || !doc.body) return { selected: false, reason: "No scope" };
+    const accTxt = (el) => normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label"), el.getAttribute?.("title")].filter(Boolean).join(" "));
+
+    // 1) Native <select> associated with the label (or the only select in scope)
+    const selects = Array.from(scope.querySelectorAll("select")).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+    for (const sel of selects) {
+      const assoc = normalizeText([sel.getAttribute?.("aria-label"), sel.id, sel.name].filter(Boolean).join(" "));
+      if (!labelPattern.test(assoc) && selects.length > 1) continue;
+      const hit = Array.from(sel.options || []).find((o) => optionPattern.test(normalizeText(o.text || o.value)));
+      if (hit) {
+        sel.value = hit.value;
+        sel.dispatchEvent(new Event("input", { bubbles: true }));
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+        return { selected: true, label: normalizeText(hit.text), native: true };
+      }
+    }
+
+    // 2) Label-associated custom trigger candidates (nearest container wins)
+    const labels = Array.from(scope.querySelectorAll("label, span, div, p, h1, h2, h3, h4"))
+      .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+      .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
+      .filter((h) => h.txt.length > 0 && h.txt.length <= 60 && labelPattern.test(h.txt))
+      .sort((a, b) => a.txt.length - b.txt.length);
+    const candMap = new Map();
+    const addCand = (t) => {
+      if (t && t !== scope && !isInsideAssistant(t) && isElementVisible(t) && !candMap.has(t)) candMap.set(t, true);
+    };
+    for (const { el: lab } of labels.slice(0, 3)) {
+      const forId = lab.getAttribute?.("for");
+      if (forId && typeof doc.getElementById === "function") {
+        try {
+          const t = doc.getElementById(forId);
+          if (t && (typeof scope.contains !== "function" || scope.contains(t))) addCand(t);
+        } catch (_e) {}
+      }
+      let cur = lab.parentElement;
+      for (let lvl = 0; lvl < 6 && cur && cur !== doc.body; lvl++) {
+        if (typeof cur.querySelectorAll === "function") {
+          cur.querySelectorAll('select, [role="combobox"], [aria-haspopup="listbox"], [aria-haspopup="menu"], button, [role="button"]').forEach(addCand);
+        }
+        if (candMap.size) break;
+        cur = cur.parentElement;
+      }
+      if (candMap.size) break;
+    }
+    // Any combobox in scope whose own aria-label matches the label pattern
+    Array.from(scope.querySelectorAll('[role="combobox"], [aria-haspopup="listbox"]')).forEach((t) => {
+      if (labelPattern.test(accTxt(t))) addCand(t);
+    });
+
+    let chosen = null;
+    let best = -Infinity;
+    for (const t of candMap.keys()) {
+      let s = 0;
+      const role = String(t.getAttribute?.("role") || "").toLowerCase();
+      const tag = String(t.tagName || "").toUpperCase();
+      if (tag === "SELECT") s += 6;
+      if (role === "combobox") s += 6;
+      if (tag === "BUTTON") s += 4;
+      if (t.getAttribute && (t.getAttribute("aria-haspopup") || t.getAttribute("aria-expanded") !== null)) s += 4;
+      const txt = accTxt(t);
+      if (!txt) s += 2; // empty trigger box directly under its label
+      try { if (typeof t.querySelector === "function" && t.querySelector("svg")) s += 1; } catch (_e) {}
+      if (txt.length > 140) s -= 10;
+      if (s > best) { best = s; chosen = t; }
+    }
+    if (!chosen) return { selected: false, reason: `Dropdown trigger for label ${String(labelPattern)} not found` };
+
+    const curTxt0 = normalizeText(chosen.innerText || chosen.textContent || chosen.value || "");
+    if (optionPattern.test(curTxt0)) return { selected: true, alreadySelected: true, label: curTxt0 };
+    if (String(chosen.tagName || "").toUpperCase() === "SELECT") {
+      const hit = Array.from(chosen.options || []).find((o) => optionPattern.test(normalizeText(o.text || o.value)));
+      if (hit) {
+        chosen.value = hit.value;
+        chosen.dispatchEvent(new Event("change", { bubbles: true }));
+        return { selected: true, label: normalizeText(hit.text), native: true };
+      }
+    }
+
+    let lastRes = { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        tapElementRobust(chosen, { pointer: attempt > 0 });
+      } catch (_e) {
+        try { chosen.click(); } catch (_e2) {}
+      }
+      await sleep(450);
+      lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+      if (lastRes.selected) return lastRes;
+    }
+
+    // Scroll-search fallback: long virtualised option lists (e.g. WhatsApp
+    // categories) — scroll each menu container and re-check after every step.
+    try {
+      const isScrollable = (el) =>
+        el && typeof el.scrollHeight === "number" && typeof el.clientHeight === "number" && el.scrollHeight > el.clientHeight + 10;
+      const seen = new Set();
+      const containers = [];
+      for (const el of Array.from(doc.body.querySelectorAll("div, ul, section"))) {
+        if (seen.has(el) || isInsideAssistant(el) || !isElementVisible(el) || !isScrollable(el)) continue;
+        seen.add(el);
+        const role = String(el.getAttribute?.("role") || "").toLowerCase();
+        const menuish =
+          ["listbox", "menu"].includes(role) ||
+          (typeof el.closest === "function" && el.closest('[role="listbox"], [role="menu"], [role="dialog"]'));
+        if (menuish) containers.push(el);
+      }
+      for (const c of containers.slice(0, 4)) {
+        try { c.scrollTop = 0; } catch (_e) {}
+        await sleep(150);
+        lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+        if (lastRes.selected) return lastRes;
+        for (let sstep = 0; sstep < 14; sstep++) {
+          try { c.scrollTop = (c.scrollTop || 0) + Math.max(200, Math.floor((c.clientHeight || 300) * 0.8)); } catch (_e) {}
+          await sleep(160);
+          lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
+          if (lastRes.selected) return lastRes;
+        }
+      }
+    } catch (_e) {}
+    return lastRes;
+  }
+
+  /**
+   * Cut/remove a document that is ALREADY added in Meta's upload areas
+   * (user instruction: "agar pehle se koi document add hai to use cut kar
+   * do, phir select karo as usual"). Per zone (legal-name / phone): if a
+   * file preview/filename is showing (or the input already holds a file,
+   * or Meta shows "only upload 1 document"), tap that preview's
+   * remove/cut (×) button. Empty zones are skipped untouched so the normal
+   * attach path runs exactly as before.
+   * Returns { clicked, zonesWithPreview }.
+   */
+  function removeExistingUploadPreviews(doc, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return { clicked: 0, zonesWithPreview: 0 };
+    const zoneRoots = [];
+    const zoneSpecs = [
+      [/verify\s+legal\s+business\s+name/i, /verify\s+phone\s+number/i],
+      [/verify\s+phone\s+number/i, /verify\s+legal\s+business\s+name/i],
+    ];
+    for (const [hp, ohp] of zoneSpecs) {
+      try {
+        const z = findUploadZoneRoot(scope, hp, ohp);
+        if (z && !zoneRoots.includes(z)) zoneRoots.push(z);
+      } catch (_e) {}
+    }
+    if (!zoneRoots.length) zoneRoots.push(scope);
+
+    const filenameRe = /[A-Za-z0-9][A-Za-z0-9._\-() ]{0,90}\.(pdf|jpe?g|png)\b/i;
+    const accTxt = (el) => normalizeText([el.innerText || el.textContent, el.getAttribute?.("aria-label"), el.getAttribute?.("title")].filter(Boolean).join(" "));
+    let clicked = 0;
+    let zonesWithPreview = 0;
+    const clickedEls = new Set();
+
+    for (const zone of zoneRoots) {
+      const zoneTxt = normalizeText(zone.innerText || zone.textContent || "");
+      const inputs =
+        typeof zone.querySelectorAll === "function"
+          ? Array.from(zone.querySelectorAll('input[type="file"]')).filter((el) => !isInsideAssistant(el))
+          : [];
+      const hasFile = inputs.some((i) => i.files && i.files.length);
+      const nameMatch = zoneTxt.match(filenameRe);
+      const onlyOneMsg = /only upload 1 document|already uploaded/i.test(zoneTxt);
+      if (!hasFile && !nameMatch && !onlyOneMsg) continue; // nothing added here — normal attach path
+      zonesWithPreview += 1;
+
+      const needle = nameMatch ? nameMatch[0].toLowerCase() : "";
+      const containers = [zone, ...Array.from(zone.querySelectorAll("div, span, li, figure, section"))]
+        .filter((el) => !isInsideAssistant(el))
+        .map((el) => ({ el, txt: normalizeText(el.innerText || el.textContent || "") }))
+        .filter((c) => (needle ? c.txt.toLowerCase().includes(needle) : c.txt.length <= 300))
+        .sort((a, b) => a.txt.length - b.txt.length);
+      const btnsOf = (rootEl) =>
+        typeof rootEl.querySelectorAll === "function"
+          ? Array.from(rootEl.querySelectorAll('button, [role="button"], a[role="button"]')).filter(
+              (b) => !isInsideAssistant(b) && isElementVisible(b) && !clickedEls.has(b)
+            )
+          : [];
+      let cutBtn = null;
+      for (const { el: container, txt } of containers.slice(0, 6)) {
+        const btns = btnsOf(container);
+        if (!btns.length) continue;
+        cutBtn =
+          btns.find((b) => /remove|delete|trash|cut/i.test(accTxt(b))) ||
+          btns.find((b) => /^[×✕✖x]$/i.test(accTxt(b))) ||
+          (txt.length < 300 ? btns.find((b) => !accTxt(b)) : null);
+        if (cutBtn) break;
+      }
+      if (!cutBtn) {
+        cutBtn = btnsOf(zone).find((b) => /remove|delete|trash|cut/i.test(accTxt(b)) || /^[×✕✖x]$/i.test(accTxt(b)));
+      }
+      if (cutBtn) {
+        try {
+          tapElementRobust(cutBtn);
+          clickedEls.add(cutBtn);
+          clicked += 1;
+        } catch (_e) {}
+      }
+    }
+    return { clicked, zonesWithPreview };
+  }
+
+  /**
    * Click an autocomplete suggestion popup after typing into Meta's State / Town / City box.
    */
   async function selectAutocompleteSuggestion(doc, typedValue) {
@@ -2022,27 +2286,40 @@
    */
   function tapElementRobust(el, opts = {}) {
     if (!el) return false;
-    const targets = [];
+    // Choose ONE click target. The previous version clicked the inner
+    // span/svg AND the button itself — two click events on toggle-style
+    // Comet controls (e.g. the Business-details pencil drawer) open and
+    // instantly close the editor, so the tap looked dead and the user
+    // still had to tap the pencil manually.
+    let target = el;
     try {
-      const inner =
-        (typeof el.querySelector === "function" && el.querySelector("span, div, svg")) || el.firstElementChild || null;
-      if (inner && inner !== el) targets.push(inner);
+      const tag = String(el.tagName || "").toUpperCase();
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      const nativelyClickable = tag === "BUTTON" || tag === "A" || role === "button" || role === "menuitem" || role === "option";
+      if (!nativelyClickable && typeof el.querySelector === "function") {
+        const inner = el.querySelector('button, [role="button"], a[role="button"], a[href], [tabindex]');
+        if (inner && inner !== el) target = inner;
+      }
     } catch (_e) {}
-    targets.push(el);
-    for (const target of targets) {
-      try {
-        if (opts.pointer && typeof PointerEvent !== "undefined" && typeof target.dispatchEvent === "function") {
-          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-          target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
-        }
-        if (typeof MouseEvent !== "undefined" && typeof target.dispatchEvent === "function") {
-          target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-          target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
-        }
-      } catch (_e) {}
-    }
-    for (const target of targets) {
-      try { target.click?.(); } catch (_e) {}
+    let evOpts = { bubbles: true, cancelable: true };
+    try {
+      const r = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : null;
+      if (r && r.width) evOpts = { ...evOpts, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    } catch (_e) {}
+    try {
+      if (opts.pointer && typeof PointerEvent !== "undefined" && typeof target.dispatchEvent === "function") {
+        target.dispatchEvent(new PointerEvent("pointerdown", evOpts));
+        target.dispatchEvent(new PointerEvent("pointerup", evOpts));
+      }
+      if (typeof MouseEvent !== "undefined" && typeof target.dispatchEvent === "function") {
+        target.dispatchEvent(new MouseEvent("mousedown", evOpts));
+        target.dispatchEvent(new MouseEvent("mouseup", evOpts));
+      }
+    } catch (_e) {}
+    try {
+      target.click?.();
+    } catch (_e) {
+      return false;
     }
     return true;
   }
@@ -2260,6 +2537,8 @@
     selectZoneDocumentType,
     findUploadZoneRoot,
     removeScreenshotPreviews,
+    removeExistingUploadPreviews,
+    selectDropdownByLabel,
     scanAttachedImageFilenames,
     findVisibleMetaButtons,
     findPrimaryMetaButton,

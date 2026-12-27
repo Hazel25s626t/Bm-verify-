@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.13).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.14).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -236,6 +236,25 @@
       if (expand) panelExpanded = true;
       render();
     };
+    const tapPencilOnly = async () => {
+      manualStatusMsg = "✏️ Business details wala pencil (Edit) tap kar raha hoon…";
+      panelExpanded = true;
+      render();
+      const ok = await openBusinessEditAndWait(9000);
+      await refreshState().catch(() => {});
+      if (ok) {
+        manualStatusMsg = "✏️ Pencil tap ho gaya — Business details editor khul gaya hai. Ab '📋 Fill Business Information' dabayein (Auto-Pilot chal raha ho to fill khud ho jayega).";
+      } else {
+        let diag = "";
+        try {
+          const d = ENGINE.diagnoseCurrentMetaPage(document);
+          diag = ` (headings=${d.heading_candidates}, editButtons=${d.edit_like_buttons})`;
+        } catch (_e) {}
+        manualStatusMsg = `✏️ Pencil tap nahi hua${diag} — sahi pencil "Business details" section ke saamne wala Edit hai; ek baar khud tap karke dekhein, editor khulte hi Fill dabayein.`;
+      }
+      render();
+    };
+
     const showActiveTabNow = async () => {
       manualStatusMsg = "📺 Extension wala tab saamne la raha hoon…";
       panelExpanded = true;
@@ -280,6 +299,7 @@
           <div class="mini-chips">
             <button class="mini-chip chip-master hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀 MASTER</button>
             <button class="mini-chip hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋 Fill Info</button>
+            <button class="mini-chip" id="hud-pencil-mini" type="button" title="Business details wala pencil (Edit) tap karo">✏️ Pencil</button>
             <button class="mini-chip hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬 WhatsApp</button>
             <button class="mini-chip hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️ BM Verify</button>
             <button class="mini-chip hud-show-tab" type="button" title="Show Active Tab — extension wala tab saamne lao">📺 Tab</button>
@@ -298,6 +318,13 @@
           launchByMode(b.getAttribute("data-mode"));
         });
       });
+      const miniPencil = shadow.getElementById("hud-pencil-mini");
+      if (miniPencil) {
+        miniPencil.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          tapPencilOnly();
+        });
+      }
       const miniStop = shadow.getElementById("hud-mini-stop");
       if (miniStop) {
         miniStop.addEventListener("click", (ev) => {
@@ -490,6 +517,7 @@
           <div class="tool-group-title">Is page par actions</div>
           <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 Edit Business Info Now</button>
+            <button class="btn btn-slate sm" id="tl-pencil-tap" type="button">✏️ Tap Business Details Pencil</button>
             <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
             <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
             <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
@@ -941,6 +969,8 @@
         manualStatusMsg = r.message;
         render();
       });
+      const pencilToolBtn = shadow.getElementById("tl-pencil-tap");
+      if (pencilToolBtn) pencilToolBtn.addEventListener("click", () => tapPencilOnly());
       shadow.getElementById("tl-diagnose").addEventListener("click", () => {
         const d = ENGINE.diagnoseCurrentMetaPage(document);
         manualStatusMsg = d.hint;
@@ -983,18 +1013,23 @@
   /** Click Business details → Edit and wait (up to timeoutMs) for the React drawer to render inputs. */
   async function openBusinessEditAndWait(timeoutMs) {
     if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
-    const btn = ENGINE.findBusinessDetailsEditButton(document);
-    if (!btn) return false;
-    try {
-      if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(btn);
-      else btn.click();
-    } catch (_e) { return false; }
     const t0 = Date.now();
-    while (Date.now() - t0 < timeoutMs) {
-      await new Promise((r) => setTimeout(r, 300));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const btn = ENGINE.findBusinessDetailsEditButton(document);
+      if (!btn) return false;
+      try { btn.scrollIntoView?.({ behavior: "smooth", block: "center" }); } catch (_e) {}
+      try {
+        if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(btn, { pointer: attempt > 0 });
+        else btn.click();
+      } catch (_e) { return false; }
+      const waitUntil = Math.min(t0 + timeoutMs, Date.now() + 3500);
+      while (Date.now() < waitUntil) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
+      }
       if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
     }
-    return false;
+    return ENGINE.isBusinessDetailsEditorOpen(document);
   }
 
   globalThis.__bmVerifyAssistantLoaded = {
