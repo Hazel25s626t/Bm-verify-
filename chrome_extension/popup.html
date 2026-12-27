@@ -60,6 +60,13 @@
     .btn-indigo:hover { background: #4338ca; }
     .btn-red { background: linear-gradient(135deg, #dc2626, #ef4444); color: #fff; box-shadow: 0 4px 12px rgba(220,38,38,0.24); }
     .btn-red:hover { background: #b91c1c; }
+    .btn-master {
+      background: linear-gradient(135deg, #7c3aed, #4f46e5); color: #fff;
+      padding: 13px 12px; font-size: 13.5px; line-height: 1.35;
+      box-shadow: 0 6px 16px rgba(124,58,237,0.35);
+    }
+    .btn-master:hover { background: #6d28d9; }
+    .sep-label { font-size: 10.8px; font-weight: 700; color: #64748b; text-align: center; letter-spacing: .02em; }
     .btn-soft { background: #fff; color: #1e293b; border-color: #cbd5e1; padding: 8px 9px; font-size: 12px; }
     .btn-soft:hover { background: #f1f5f9; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
@@ -83,7 +90,7 @@
         <div class="sub">Udyam PDF → Business Info → BM Verify</div>
       </div>
     </div>
-    <span class="badge-v">v3.2.8</span>
+    <span class="badge-v">v3.2.9</span>
   </div>
 
   <div class="body">
@@ -105,6 +112,10 @@
     <button class="btn btn-green" id="btn-attach-udyam" type="button">📄 Attach Udyam PDF to Extension</button>
     <input type="file" id="popup-pdf-input" accept="application/pdf,.pdf" hidden />
 
+    <button class="btn btn-master" id="btn-master-run" type="button">🚀 MASTER — Run All in Order<br />Business Info → WhatsApp → BM Verification</button>
+
+    <div class="sep-label">— ya alag‑alag kaam ke liye separately —</div>
+
     <button class="btn btn-indigo" id="btn-fill-business-info" type="button">📋 Fill Business Information</button>
 
     <button class="btn btn-soft" id="btn-whatsapp" type="button">💬 Create WhatsApp Account</button>
@@ -112,8 +123,6 @@
     <button class="btn btn-green" id="btn-start-bm-verify" type="button">🛡️ Start Business Verification</button>
 
     <button class="btn btn-red" id="btn-stop-all" type="button">🛑 Stop All Process</button>
-
-    <button class="btn btn-soft" id="btn-full-auto" type="button">⚡ One-Click Full Auto (All Steps)</button>
 
     <div class="grid-2">
       <button class="btn btn-soft" id="btn-hud" type="button">🛡️ Show HUD on Meta</button>

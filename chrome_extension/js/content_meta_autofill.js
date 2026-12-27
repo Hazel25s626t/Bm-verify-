@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.8).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.9).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -240,13 +240,11 @@
             ? `<div class="callout callout-err"><strong>Portfolio Check:</strong> ${escHtml(snap.portfolioWarning)}</div>`
             : ""
         }
+        <button class="btn btn-master" id="hud-master-run" type="button">🚀 MASTER — Run All in Order<br />1 · Business Info → 2 · WhatsApp → 3 · BM Verification</button>
         <button class="btn btn-indigo" id="hud-fill-business-info" type="button">📋 Fill Business Information</button>
         <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account</button>
         <button class="btn btn-green" id="hud-start-bm-verify" type="button">🛡️ Start Business Verification</button>
         <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
-        <button class="btn btn-ghost" id="hud-start-auto" type="button">
-          ${isStage2 ? "⚡ Full Auto-Flow From Here (rest of BM Verify)" : isStage1 ? "⚡ Full Auto-Flow (Business Info → WhatsApp → BM Verify)" : "⚡ Start Full Auto-Flow (All Steps)"}
-        </button>
         <button class="btn btn-indigo-soft" id="hud-step-now" type="button">⏭ Run Current Meta Screen Only</button>
       `;
     }
@@ -397,6 +395,8 @@
         .btn-amber { background: #d97706; color: #fff; }
         .btn-red { background: linear-gradient(135deg, #dc2626, #ef4444); color: #fff; box-shadow: 0 4px 12px rgba(220,38,38,0.22); }
         .btn-red:hover { background: #b91c1c; }
+        .btn-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); color: #fff; box-shadow: 0 4px 14px rgba(124,58,237,0.32); font-size: 13px; padding: 11px; line-height: 1.35; }
+        .btn-master:hover { background: #6d28d9; }
         .btn-slate { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
         .btn-slate:hover { background: #e2e8f0; }
         .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
@@ -563,6 +563,27 @@
             r && r.ok
               ? "💬 Opening WhatsApp accounts — creation starts automatically there."
               : (r && r.error) || "Could not open WhatsApp accounts.";
+          render();
+        }
+      });
+    }
+
+    const masterBtn = shadow.getElementById("hud-master-run");
+    if (masterBtn) {
+      masterBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        // MASTER: every process one-by-one in order — ① Business Info
+        // ② WhatsApp Account ③ BM Verification. Run it right here when we are
+        // already on one of those pages; otherwise open Business Info fresh
+        // (the pilot then carries running_full across each page navigation).
+        if (pilot && /(business_info|whatsapp_accounts|security_center)/.test(location.href)) {
+          pilot.startPilot("running_full");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "🚀 MASTER started — Business Info → WhatsApp → BM Verification, one by one automatically."
+              : (r && r.error) || "Could not start MASTER Auto-Pilot.";
           render();
         }
       });

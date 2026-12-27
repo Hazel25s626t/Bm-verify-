@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.8).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.9).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -117,14 +117,37 @@
       return mode === "running_full" || mode === "running_stage1" || mode === "running_stage2" || mode === "running_whatsapp";
     }
 
+    // Cross-page continuation for MASTER/full runs: countdown navigation uses
+    // doc.location.href (full page reload). Without this, the fresh pilot on
+    // the next page would start idle and the sequence would stall at e.g.
+    // WhatsApp accounts. Persisting the running mode as a pending autostart
+    // makes the content script resume the SAME mode on the next page.
+    // Stop/Pause clears it so a stopped pilot can never resurrect.
+    function persistAutostartForNavigation() {
+      if (!isRunningMode()) return;
+      try {
+        const p = sendBg({ type: "SET_PENDING_AUTOSTART", mode });
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (_e) {}
+    }
+
+    function clearPersistedAutostart() {
+      try {
+        const p = sendBg({ type: "CLEAR_PENDING_AUTOSTART" });
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch (_e) {}
+    }
+
     function startCountdownThenNavigate(targetUrl, label, onCancelMode) {
       cancelCountdown();
+      persistAutostartForNavigation();
       countdownSec = 3;
       addLog(`${label} in 3 seconds...`, "ok");
       countdownTimer = setInterval(() => {
         countdownSec -= 1;
         if (countdownSec <= 0) {
           cancelCountdown();
+          persistAutostartForNavigation();
           if (doc && doc.location) {
             doc.location.href = targetUrl;
           }
@@ -167,10 +190,11 @@
       lastFingerprint = "";
       lastRunAt = 0;
       cancelCountdown();
+      clearPersistedAutostart();
       startObserver();
       addLog(
         mode === "running_full"
-          ? "Auto-Pilot started: Stage 1 (Business Info) -> Stage 2 (BM Verify Security Centre)."
+          ? "🚀 MASTER Auto-Pilot started — running ALL processes one by one in order: ① Business Information → ② WhatsApp Account → ③ BM Verification (Security Centre). OTP/CAPTCHA and final Submit still pause for you."
           : mode === "running_stage1"
             ? "Auto-Pilot started for Stage 1 (Business Info)."
             : mode === "running_whatsapp"
@@ -183,6 +207,7 @@
 
     function pausePilot(reason) {
       cancelCountdown();
+      clearPersistedAutostart();
       mode = "paused";
       addLog(reason || "Auto-Pilot paused by user.", "warn");
       notify();
@@ -200,6 +225,7 @@
 
     function stopPilot() {
       cancelCountdown();
+      clearPersistedAutostart();
       stopObserver();
       mode = "idle";
       addLog("Auto-Pilot stopped.", "info");

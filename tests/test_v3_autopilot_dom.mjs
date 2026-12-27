@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.8");
+    assert.equal(manifest.version, "3.2.9");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.8 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.9 strictly scoped to business.facebook.com");
   }
 
 
@@ -1541,8 +1541,105 @@ async function runTests() {
     console.log("✓ Test 27 PASS: aria-less pencil-icon Edit button auto-tapped (heading-anchored), Portfolio Edit untouched");
   }
 
+
+  // TEST 29: MASTER cross-page continuation — each countdown navigation persists
+  //          SET_PENDING_AUTOSTART(running_full) so the NEXT page's fresh pilot
+  //          resumes the same run: Business Info -> WhatsApp -> Security Centre, one by one
+  {
+    const pollFor29 = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return fn();
+    };
+    const makeRecordingPilot = (doc, st, msgs) =>
+      pilotMod.createAutopilotController({
+        document: doc,
+        sendBg: async (msg) => {
+          msgs.push(msg);
+          if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: st };
+          if (msg.type === "GET_ORIGINAL_PDF_BASE64") return fakePdfPayload;
+          return { ok: true };
+        },
+      });
+    const stMaster = makeRealUdyamState("https://ajtraders.in");
+    stMaster.pilot_config = { ...stMaster.pilot_config, auto_navigate_stage2: true, create_whatsapp_before_verify: true };
+
+    // Page A (Business Info editor) — MASTER fills + Saves, then must persist
+    // running_full for the WhatsApp page before navigating.
+    let saveClicked29 = false;
+    const { doc: docA } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        const sBtn = makeEl("div", { role: "button", text: "Save" });
+        sBtn.click = () => { saveClicked29 = true; };
+        dialog.children.push(l1, i1, l2, i2, sBtn);
+        body.children.push(dialog);
+        body.innerText = "Edit business details Legal business name Street address";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const msgsA = [];
+    const pilotA29 = makeRecordingPilot(docA, stMaster, msgsA);
+    pilotA29.startPilot("running_full");
+    assert.ok(await pollFor29(() => saveClicked29), "MASTER must fill + Save Business Info first (step 1)");
+    assert.ok(
+      await pollFor29(() => msgsA.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "MASTER must persist running_full autostart before navigating to WhatsApp (step 2 handover)"
+    );
+    pilotA29.stopPilot();
+
+    // Page B (WhatsApp accounts) — a FRESH pilot resuming from the persisted
+    // mode (exactly what the content script does on the new page) continues.
+    let addClicked29 = false;
+    const { doc: docB } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const addBtn = makeEl("div", { role: "button", text: "+ Add" });
+        addBtn.click = () => { addClicked29 = true; };
+        body.children.push(addBtn); addBtn.parentElement = body;
+        body.innerText = "WhatsApp accounts Search by phone number";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const msgsB = [];
+    const pilotB29 = makeRecordingPilot(docB, stMaster, msgsB);
+    pilotB29.startPilot("running_full"); // resumed mode from Page A handover
+    assert.ok(await pollFor29(() => addClicked29), "Resumed MASTER must continue at WhatsApp creation (step 2)");
+    pilotB29.stopPilot();
+
+    // Page C (WhatsApp accounts, account already exists) — MASTER must hand
+    // over to Security Centre the same way (step 3).
+    const { doc: docC } = createFakeDOM(
+      ({ body }) => {
+        body.innerText = "WhatsApp accounts Display name A J TRADERS Connected Search by phone number";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const msgsC = [];
+    const pilotC29 = makeRecordingPilot(docC, stMaster, msgsC);
+    pilotC29.startPilot("running_full");
+    assert.ok(
+      await pollFor29(() => msgsC.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "MASTER must persist running_full autostart before navigating to Security Centre (step 3 handover)"
+    );
+    assert.ok(
+      pilotC29.getSnapshot().logs.map((l) => l.text).join(" | ").includes("Opening Stage 2: Security Centre"),
+      "MASTER must head to Security Centre BM Verification after WhatsApp (step 3)"
+    );
+    pilotC29.stopPilot();
+    console.log("✓ Test 29 PASS: MASTER runs ① Business Info → ② WhatsApp → ③ BM Verification one-by-one, persisting autostart across every page navigation");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 28 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 29 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.8 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.9 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -456,7 +456,7 @@
         setBanner("Please upload your official Udyam PDF first.", "warn");
         return;
       }
-      setBanner("⚡ Launching Full 2-Stage Auto-Pilot on Meta Business Suite (Stage 1 Business Info → Stage 2 BM Verify)…", "ok");
+      setBanner("🚀 MASTER Auto-Pilot launching: ① Business Information → ② WhatsApp Account → ③ BM Verification — one by one automatically…", "ok");
       const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
       if (!r.ok) setBanner(r.error || "Open this page inside the installed Chrome Extension to launch Meta Auto-Pilot.", "warn");
       setTimeout(refreshMetaTabIndicator, 1500);

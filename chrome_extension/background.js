@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.8).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.9).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -257,6 +257,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === "GET_PROFILE_STATE") {
     chrome.storage.local.get([STORAGE_KEY], (res) => {
       sendResponse({ ok: true, state: (res && res[STORAGE_KEY]) || null });
+    });
+    return true;
+  }
+
+  if (msg.type === "SET_PENDING_AUTOSTART") {
+    // Pilot persists its running mode right before a countdown navigation so
+    // the next page (fresh content script) resumes the same MASTER/full run.
+    const mode = msg.mode || "running_full";
+    chrome.storage.local.set({ [PENDING_AUTOSTART_KEY]: { mode, createdAt: Date.now() } }, () => {
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === "CLEAR_PENDING_AUTOSTART") {
+    chrome.storage.local.remove([PENDING_AUTOSTART_KEY], () => {
+      sendResponse({ ok: true });
     });
     return true;
   }

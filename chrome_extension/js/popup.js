@@ -88,10 +88,11 @@ $("btn-open-dash").addEventListener("click", () => {
   window.close();
 });
 
-$("btn-full-auto").addEventListener("click", async () => {
+$("btn-master-run").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
-  if (r && r.ok) showMsg("⚡ Auto-Pilot launched on Meta Business Suite!", true);
-  else showMsg((r && r.error) || "Failed to launch Auto-Pilot.", false);
+  if (r && r.ok)
+    showMsg("🚀 MASTER started: ① Fill Business Information → ② Create WhatsApp Account → ③ Start Business Verification — one by one automatically. OTP/CAPTCHA par rukega, final Submit aapke approval se hoga. 🛑 Stop All Process kabhi bhi dabayein.", true);
+  else showMsg((r && r.error) || "Failed to launch MASTER Auto-Pilot.", false);
 });
 
 $("btn-fill-business-info").addEventListener("click", async () => {
