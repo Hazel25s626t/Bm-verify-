@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.12");
+    assert.equal(manifest.version, "3.2.13");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.12 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.13 strictly scoped to business.facebook.com");
   }
 
 
@@ -1949,8 +1949,173 @@ async function runTests() {
     console.log("✓ Test 33 PASS: correct '+ Add' clicked when no account exists; existing business row detected without duplicate Add");
   }
 
+
+  // TEST 34: BM Country modal with British spelling "organisation" (user screenshot) —
+  //          screen MUST be recognised as bm_verify_country; Country is a SELECT already
+  //          showing India (floating label) -> recognised without reopening/typing, Next tapped.
+  //          (Regression: "organization"-only regex fell through to home -> Continue/Get started loop.)
+  {
+    let nextClicked34 = false, triggerClicked34 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Select a country Let us know the location of the organisation that you're verifying." });
+        const trigger = makeEl("div", { role: "combobox", "aria-label": "Country", text: "Country India" });
+        trigger.click = () => { triggerClicked34 = true; };
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked34 = true; };
+        const backBtn = makeEl("div", { role: "button", text: "Back" });
+        dlg.children.push(trigger, backBtn, nextBtn);
+        [trigger, backBtn, nextBtn].forEach((c) => { c.parentElement = dlg; });
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "Security Centre Business Verification Select a country Let us know the location of the organisation that you're verifying. Country India Back Next";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r34 = await pilot.executeSingleStepNow();
+    assert.equal(pilot.getSnapshot().context?.screen_id, "bm_verify_country", "Organisation-spelled country modal must be recognised (not home)");
+    assert.equal(triggerClicked34, false, "Already-India SELECT must not be reopened (select method, no typing/reopening)");
+    assert.equal(nextClicked34, true, "Next must be tapped after recognising India — no Continue/Get-started loop");
+    assert.equal(r34.ok, true);
+    console.log("✓ Test 34 PASS: 'organisation' country modal recognised; already-India SELECT kept closed, Next tapped (loop fixed)");
+  }
+
+  // TEST 35: Modal-open guard on Security Centre home — while a verification modal is
+  //          open, the home Continue button BEHIND it must never be tapped (loop guard);
+  //          without a modal, Continue taps normally.
+  {
+    let continueClicked35 = false;
+    const { doc: docA35 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const contBtn = makeEl("button", { text: "Continue" });
+        contBtn.click = () => { continueClicked35 = true; };
+        const card = makeEl("div", {}, [
+          makeEl("span", { text: "Business verification" }),
+          contBtn,
+        ]);
+        const skeleton = makeEl("div", { role: "dialog", text: "Loading" });
+        body.children.push(card, skeleton);
+        card.parentElement = body; skeleton.parentElement = body; contBtn.parentElement = card;
+        body.innerText = "Security Centre Business verification Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotA35 = makePilot(docA35, state);
+    const ra35 = await pilotA35.executeSingleStepNow();
+    assert.equal(continueClicked35, false, "Must NOT tap home Continue while a modal is open over the page");
+    assert.equal(ra35.reason, "modal_open_on_home");
+
+    let continueClicked35b = false;
+    const { doc: docB35 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const contBtn = makeEl("button", { text: "Continue" });
+        contBtn.click = () => { continueClicked35b = true; };
+        const card = makeEl("div", {}, [makeEl("span", { text: "Business verification" }), contBtn]);
+        body.children.push(card); card.parentElement = body; contBtn.parentElement = card;
+        body.innerText = "Security Centre Business verification Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotB35 = makePilot(docB35, state);
+    await pilotB35.executeSingleStepNow();
+    assert.equal(continueClicked35b, true, "Without a modal, home Continue must tap normally");
+    console.log("✓ Test 35 PASS: modal-open guard blocks behind-overlay Continue (no loop); plain home Continue still works");
+  }
+
+
+  // TEST 36: Settings-rail nav contains a DEEP "Business details" menu label (mobile layout):
+  //          finder must skip nav chrome headings and still tap ONLY the section's Edit.
+  {
+    let portfolioClicked36 = false, bizClicked36 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        // Deep nav label (poison candidate, deeper than the real heading)
+        const navSpan = makeEl("span", { text: "Business details" });
+        const navDeep = makeEl("nav", {}, [
+          makeEl("div", {}, [makeEl("div", {}, [makeEl("div", {}, [makeEl("div", {}, [navSpan])])])]),
+        ]);
+        const portBtn = makeEl("button", {}, [makeEl("span", { text: "Edit" })]);
+        portBtn.click = () => { portfolioClicked36 = true; };
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => { bizClicked36 = true; };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [
+            makeEl("div", { text: "Business portfolio ID: 1234567890 Primary Page: None" }),
+            portBtn,
+          ]),
+          makeEl("div", {}, [
+            makeEl("div", {}, [makeEl("span", { text: "Business details" })]),
+            makeEl("div", {}, [bizBtn]),
+          ]),
+          makeEl("div", {}, [makeEl("span", { text: "Legal business name" }), makeEl("div", { text: "TEST AGENCY" })]),
+        ]);
+        body.children.push(navDeep, card);
+        navDeep.parentElement = body; card.parentElement = body;
+        body.innerText = "Settings Business details Business portfolio ID Edit Business details Edit Legal business name TEST AGENCY";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const r36 = await pilot.executeSingleStepNow();
+    assert.equal(bizClicked36, true, "Must tap the Business-details section Edit despite deep nav label");
+    assert.equal(portfolioClicked36, false, "Must NEVER tap Portfolio Edit via nav heading");
+    assert.equal(r36.action, "clicked_business_info_edit");
+    console.log("✓ Test 36 PASS: nav-chrome 'Business details' label skipped — correct section Edit auto-tapped");
+  }
+
+  // TEST 37: Wrong editor guard — if tapping Edit opens the PORTFOLIO editor instead,
+  //          pilot must NOT fill it; it closes it (Cancel) and does not report a fill.
+  {
+    let bizClicked37 = false, portCancelClicked37 = false, portSaveClicked37 = false;
+    let portInput37 = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => {
+          bizClicked37 = true;
+          // Simulate Meta opening the WRONG (portfolio) editor dialog
+          const dlg = makeEl("div", { role: "dialog", text: "Edit portfolio name" });
+          const lab = makeEl("label", { for: "p37", text: "Business portfolio name" });
+          const inp = makeEl("input", { id: "p37", value: "OLD PORTFOLIO NAME" });
+          const sel = makeEl("select", { id: "p37-page" });
+          const cancelBtn = makeEl("div", { role: "button", text: "Cancel" });
+          cancelBtn.click = () => { portCancelClicked37 = true; };
+          const saveBtn = makeEl("div", { role: "button", text: "Save" });
+          saveBtn.click = () => { portSaveClicked37 = true; };
+          portInput37 = inp;
+          dlg.children.push(lab, inp, sel, cancelBtn, saveBtn);
+          [lab, inp, sel, cancelBtn, saveBtn].forEach((c) => { c.parentElement = dlg; });
+          dlg.parentElement = body;
+          body.children.push(dlg);
+        };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [makeEl("span", { text: "Business details" })]),
+          makeEl("div", {}, [bizBtn]),
+          makeEl("div", {}, [makeEl("span", { text: "Legal business name" })]),
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Business details Edit Legal business name TEST AGENCY";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const r37 = await pilot.executeSingleStepNow();
+    assert.equal(bizClicked37, true, "Correct Edit must be tapped first");
+    assert.equal(portInput37.value, "OLD PORTFOLIO NAME", "Wrong (portfolio) editor must NEVER be filled");
+    assert.equal(portSaveClicked37, false, "Wrong editor must NEVER be saved");
+    assert.equal(portCancelClicked37, true, "Wrong editor must be closed via Cancel");
+    assert.equal(r37.action, "clicked_business_info_edit", "Result must be the edit tap (retry will tap correct Edit next tick), not a fill");
+    pilot.stopPilot();
+    console.log("✓ Test 37 PASS: wrong-editor guard — portfolio editor opened by mistake is closed unfilled, never saved");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 33 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 37 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

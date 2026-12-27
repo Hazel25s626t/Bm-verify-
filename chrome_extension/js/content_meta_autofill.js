@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.12).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.13).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -746,26 +746,9 @@
     const openDashBtn = shadow.getElementById("hud-open-dash");
     if (openDashBtn) openDashBtn.addEventListener("click", () => sendBg({ type: "OPEN_FULL_TAB" }));
 
-    const startAutoBtn = shadow.getElementById("hud-start-auto");
-    if (startAutoBtn) {
-      startAutoBtn.addEventListener("click", async () => {
-        manualStatusMsg = "";
-        if (pilot) {
-          pilot.startPilot(isStage2 ? "running_stage2" : "running_full");
-        } else {
-          const r = ENGINE.autofillVisibleFormFields(document, currentState);
-          manualStatusMsg = r.message;
-          render();
-        }
-      });
-    }
-
     const startS2Btn = shadow.getElementById("hud-start-stage2");
     if (startS2Btn) {
-      startS2Btn.addEventListener("click", () => {
-        manualStatusMsg = "";
-        if (pilot) pilot.startPilot("running_stage2");
-      });
+      startS2Btn.addEventListener("click", () => launchByMode("running_stage2"));
     }
 
     const startWaBtn = shadow.getElementById("hud-start-whatsapp");
@@ -943,7 +926,7 @@
         });
       });
     } else if (activeDrawer === "tools") {
-      shadow.getElementById("tl-stage1").addEventListener("click", () => { window.location.href = stage1Url; });
+      shadow.getElementById("tl-stage1").addEventListener("click", () => launchByMode("running_stage1"));
       shadow.getElementById("tl-edit-biz-now").addEventListener("click", async () => {
         manualStatusMsg = "Opening Business details → Edit…";
         render();
@@ -963,10 +946,8 @@
         manualStatusMsg = d.hint;
         render();
       });
-      shadow.getElementById("tl-stage2").addEventListener("click", () => { window.location.href = stage2Url; });
-      shadow.getElementById("tl-stage15").addEventListener("click", () => {
-        window.location.href = ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, location.href);
-      });
+      shadow.getElementById("tl-stage2").addEventListener("click", () => launchByMode("running_stage2"));
+      shadow.getElementById("tl-stage15").addEventListener("click", () => launchByMode("running_whatsapp"));
       shadow.getElementById("tl-attach-pdf").addEventListener("click", async () => {
         const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
         if (!pdfRes || !pdfRes.ok) {

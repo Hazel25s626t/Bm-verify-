@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.12).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.13).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -62,16 +62,14 @@
       try {
         const st = window.getComputedStyle(el);
         if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+        if (st && st.opacity === "0") return false;
       } catch (_e) {}
     }
     if (typeof el.getBoundingClientRect === "function") {
-      const rect = el.getBoundingClientRect();
-      if (rect && rect.width === 0 && rect.height === 0) {
-        if (typeof window !== "undefined" && window.getComputedStyle) {
-          const st2 = window.getComputedStyle(el);
-          if (st2 && (st2.display === "none" || st2.visibility === "hidden")) return false;
-        }
-      }
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && rect.width === 0 && rect.height === 0) return false;
+      } catch (_e) {}
     }
     return true;
   }
@@ -328,7 +326,7 @@
     }
 
     // 2. Select a country (screenshot 01-33-43)
-    if (/select\s+a\s+country/.test(text) && /location\s+of\s+the\s+organization/.test(text)) {
+    if (/select\s+a\s+country/.test(text) && /location\s+of\s+the\s+organi[sz]ation/.test(text)) {
       return {
         stage: 2,
         screen_id: "bm_verify_country",
@@ -590,7 +588,10 @@
   function findBusinessDetailsEditScope(doc) {
     if (!doc || !doc.body || typeof doc.querySelectorAll !== "function") return null;
     const dialogs = Array.from(doc.querySelectorAll('[role="dialog"], [aria-modal="true"]')).filter(
-      (d) => !isInsideAssistant(d) && isElementVisible(d) && /legal|business|address|website|phone/i.test(d.textContent || "")
+      (d) =>
+        !isInsideAssistant(d) &&
+        isElementVisible(d) &&
+        /business\s+details|legal\s+(business\s+)?name|street\s+address|business\s+phone/i.test(d.textContent || "")
     );
     if (dialogs.length) return dialogs[dialogs.length - 1];
     if (!isBusinessDetailsEditorOpen(doc)) return null;
@@ -645,8 +646,11 @@
     //    (Previous ancestor-text-length scoring failed on the real page: the
     //    section card contains >1500 chars of summary text, scored 0, and the
     //    editor never auto-opened — the user had to tap Edit manually.)
+    const isInNavChrome = (el) => {
+      try { return Boolean(el.closest && el.closest("nav, aside, header, [role='navigation'], [role='banner']")); } catch (_e) { return false; }
+    };
     const headingEls = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p"))
-      .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+      .filter((el) => !isInsideAssistant(el) && isElementVisible(el) && !isInNavChrome(el))
       .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
       .filter((h) => /^business\s+details(\s+edit)?\s*:?$/i.test(h.txt));
     const depthOf = (el) => {
@@ -693,7 +697,7 @@
     //      Profile-contact Edit is after the fields).
     {
       const sandwichHeadings = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p"))
-        .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+        .filter((el) => !isInsideAssistant(el) && isElementVisible(el) && !isInNavChrome(el))
         .map((el) => ({ el, txt: normalizeText(el.textContent || "") }))
         .filter((h) => /^business\s+details\b/i.test(h.txt) && h.txt.length <= 45)
         .sort((a, b) => depthOf(b.el) - depthOf(a.el));
@@ -1110,7 +1114,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.12: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.13: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -2016,7 +2020,7 @@
    * inner span/div), then a real .click() on both. Bare .click() on the
    * outer wrapper can miss when the handler sits inside.
    */
-  function tapElementRobust(el) {
+  function tapElementRobust(el, opts = {}) {
     if (!el) return false;
     const targets = [];
     try {
@@ -2027,6 +2031,10 @@
     targets.push(el);
     for (const target of targets) {
       try {
+        if (opts.pointer && typeof PointerEvent !== "undefined" && typeof target.dispatchEvent === "function") {
+          target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+          target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true }));
+        }
         if (typeof MouseEvent !== "undefined" && typeof target.dispatchEvent === "function") {
           target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
           target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
@@ -2192,14 +2200,27 @@
     const editBtn = findBusinessDetailsEditButton(doc);
     const scope = findBusinessDetailsEditScope(doc);
     const inputs = scope ? collectEditableControls(doc, scope).length : 0;
+    let headingCandidates = 0;
+    let editLikeButtons = 0;
+    try {
+      headingCandidates = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, span, div, label, p")).filter(
+        (el) => !isInsideAssistant(el) && isElementVisible(el) && /^business\s+details\b/i.test(normalizeText(el.textContent || ""))
+      ).length;
+      editLikeButtons = Array.from(doc.body.querySelectorAll('button, [role="button"], a')).filter(
+        (el) =>
+          !isInsideAssistant(el) &&
+          isElementVisible(el) &&
+          /\bedit\b/i.test(normalizeText([el.innerText, el.textContent, el.getAttribute?.("aria-label")].filter(Boolean).join(" ")))
+      ).length;
+    } catch (_e) {}
     let hint;
     if (!onBizInfo && !onSecCenter) hint = "Open business.facebook.com Business settings (Business Info or Security Centre) first.";
     else if (onBizInfo && !editorOpen && editBtn) hint = "Business details editor is closed. Click '1 · Edit Business Info Now' to open it and fill.";
-    else if (onBizInfo && !editorOpen) hint = "Could not find the Business details 'Edit' button. Open Business details → Edit manually, then click Fill again.";
+    else if (onBizInfo && !editorOpen) hint = `Could not find the Business details 'Edit' button (headings=${headingCandidates}, editButtons=${editLikeButtons}). Open Business details → Edit manually, then click Fill again.`;
     else if (editorOpen && !inputs) hint = "Editor detected but no editable inputs yet. Wait for the form to finish loading, then retry.";
     else if (editorOpen) hint = "Editor open with inputs — ready to fill.";
     else if (onSecCenter) hint = "Security Centre page — use the BM Verify step-runner (OTP / CAPTCHA stay manual).";
-    return { url, on_business_info: onBizInfo, on_security_center: onSecCenter, editor_open: editorOpen, edit_button_found: Boolean(editBtn), editable_inputs: inputs, hint };
+    return { url, on_business_info: onBizInfo, on_security_center: onSecCenter, editor_open: editorOpen, edit_button_found: Boolean(editBtn), editable_inputs: inputs, heading_candidates: headingCandidates, edit_like_buttons: editLikeButtons, hint };
   }
 
   const api = {

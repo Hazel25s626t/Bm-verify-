@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.12).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.13).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -666,7 +666,7 @@
               // inner clickable child (Comet handlers often sit inside;
               // a bare outer .click() can miss on the mobile layout).
               if (typeof ENGINE.tapElementRobust === "function") {
-                ENGINE.tapElementRobust(editBtn);
+                ENGINE.tapElementRobust(editBtn, { pointer: stage1EditAttempts >= 2 });
               } else {
                 editBtn.click();
               }
@@ -675,11 +675,44 @@
               // ~15 x 400ms = up to 6s in a real browser. If it opens, fall
               // through and fill in this SAME tick.
               let openedScope = null;
-              for (let w = 0; w < 15 && !openedScope; w++) {
+              let wrongEditorOpen = false;
+              let wrongScope = null;
+              const bizEditorTextRe = /business\s+details|legal\s+business\s+name|legal\s+name|street\s+address/i;
+              for (let w = 0; w < 15 && !openedScope && !wrongEditorOpen; w++) {
                 await ENGINE.sleep(400);
                 const s2 = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
                 const n2 = s2 ? ENGINE.collectEditableControls(doc, s2).length : 0;
-                if (n2 >= 2 || ENGINE.isBusinessDetailsEditorOpen(doc)) openedScope = s2 || ENGINE.findActiveMetaModal(doc);
+                if (s2 && n2 >= 2) {
+                  if (bizEditorTextRe.test(ENGINE.normalizeText(s2.innerText || s2.textContent || ""))) openedScope = s2;
+                  else { wrongEditorOpen = true; wrongScope = s2; }
+                  break;
+                }
+                const m2 = ENGINE.findActiveMetaModal ? ENGINE.findActiveMetaModal(doc) : null;
+                if (m2 && m2 !== s2) {
+                  const mn = ENGINE.collectEditableControls(doc, m2).length;
+                  if (mn >= 2) {
+                    if (bizEditorTextRe.test(ENGINE.normalizeText(m2.innerText || m2.textContent || ""))) openedScope = m2;
+                    else { wrongEditorOpen = true; wrongScope = m2; }
+                    break;
+                  }
+                }
+                if (!openedScope && ENGINE.isBusinessDetailsEditorOpen(doc)) {
+                  openedScope = s2 || m2 || ENGINE.findActiveMetaModal(doc);
+                }
+              }
+              if (wrongEditorOpen) {
+                addLog("Stage 1: The wrong editor opened (not Business details) — closing it and retrying the correct Edit button...", "warn");
+                try {
+                  const closeBtn = Array.from((wrongScope || doc.body).querySelectorAll('button, [role="button"], a[role="button"]')).find(
+                    (b) =>
+                      ENGINE.isElementVisible(b) &&
+                      /^(cancel|close|back)$/i.test(ENGINE.normalizeText(b.innerText || b.textContent || ""))
+                  );
+                  if (closeBtn) {
+                    if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(closeBtn);
+                    else closeBtn.click();
+                  }
+                } catch (_e) {}
               }
               if (openedScope) {
                 addLog("✓ Stage 1: Business details editor opened — filling now...", "ok");
@@ -701,7 +734,7 @@
               let diagTxt = "";
               try {
                 const d = ENGINE.diagnoseCurrentMetaPage(doc);
-                diagTxt = ` (diagnose: editor_open=${d.editor_open}, edit_found=${d.edit_button_found}, editable_inputs=${d.editable_inputs})`;
+                diagTxt = ` (diagnose: editor_open=${d.editor_open}, edit_found=${d.edit_button_found}, editable_inputs=${d.editable_inputs}, headings=${d.heading_candidates}, editButtons=${d.edit_like_buttons})`;
               } catch (_e) {}
               addLog(`Stage 1: Could not find 'Business details -> Edit' button automatically${diagTxt} — click the pencil/Edit icon next to Business details in Meta (Auto-Pilot fills as soon as the editor opens).`, "warn");
               return { ok: false, reason: "no_edit_btn" };
@@ -782,6 +815,12 @@
         // STAGE 2: SECURITY CENTRE MAIN PAGE (Screenshot 01-33-22)
         // =========================================================
         if (ctx.screen_id === "security_center_home") {
+          const openModalGuard = ENGINE.findActiveMetaModal ? ENGINE.findActiveMetaModal(doc) : null;
+          if (openModalGuard) {
+            addLog("Stage 2: A verification modal is open — Auto-Pilot waits for that screen instead of tapping the button behind it.", "info");
+            notify();
+            return { ok: false, reason: "modal_open_on_home", context: ctx };
+          }
           // BUTTON-FIRST (no BM-verification status guessing — removed per user
           // report: page text containing "verified" wrongly claimed
           // submitted/verified while Meta offered a Continue button).
