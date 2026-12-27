@@ -198,7 +198,7 @@ export function buildJsonExport(state, audit) {
   return {
     exported_at: exportedAt,
     is_demo: Boolean(state.is_demo),
-    safety_notice: "Local-first Chrome extension v3.0.0. Scoped strictly to https://business.facebook.com/*. Visible Auto-Pilot pauses for manual OTP/CAPTCHA and requires explicit user review/approval before final Submit.",
+    safety_notice: "Local-first Chrome extension v3.1.0. Scoped strictly to https://business.facebook.com/*. Visible Auto-Pilot pauses for manual OTP/CAPTCHA and requires explicit user review/approval before final Submit.",
     original_pdf: state.original_pdf,
     original_extracted: state.original_extracted,
     current_profile: Object.fromEntries(Object.entries(state.fields || {}).map(([k, v]) => [k, v.value || ""])),

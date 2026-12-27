@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.0.0).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.1.0).
  *
  * Drives BOTH stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,

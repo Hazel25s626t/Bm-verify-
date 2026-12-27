@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.0.0).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.1.0).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -104,7 +104,11 @@
     return { label: "Ready to Automate", dot: "#10b981", pillBg: "#ecfdf5", pillFg: "#047857" };
   }
 
+  // Only the top frame draws the HUD (prevents duplicate HUDs in Meta's hidden iframes).
+  const IS_TOP_FRAME = (function () { try { return window.top === window; } catch (_e) { return false; } })();
+
   function render() {
+    if (!IS_TOP_FRAME) return;
     if (!document.documentElement && !document.body) return;
     const shadow = ensureHost();
     const profile = ENGINE.flattenProfileForAutofill(currentState);
@@ -285,6 +289,8 @@
         <div class="drawer">
           <div class="drawer-title">Direct Controls &amp; Step Navigation</div>
           <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 1 · Edit Business Info Now</button>
+            <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit? (Diagnose Page)</button>
             <button class="btn btn-slate sm" id="tl-stage1" type="button">1 · Business Info</button>
             <button class="btn btn-slate sm" id="tl-stage2" type="button">2 · BM Verify</button>
           </div>
@@ -619,6 +625,25 @@
       });
     } else if (activeDrawer === "tools") {
       shadow.getElementById("tl-stage1").addEventListener("click", () => { window.location.href = stage1Url; });
+      shadow.getElementById("tl-edit-biz-now").addEventListener("click", async () => {
+        manualStatusMsg = "Opening Business details → Edit…";
+        render();
+        const ok = await openBusinessEditAndWait(8000);
+        if (!ok) {
+          manualStatusMsg = ENGINE.diagnoseCurrentMetaPage(document).hint;
+          render();
+          return;
+        }
+        await refreshState();
+        const r = ENGINE.autofillVisibleFormFields(document, currentState);
+        manualStatusMsg = r.message;
+        render();
+      });
+      shadow.getElementById("tl-diagnose").addEventListener("click", () => {
+        const d = ENGINE.diagnoseCurrentMetaPage(document);
+        manualStatusMsg = d.hint;
+        render();
+      });
       shadow.getElementById("tl-stage2").addEventListener("click", () => { window.location.href = stage2Url; });
       shadow.getElementById("tl-attach-pdf").addEventListener("click", async () => {
         const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
@@ -632,6 +657,9 @@
       });
       shadow.getElementById("tl-fill-once").addEventListener("click", async () => {
         await refreshState();
+        if (/\/settings\/business_info/i.test(location.href) && !ENGINE.isBusinessDetailsEditorOpen(document)) {
+          await openBusinessEditAndWait(8000);
+        }
         const r = ENGINE.autofillVisibleFormFields(document, currentState);
         manualStatusMsg = r.message;
         render();
@@ -649,6 +677,20 @@
     }
   }
 
+  /** Click Business details → Edit and wait (up to timeoutMs) for the React drawer to render inputs. */
+  async function openBusinessEditAndWait(timeoutMs) {
+    if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
+    const btn = ENGINE.findBusinessDetailsEditButton(document);
+    if (!btn) return false;
+    try { btn.click(); } catch (_e) { return false; }
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
+    }
+    return false;
+  }
+
   globalThis.__bmVerifyAssistantLoaded = {
     expandAndRender: async () => {
       panelExpanded = true;
@@ -661,6 +703,15 @@
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!msg || typeof msg !== "object") return;
+      if (msg.type === "DIAGNOSE_PAGE") {
+        const d = ENGINE.diagnoseCurrentMetaPage(document);
+        if (IS_TOP_FRAME) {
+          manualStatusMsg = d.hint;
+          render();
+        }
+        sendResponse({ ok: true, diagnosis: d });
+        return true;
+      }
       if (msg.type === "PING_PANEL") {
         sendResponse({ ok: true, mounted: true });
         return true;
@@ -721,7 +772,7 @@
 
   // Self-healing watchdog so HUD never disappears across Meta SPA route transitions
   setInterval(() => {
-    if (!document.getElementById(HOST_ID) && (document.documentElement || document.body)) {
+    if (IS_TOP_FRAME && !document.getElementById(HOST_ID) && (document.documentElement || document.body)) {
       render();
     }
   }, 2000);

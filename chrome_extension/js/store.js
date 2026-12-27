@@ -7,7 +7,8 @@
  */
 
 import { FIELD_DEF_BY_KEY, FIELD_DEFINITIONS } from "./models.js";
-import { computeSha256, extractUdyamFromPdfFile } from "./extractor.js";
+import { formatIndiaPhoneIntl } from "./india_geo.js";
+import { computeSha256, extractUdyamFromPdfFile, extractUdyamFromPastedText } from "./extractor.js";
 
 const STORAGE_KEY = "bm_verify_extension_state_v1";
 const PDF_B64_KEY = "bm_verify_original_pdf_b64";
@@ -312,12 +313,16 @@ export async function ingestPdfFile(state, fileOrExtracted, opts = {}) {
     filename: opts.filename || baseMeta.filename || "udyam_certificate.pdf",
     size_bytes: opts.size_bytes || baseMeta.size_bytes || 0,
     sha256: opts.sha256 || baseMeta.sha256 || "",
-    pages: opts.pages || baseMeta.pages || 1,
+    pages: opts.pages || baseMeta.page_count || baseMeta.pages || 1,
+    page_count: opts.pages || baseMeta.page_count || baseMeta.pages || 1,
     readable: true,
     hash_verified: Boolean(opts.sha256 || baseMeta.sha256),
     uploaded_at: now,
     last_verified_at: now,
     is_scanned_or_image_only: Boolean(baseMeta.is_scanned_or_image_only),
+    doc_format: baseMeta.doc_format || "",
+    engine_used: baseMeta.engine_used || "",
+    extracted_count: Object.values(extractedClean).filter((v) => Boolean(v)).length,
   };
 
   const next = {
@@ -326,7 +331,7 @@ export async function ingestPdfFile(state, fileOrExtracted, opts = {}) {
     is_demo: false,
     original_pdf: mergedPdfMeta,
     original_extracted: extractedClean,
-    extraction_notes: parsed.notes || parsed.extraction_notes || [],
+    extraction_notes: parsed.notes || (parsed.metadata && parsed.metadata.extraction_notes) || parsed.extraction_notes || [],
     raw_text_preview: parsed.raw_text || parsed.raw_text_preview || "",
     fields: newFields,
     custom_fields: prevCustom,
