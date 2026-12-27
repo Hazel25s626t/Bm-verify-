@@ -87,6 +87,8 @@ export function buildBlankFields() {
   return fields;
 }
 
+export const PERMANENT_DEFAULTS_VERSION = 2;
+
 export function defaultPilotConfig() {
   return {
     country: "India",
@@ -94,10 +96,32 @@ export function defaultPilotConfig() {
     auto_advance_steps: true,
     auto_navigate_stage2: true,
     overwrite_mismatched_values: true,
-    registration_status_choice: "Registered",
+    // Permanent workflow selection (screenshot 01-33-54): Sole Proprietorship is
+    // represented by an individual, so Meta's "Not yet registered" path is used and
+    // the genuine Udyam/MSME certificate is uploaded in the document step.
+    registration_status_choice: "Not yet registered",
     verification_method_choice: "Text message (SMS)",
     expected_portfolio_name: "",
+    permanent_defaults_version: PERMANENT_DEFAULTS_VERSION,
   };
+}
+
+/**
+ * Merge a stored pilot_config with current defaults. Profiles saved by v3.1.0
+ * (which defaulted to "Registered" and have no permanent_defaults_version) are
+ * migrated once to the permanent "Not yet registered" selection. An explicit
+ * choice passed in the same save (opts.explicitRegistrationChoice) is respected.
+ */
+export function normalizePilotConfig(rawPilot, opts = {}) {
+  const merged = { ...defaultPilotConfig(), ...(rawPilot || {}) };
+  // Version must be read from the STORED config, not the merged defaults
+  // (defaults already carry the current version, which would skip migration).
+  const ver = Number((rawPilot && rawPilot.permanent_defaults_version) || 0);
+  if (ver < PERMANENT_DEFAULTS_VERSION && !opts.explicitRegistrationChoice) {
+    merged.registration_status_choice = "Not yet registered";
+  }
+  merged.permanent_defaults_version = PERMANENT_DEFAULTS_VERSION;
+  return merged;
 }
 
 export function buildInitialState() {
@@ -192,7 +216,7 @@ export async function loadState() {
       fields: base,
       custom_fields: Array.isArray(raw.custom_fields) ? raw.custom_fields : [],
       checklist: { ...defaultChecklistState(), ...(raw.checklist || {}) },
-      pilot_config: { ...defaultPilotConfig(), ...(raw.pilot_config || {}) },
+      pilot_config: normalizePilotConfig(raw.pilot_config),
       workflow_progress: {
         stage1_business_info_saved: false,
         stage1_saved_at: null,
@@ -592,7 +616,7 @@ export function toProfileDict(state) {
   const out = {
     is_demo: Boolean(st.is_demo || st.mode === "demo"),
     mode: st.mode || "blank",
-    pilot_config: { ...defaultPilotConfig(), ...(st.pilot_config || {}) },
+    pilot_config: normalizePilotConfig(st.pilot_config),
     workflow_progress: {
       stage1_business_info_saved: false,
       stage1_saved_at: null,
@@ -615,7 +639,10 @@ export function toProfileDict(state) {
 }
 
 export async function savePilotConfig(state, partial) {
-  state.pilot_config = { ...defaultPilotConfig(), ...(state.pilot_config || {}), ...(partial || {}) };
+  state.pilot_config = normalizePilotConfig(
+    { ...(state.pilot_config || {}), ...(partial || {}) },
+    { explicitRegistrationChoice: Boolean(partial && partial.registration_status_choice !== undefined) }
+  );
   if (partial && partial.expected_portfolio_name !== undefined && state.fields && state.fields.business_portfolio_name) {
     state.fields.business_portfolio_name.value = String(partial.expected_portfolio_name || "").trim();
     if (state.fields.business_portfolio_name.value) state.fields.business_portfolio_name.source = "manual_added";
@@ -644,7 +671,7 @@ export function buildFormattedCopyPack(state) {
     `Udyam Registration / Tax ID: ${p.udyam_registration_number}`,
     `Business Type: ${p.pilot_config.business_type || "Sole Proprietorship"}`,
     `Country: ${p.pilot_config.country || "India"}`,
-    `Registration Status: ${p.pilot_config.registration_status_choice || "Registered"}`,
+    `Registration Status: ${p.pilot_config.registration_status_choice || "Not yet registered"}`,
     `Street Address: ${p.address_line || p.business_address}`,
     `Full Registered Address: ${p.business_address}`,
     `City / District: ${p.city_district}`,

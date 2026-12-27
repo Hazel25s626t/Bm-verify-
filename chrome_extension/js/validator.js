@@ -277,9 +277,9 @@ export function validateProfile(state, pdfReverify = null) {
   }
 
   if (!val("meta_registration_status")) {
-    addWarn("meta_reg_status_unset", "meta_registration_status", "Meta Registration Status not recorded yet. If registered under Udyam, select 'Registered' in Meta Security Centre.");
+    addWarn("meta_reg_status_unset", "meta_registration_status", "Meta Registration Status not recorded yet. Permanent workflow selection is 'Not yet registered' in Meta Security Centre (Udyam certificate is uploaded in the document step).");
   } else if (val("meta_registration_status").toLowerCase().includes("not yet")) {
-    addWarn("meta_reg_status_contradiction", "meta_registration_status", "You recorded 'Not yet registered', but a Udyam/MSME-registered business is officially registered! Verify and select 'Registered' if using a Udyam certificate.");
+    addOk("meta_reg_status_recorded", "meta_registration_status", "Registration status = 'Not yet registered' (permanent workflow selection for a Sole Proprietorship represented by an individual; genuine Udyam certificate is uploaded in Meta's document step).");
   } else {
     addOk("meta_reg_status_recorded", "meta_registration_status", `Recorded Meta registration status selection: ${val("meta_registration_status")}`);
   }

@@ -262,7 +262,7 @@ function makeRealUdyamState(website = "https://ajtraders.in") {
     pilot_config: {
       country: "India",
       business_type: "Sole Proprietorship",
-      registration_status_choice: "Registered",
+      registration_status_choice: "Not yet registered",
       verification_method_choice: "Text message (SMS)",
       expected_portfolio_name: "",
       overwrite_mismatched_values: true,
@@ -472,9 +472,11 @@ async function runTests() {
     console.log("✓ Test 6 PASS: Business Type selects 'Sole Proprietorship' & clicks 'Next'");
   }
 
-  // TEST 7: Screenshot 01-33-54 — Is your business officially registered? -> Registered -> Next
+  // TEST 7: Screenshot 01-33-54 — Is your business officially registered?
+  // Permanent workflow selection: 'Not yet registered' (NOT 'Registered') -> Next
   {
     let regClicked = false;
+    let notRegClicked = false;
     let nextClicked = false;
     const { doc } = createFakeDOM(
       ({ makeEl, body }) => {
@@ -483,6 +485,7 @@ async function runTests() {
         const rReg = makeEl("div", { role: "radio", "aria-label": "Registered My business is registered in my country", text: "Registered" });
         rReg.click = () => { regClicked = true; rReg._attrs["aria-checked"] = "true"; };
         const rNot = makeEl("div", { role: "radio", "aria-label": "Not yet registered", text: "Not yet registered" });
+        rNot.click = () => { notRegClicked = true; rNot._attrs["aria-checked"] = "true"; };
         const nextBtn = makeEl("div", { role: "button", text: "Next" });
         nextBtn.click = () => { nextClicked = true; };
         radGroup.children.push(rReg, rNot);
@@ -495,9 +498,10 @@ async function runTests() {
     );
     const pilot = makePilot(doc, state);
     await pilot.executeSingleStepNow();
-    assert.equal(regClicked, true);
+    assert.equal(notRegClicked, true, "Permanent selection: must click 'Not yet registered'");
+    assert.equal(regClicked, false, "Must NOT click 'Registered' when permanent choice is 'Not yet registered'");
     assert.equal(nextClicked, true);
-    console.log("✓ Test 7 PASS: Registration Status selects 'Registered' & clicks 'Next'");
+    console.log("✓ Test 7 PASS: Registration Status selects permanent 'Not yet registered' (not 'Registered') & clicks 'Next'");
   }
 
   // TEST 8: Screenshot 01-34-37 — Add business details (Identity) -> Tax ID & Business Name -> Next
@@ -772,10 +776,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.1.0");
+    assert.equal(manifest.version, "3.2.0");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.1.0 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.0 strictly scoped to business.facebook.com");
   }
 
   engine.sleep = origSleep;

@@ -1,5 +1,5 @@
 /**
- * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.1.0).
+ * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.0).
  *
  * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) with
  * automatic main-thread fallback for strict Brave/Chrome MV3 CSPs, plus optional
@@ -158,10 +158,12 @@ async function getPdfJs() {
   if (!pdfjsLibPromise) {
     pdfjsLibPromise = (async () => {
       const pdfjs = await import("../vendor/pdf.min.mjs");
-      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
-        pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdf.worker.min.mjs");
-      } else if (typeof import.meta !== "undefined" && import.meta.url) {
+      // Resolve the worker relative to THIS module file (works whether the
+      // extension is loaded from chrome_extension/ or from the repo root).
+      if (typeof import.meta !== "undefined" && import.meta.url) {
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
+      } else if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
+        pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdf.worker.min.mjs");
       }
       return pdfjs;
     })();
@@ -540,7 +542,9 @@ function parseAddressFields(lines) {
   ]
     .map((p) => cleanExtractedValue(p))
     .filter((p) => p && !/^(nil|na|n\/a|no\.?)$/i.test(p))
-    .filter((p, idx, arr) => idx === 0 || p.toLowerCase() !== arr[idx - 1].toLowerCase());
+    // Dedupe whole components (e.g. Flat=ARA, Village=PIRO, Block=ARA, Road=ARA
+    // -> "ARA, PIRO") instead of only consecutive repeats; values stay exact.
+    .filter((p, idx, arr) => arr.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === idx);
 
   let addressLine = streetParts.join(", ");
   if (!addressLine && fullAddress) {
@@ -693,7 +697,9 @@ export function parseUdyamLayout(pagesItems) {
   const village = cleanCell(val.village);
   const block = cleanCell(val.block);
   const road = cleanCell(val.road);
-  const parts = [flat, premises, village, block, road].filter((p) => p && !/^(nil|na|n\/a)$/i.test(p));
+  const parts = [flat, premises, village, block, road]
+    .filter((p) => p && !/^(nil|na|n\/a)$/i.test(p))
+    .filter((p, idx, arr) => arr.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === idx);
   if (parts.length) out.address_line = parts.join(", ");
 
   const districtCell = cleanCell(val.district);

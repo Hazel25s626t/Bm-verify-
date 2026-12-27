@@ -23,7 +23,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.1.0"
+    assert manifest["version"] == "3.2.0"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -83,7 +83,7 @@ def test_extension_js_modules_pass_syntax_and_logic_in_node() -> None:
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { extractUdyamFromText } from './chrome_extension/js/extractor.js';
-import { buildInitialState, updateFieldInState, resetFieldToPdf, addCustomFieldToState, updateCustomFieldInState, deleteCustomFieldFromState, defaultPilotConfig } from './chrome_extension/js/store.js';
+import { buildInitialState, updateFieldInState, resetFieldToPdf, addCustomFieldToState, updateCustomFieldInState, deleteCustomFieldFromState, defaultPilotConfig, normalizePilotConfig } from './chrome_extension/js/store.js';
 import { validateProfile } from './chrome_extension/js/validator.js';
 import { buildMetaMappingGuide, buildMarkdownExport, buildReadinessChecklist } from './chrome_extension/js/checklist.js';
 
@@ -152,6 +152,15 @@ assert.equal(ef.date_of_udyam_registration, '12/01/2026');
 const st = buildInitialState();
 assert.equal(defaultPilotConfig().country, 'India');
 assert.equal(defaultPilotConfig().business_type, 'Sole Proprietorship');
+assert.equal(defaultPilotConfig().registration_status_choice, 'Not yet registered');
+assert.equal(defaultPilotConfig().verification_method_choice, 'Text message (SMS)');
+// Migration: a v3.1.0-saved profile (no permanent_defaults_version, Registered) -> permanent default
+assert.equal(normalizePilotConfig({ registration_status_choice: 'Registered' }).registration_status_choice, 'Not yet registered');
+assert.equal(normalizePilotConfig({ registration_status_choice: 'Registered' }).country, 'India');
+// Explicit user choice made in the same save is respected and stamped v2
+const explicitCfg = normalizePilotConfig({ registration_status_choice: 'Registered' }, { explicitRegistrationChoice: true });
+assert.equal(explicitCfg.registration_status_choice, 'Registered');
+assert.equal(normalizePilotConfig(explicitCfg).registration_status_choice, 'Registered');
 st.mode = 'pdf';
 st.original_pdf = { filename: 'udyam.pdf', sha256: 'a'.repeat(64), readable: true, hash_verified: true };
 st.original_extracted = { ...ef };
@@ -268,6 +277,28 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
     assert "ALL 15 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+
+
+def test_root_manifest_points_at_v32_extension() -> None:
+    """Loading the repo root must install the same v3.2.0 extension (no legacy trap)."""
+    import json as _json
+
+    root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
+    assert root_manifest["version"] == "3.2.0"
+    assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
+    assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
+    referenced = [
+        root_manifest["background"]["service_worker"],
+        root_manifest["action"]["default_popup"],
+        root_manifest["side_panel"]["default_path"],
+        *root_manifest["content_scripts"][0]["js"],
+        *root_manifest["icons"].values(),
+    ]
+    for rel in referenced:
+        assert (REPO_ROOT / rel).exists(), f"root manifest references missing file: {rel}"
+    # Legacy v1 root extension files must stay gone (they shadowed the real extension).
+    assert not (REPO_ROOT / "content.js").exists()
+    assert not (REPO_ROOT / "popup.js").exists()
 
 
 def test_extension_zip_and_webapp_download_routes(tmp_path: Path) -> None:

@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.1.0).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.0).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -151,7 +151,7 @@
         auto_advance_steps: cfg.auto_advance_steps !== false,
         auto_navigate_stage2: cfg.auto_navigate_stage2 !== false,
         overwrite_mismatched_values: cfg.overwrite_mismatched_values !== false,
-        registration_status_choice: cfg.registration_status_choice || "Registered",
+        registration_status_choice: cfg.registration_status_choice || "Not yet registered",
         verification_method_choice: cfg.verification_method_choice || "Text message (SMS)",
         expected_portfolio_name: normalizeText(cfg.expected_portfolio_name || val("business_portfolio_name")),
       },
@@ -360,7 +360,7 @@
         title: "Stage 2 (BM Verify) — Registration Status",
         must_stop_manual: false,
         can_autofill: true,
-        guide: "Select registration status (Registered for Udyam) and continue.",
+        guide: "Select registration status = Not yet registered (permanent workflow selection) and continue — the Udyam certificate is uploaded in the document step.",
       };
     }
 
@@ -946,7 +946,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.1.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.0: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {

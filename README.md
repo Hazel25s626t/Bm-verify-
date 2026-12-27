@@ -1,11 +1,26 @@
-# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.0.0 PRO — Chrome/Brave Extension + Local Web UI + CLI)
+# BM Verify Auto-Pilot & Udyam PDF Extractor (v3.2.0 PRO — Chrome/Brave Extension + Local Web UI + CLI)
 
 A **100% local-first** automation toolkit engineered to extract genuine business information from official 2025/2026 `udyamregistration.gov.in` MSME/Udyam Registration Certificate PDFs, allow instant manual add/edit of genuine details, and run a **visible 2-stage Auto-Pilot** on Meta Business Suite (`https://business.facebook.com/*`):
 
 1. **Stage 1 — Business Info (`/latest/settings/business_info`):** Opens the exact `Business details → Edit` button (never Portfolio Name `Edit`), overwrites stale values (like `State: INDIA` and `Website: https://yopmail.com/`) with exact Udyam certificate details, and saves.
-2. **Stage 2 — Security Centre BM Verify (`/latest/settings/security_center`):** Automatically drives all 13 real BM Verify modals from the exact same extracted PDF profile (`Start verification` → `Get started` → Country `India` → `Sole Proprietorship` → `Registered` → Identity → Address/City/State/PIN → +91 Phone & genuine HTTPS Website → `My business isn't listed` → `Text message (SMS)` → `UDYAM Registration Certificate (MSME)` + attach **original unmodified `.pdf`** → `Send text`), **hard-pauses for manual OTP/CAPTCHA input and auto-resumes right after**, and **stops at the Final Review & Mandatory User Approval Gate** before clicking Submit in Meta.
+2. **Stage 2 — Security Centre BM Verify (`/latest/settings/security_center`):** Automatically drives all 13 real BM Verify modals from the exact same extracted PDF profile (`Start verification` → `Get started` → Country `India` → `Sole Proprietorship` → `Not yet registered` → Identity → Address/City/State/PIN → +91 Phone & genuine HTTPS Website → `My business isn't listed` → `Text message (SMS)` → `UDYAM Registration Certificate (MSME)` + attach **original unmodified `.pdf`** → `Send text`), **hard-pauses for manual OTP/CAPTCHA input and auto-resumes right after**, and **stops at the Final Review & Mandatory User Approval Gate** before clicking Submit in Meta.
 
-See [`PLAN_V3.md`](PLAN_V3.md) for the complete v3.0.0 architecture, calibrated 13-screen flow map, and safety guarantees.
+See [`PLAN_V3.md`](PLAN_V3.md) for the complete architecture, calibrated 13-screen flow map, and safety guarantees.
+
+### Permanent Selections (every run, from your screenshots)
+
+These Meta choices are **permanent defaults** — everything else is filled from your Udyam/MSME PDF:
+
+| Meta screen | Permanent selection |
+|---|---|
+| Select a country | **India** |
+| Select your business type | **Sole Proprietorship** |
+| Is your business officially registered? | **Not yet registered** (the Sole Proprietorship is represented by an individual; your genuine Udyam certificate is uploaded in the document step) |
+| Verify with a document and connection check | **Text message (SMS)** to the +91 number from the PDF |
+| Select your business (no exact public-record match) | **My business isn't listed** |
+| Upload documents → Verify legal business name | **UDYAM Registration Certificate (MSME)** + your original unmodified `.pdf` |
+
+Profiles saved by v3.1.0 are migrated once on load: an old stored `Registered` choice is replaced with the permanent `Not yet registered` (a choice you explicitly make afterwards in Step 2 → Auto-Pilot Configuration is always respected). All other values — legal business name, Udyam number, street address, town/city, Indian state (never `INDIA`), PIN, +91 mobile — come only from the PDF you drop in (verified against a real 2026-format Udyam PDF: name, `UDYAM-BR-…` number, BIHAR state, PIN and mobile all extract correctly, with repeated address tokens de-duplicated). A genuine HTTPS website is **not** printed on Udyam certificates, so it stays blank until you enter your real one in Step 2 — the extension never invents one (no `yopmail.com`-style placeholders) and pauses on the Phone & Website screen until you provide it.
 
 ---
 
@@ -16,7 +31,7 @@ See [`PLAN_V3.md`](PLAN_V3.md) for the complete v3.0.0 architecture, calibrated 
   - **3-Step Command Center (`chrome_extension/index.html`):** `1 Drop Udyam PDF` → `2 Verify & Configure Auto-Pilot` → `3 Launch 2-Stage Auto-Verification`.
   - **Floating On-Page Auto-Pilot HUD (`chrome_extension/js/content_meta_autofill.js`):** Shadow DOM HUD mounted cleanly on `document.documentElement` with live activity feed, 2-stage tracker, quick edit/copy/PDF tools, and clear OTP / Final Review banners.
   - **Compact 320px Command Popup (`chrome_extension/popup.html`).**
-- **How to install:** Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select `bm-verify-chrome-extension`.
+- **How to install (all three load the identical v3.2.0 code):** ① Download `downloads/bm-verify-chrome-extension.zip`, unzip it, open `chrome://extensions` (or `brave://extensions`), turn ON **Developer mode**, click **Load unpacked**, and select the unzipped `bm-verify-chrome-extension` folder; ② **Load unpacked → select this repo's `chrome_extension/` folder**; or ③ **Load unpacked → select the repo root itself** (the root `manifest.json` points at `chrome_extension/`). If you previously loaded an older version, Remove it first, then load v3.2.0 — saved profiles are migrated automatically (see Permanent Selections below).
 
 ---
 

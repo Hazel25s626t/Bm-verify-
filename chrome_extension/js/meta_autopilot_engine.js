@@ -1,12 +1,12 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.1.0).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.0).
  *
  * Drives BOTH stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
  *    fills/overwrites genuine Udyam details, saves, and advances to Stage 2.
  *  - Stage 2: Security Centre BM Verify -> automatically handles every Meta modal
  *    (Start verification -> Get started -> Country: India -> Sole Proprietorship ->
- *    Registered -> Tax ID & Business Name -> Address/City/State/PIN -> Phone & Website ->
+ *    Not yet registered -> Tax ID & Business Name -> Address/City/State/PIN -> Phone & Website ->
  *    My business isn't listed -> Text message (SMS) -> UDYAM Registration Certificate (MSME)
  *    + attach original unmodified PDF -> Send text -> HARD PAUSE for manual OTP/CAPTCHA ->
  *    Auto-resume to Final Review & Mandatory User Approval before Submit!).
@@ -434,10 +434,10 @@
         }
 
         // =========================================================
-        // STAGE 2: MODAL 4 — REGISTERED vs NOT YET REGISTERED (01-33-54)
+        // STAGE 2: MODAL 4 — REGISTERED vs NOT YET REGISTERED (01-33-54; permanent default: Not yet registered)
         // =========================================================
         if (ctx.screen_id === "bm_verify_registration_status") {
-          const choice = profile.pilot_config.registration_status_choice || "Registered";
+          const choice = profile.pilot_config.registration_status_choice || "Not yet registered";
           const pat = /not\s+yet/i.test(choice) ? /not\s+yet\s+registered/i : /^registered\b/i;
           const rad = ENGINE.selectMetaRadioOption(doc, pat, modal);
           if (rad.selected) {

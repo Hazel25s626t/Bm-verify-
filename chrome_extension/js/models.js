@@ -158,10 +158,10 @@ export const FIELD_DEFINITIONS = [
     key: "meta_registration_status",
     label: "Meta Registration Status Selection",
     section: "meta_verification",
-    required_for_meta: false,
+    required_for_meta: true,
     extracted_from_pdf: false,
-    default_value: "",
-    description: "Inspect actual options in Meta Security Centre (Registered vs Not yet registered) and pick accurately for your Udyam registration.",
+    default_value: "Not yet registered",
+    description: "Permanent selection for this workflow: 'Not yet registered' (Sole Proprietorship = business represented by an individual). The genuine Udyam/MSME certificate is uploaded in Meta's document step. Change in Step 2 config only if your case is different.",
   },
   {
     key: "meta_document_type",

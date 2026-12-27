@@ -541,10 +541,13 @@ def _parse_address_components(
 
     # 4. Street / Premises / Locality / Village / Block
     street_parts: list[str] = []
+    seen_street: set[str] = set()
     for key in ("flat_block", "premises", "village_town", "block_name", "road_street"):
         val_part = structured_parts.get(key, "").strip()
         if val_part and val_part.lower() not in ("nil", "na", "n/a"):
-            if not street_parts or val_part.lower() != street_parts[-1].lower():
+            # Dedupe whole components (e.g. Flat=ARA, Block=ARA, Road=ARA -> once)
+            if val_part.lower() not in seen_street:
+                seen_street.add(val_part.lower())
                 street_parts.append(val_part)
 
     if street_parts:
@@ -876,7 +879,8 @@ def _extract_date(raw_text: str, lines: list[str], table_kv: dict[str, str], pat
     val = _extract_labeled_value(lines, patterns, table_kv)
     if val:
         m = re.search(r"\b(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4})\b", val)
-        return m.group(1) if m else val
+        # Never return non-date junk (e.g. "/" or "OF" from a split label).
+        return m.group(1) if m else ""
 
     if joined_patterns:
         flat = re.sub(r"\s*\|\s*", " ", raw_text)
@@ -927,6 +931,17 @@ def _extract_activity_fields(
             if m_rev_ln and m_rev_ln.group(1).upper() not in ("SOCIAL", "MAJOR"):
                 major_activity = m_rev_ln.group(1).strip()
                 break
+    # Validate: MAJOR ACTIVITY only ever prints Trading / Manufacturing / Services.
+    # Vertical layouts can glue following boilerplate (e.g. "ONLY]") into the raw
+    # value — discard anything else, then look for "<Activity> MAJOR ACTIVITY".
+    if major_activity and not re.fullmatch(r"(Trading|Manufacturing|Services)", major_activity, flags=re.IGNORECASE):
+        m_act = re.search(r"\b(Trading|Manufacturing|Services)\b", major_activity, flags=re.IGNORECASE)
+        major_activity = m_act.group(1) if m_act else ""
+    if not major_activity:
+        flat_lines = " ".join(_strip_devanagari(ln) for ln in lines)
+        m_pre = re.search(r"\b(Trading|Manufacturing|Services)\b\s*[^A-Za-z0-9]{0,3}\s*MAJOR\s+ACTIVITY\b", flat_lines, flags=re.IGNORECASE)
+        if m_pre:
+            major_activity = m_pre.group(1)
 
     nic_2 = ""
     nic_5 = ""

@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.1.0).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.0).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -10,10 +10,23 @@ const STORAGE_KEY = "bm_verify_extension_state_v1";
 const PDF_B64_KEY = "bm_verify_original_pdf_b64";
 const PENDING_AUTOSTART_KEY = "bm_verify_pending_autostart";
 
+// Extension files live either at the extension root (loaded from
+// chrome_extension/) or under chrome_extension/ (loaded from the repo root).
+// Resolve the prefix from this service worker's own URL so both work.
+const EXT_BASE_PREFIX = (() => {
+  try {
+    const path = new URL(self.location.href).pathname; // e.g. /chrome_extension/background.js
+    const dir = path.slice(0, path.lastIndexOf("/") + 1).replace(/^\//, "");
+    return dir === "background.js" ? "" : dir;
+  } catch (_err) {
+    return "";
+  }
+})();
+
 const SCRIPTS = [
-  "js/meta_autofill_engine.js",
-  "js/meta_autopilot_engine.js",
-  "js/content_meta_autofill.js",
+  `${EXT_BASE_PREFIX}js/meta_autofill_engine.js`,
+  `${EXT_BASE_PREFIX}js/meta_autopilot_engine.js`,
+  `${EXT_BASE_PREFIX}js/content_meta_autofill.js`,
 ];
 
 const STAGE1_URL = "https://business.facebook.com/latest/settings/business_info";
@@ -100,7 +113,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return;
 
   if (msg.type === "OPEN_FULL_TAB") {
-    chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
+    chrome.tabs.create({ url: chrome.runtime.getURL(`${EXT_BASE_PREFIX}index.html`) });
     sendResponse({ ok: true });
     return true;
   }
