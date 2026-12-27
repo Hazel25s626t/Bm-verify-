@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.10).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.11).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -125,6 +125,43 @@
     const stage1Url = ENGINE.STAGE1_BUSINESS_INFO_URL;
     const stage2Url = ENGINE.STAGE2_SECURITY_CENTER_URL;
 
+    // Shared launcher for mini-panel + setup-state buttons: runs the mode
+    // right here when already on its page, otherwise opens the right Meta
+    // page (background preserves business_id + autostarts). Without a real
+    // Udyam PDF it opens the dashboard instead of failing silently.
+    const launchByMode = async (mode) => {
+      manualStatusMsg = "";
+      if (!profile.business_name || profile.is_demo) {
+        manualStatusMsg = "📄 Pehle apna Udyam PDF upload karein — Pro Dashboard khul raha hai (bina PDF ke koi kaam nahi hoga).";
+        panelExpanded = true;
+        render();
+        sendBg({ type: "OPEN_FULL_TAB" });
+        return;
+      }
+      const hereRe = {
+        running_full: /(business_info|whatsapp_accounts|security_center)/,
+        running_stage1: /business_info/,
+        running_whatsapp: /whatsapp_accounts/,
+        running_stage2: /security_center/,
+      }[mode];
+      if (pilot && hereRe && hereRe.test(location.href)) {
+        pilot.startPilot(mode);
+      } else {
+        const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode, openFreshPage: true });
+        manualStatusMsg =
+          r && r.ok ? "🚀 Auto-Pilot started — sahi page khul raha hai, process wahin se automatic chalega." : (r && r.error) || "Could not launch Auto-Pilot.";
+        panelExpanded = true;
+        render();
+      }
+    };
+    const stopAllNow = (expand = true) => {
+      if (pilot) pilot.stopPilot();
+      sendBg({ type: "STOP_AUTOPILOT_ALL" });
+      manualStatusMsg = "🛑 All Auto-Pilot process stopped. Alag‑alag kaam ke liye upar wale buttons kabhi bhi dabayein.";
+      if (expand) panelExpanded = true;
+      render();
+    };
+
     if (!panelExpanded) {
       shadow.innerHTML = `
         <style>
@@ -135,16 +172,45 @@
             font-size: 12.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
           }
           .dot { width: 9px; height: 9px; border-radius: 50%; background: ${st.dot}; ${st.pulse ? "box-shadow:0 0 0 4px rgba(16,185,129,0.3);" : ""} }
+          .mini-bar { display: inline-flex; align-items: center; gap: 6px; }
+          .mini-btn {
+            width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid rgba(99,102,241,0.6);
+            background: #0b1120; color: #fff; font-size: 15px; cursor: pointer;
+            display: inline-flex; align-items: center; justify-content: center;
+            box-shadow: 0 8px 20px rgba(15,23,42,0.3);
+          }
+          .mini-btn:hover { background: #1e1b4b; }
+          .mini-stop { border-color: rgba(220,38,38,0.7); }
         </style>
-        <button class="launcher" id="hud-expand" type="button">
-          <span class="dot"></span>
-          <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
-        </button>
+        <div class="mini-bar">
+          <button class="launcher" id="hud-expand" type="button">
+            <span class="dot"></span>
+            <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
+          </button>
+          <button class="mini-btn hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀</button>
+          <button class="mini-btn hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋</button>
+          <button class="mini-btn hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬</button>
+          <button class="mini-btn hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️</button>
+          <button class="mini-btn mini-stop" id="hud-mini-stop" type="button" title="Stop All Process">🛑</button>
+        </div>
       `;
       shadow.getElementById("hud-expand").addEventListener("click", () => {
         panelExpanded = true;
         render();
       });
+      shadow.querySelectorAll(".hud-mini-task").forEach((b) => {
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          launchByMode(b.getAttribute("data-mode"));
+        });
+      });
+      const miniStop = shadow.getElementById("hud-mini-stop");
+      if (miniStop) {
+        miniStop.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          stopAllNow(false);
+        });
+      }
       return;
     }
 
@@ -157,6 +223,13 @@
           <p>Open the Pro Dashboard to drop your official MSME/Udyam certificate PDF (100% local).</p>
         </div>
         <button class="btn btn-indigo" id="hud-open-dash" type="button">🚀 Open Pro Dashboard &amp; Upload PDF</button>
+        <div class="grid-2">
+          <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+          <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+        </div>
       `;
     } else if (profile.is_demo) {
       heroActionHtml = `
@@ -165,6 +238,13 @@
           <p>Upload your real Udyam PDF in the dashboard before running Auto-Pilot.</p>
         </div>
         <button class="btn btn-indigo" id="hud-open-dash" type="button">Open Dashboard &amp; Upload Real PDF</button>
+        <div class="grid-2">
+          <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+          <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+        </div>
       `;
     } else if (snap.mode === "paused_for_manual" || liveCtx.must_stop_manual) {
       heroActionHtml = `
@@ -622,12 +702,11 @@
     }
 
     shadow.querySelectorAll(".hud-stop-btn").forEach((b) => {
-      b.addEventListener("click", () => {
-        if (pilot) pilot.stopPilot();
-        manualStatusMsg = "🛑 All Auto-Pilot process stopped. Use the separate buttons above whenever you want to run a task again.";
-        panelExpanded = true;
-        render();
-      });
+      b.addEventListener("click", () => stopAllNow(true));
+    });
+
+    shadow.querySelectorAll(".hud-task-btn").forEach((b) => {
+      b.addEventListener("click", () => launchByMode(b.getAttribute("data-mode")));
     });
 
     const stepNowBtn = shadow.getElementById("hud-step-now");

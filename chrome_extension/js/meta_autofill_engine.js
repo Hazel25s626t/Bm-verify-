@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.10).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.11).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -1110,7 +1110,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.10: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.11: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1894,9 +1894,51 @@
    * disabled=true) so the pilot can wait/retry while Meta finishes loading
    * instead of wrongly concluding anything from page text.
    */
+  function isAfterInDocument(doc, base, el) {
+    if (!doc || !base || !el || base === el) return false;
+    if (typeof base.compareDocumentPosition === "function" && typeof el.compareDocumentPosition === "function") {
+      try { return (base.compareDocumentPosition(el) & 4) !== 0; } catch (_e) { /* DFS fallback below */ }
+    }
+    let seenBase = false;
+    let result = false;
+    const walk = (node) => {
+      if (!node || result) return;
+      if (node === base) { seenBase = true; return; }
+      if (seenBase && node === el) { result = true; return; }
+      const kids = node.children || node.childNodes;
+      if (kids) Array.from(kids).forEach(walk);
+    };
+    walk(doc.body);
+    return result;
+  }
+
+  /**
+   * Find Meta's Business Verification action button on Security Centre home.
+   * TEXT-FIRST (user report: "it clicks any blue button — look at the text"):
+   * primary-blue styling alone NEVER qualifies. A button qualifies only if
+   *   (a) its TEXT is a verification action — "Start verification",
+   *       "Continue (verification)", Resume/Restart/Get started, Verify now,
+   *       Proceed, or contains verify/continue/resume/start; OR
+   *   (b) it sits INSIDE the Business verification card (anchored) with a
+   *       non-blacklisted label — covering "some other button at that same
+   *       place" (e.g. an unfamiliar label Meta shows there).
+   * Anchored candidates outrank identical labels elsewhere on the page, so a
+   * random blue "OPEN"/"Add" banner or other card's button can never win.
+   * Disabled buttons are returned (disabled=true) so the pilot can retry
+   * while Meta finishes loading. Final Submit is never returned.
+   */
   function findPrimaryMetaButton(doc, customScope) {
     const scope = customScope || (doc && doc.body) || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return null;
+    const isAnchoredInVerificationCard = (el) => {
+      let cur = el.parentElement;
+      for (let i = 0; i < 7 && cur && cur !== doc.body; i++) {
+        const txt = normalizeText(cur.innerText || cur.textContent || "");
+        if (/business\s+verification/i.test(txt) && txt.length <= 1600) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
     const els = Array.from(scope.querySelectorAll('button, [role="button"], a[role="button"], a[href]'));
     let best = null;
     for (const el of els) {
@@ -1908,29 +1950,61 @@
       const low = txt.toLowerCase();
       if (isFinalSubmitButtonText(txt)) continue;
       if (
-        /^(cancel|back|close|dismiss|skip|not now|remind me later|learn more|see more|show less|manage|settings|help|edit\b|delete|remove|add\b|\+\s*add\b|upload|download|share|copy|log out|sign out)/.test(low) ||
+        /^(cancel|back|close|dismiss|skip|not now|remind me later|learn more|view details|see more|show less|manage|settings|help|edit\b|delete|remove|add\b|\+\s*add\b|upload|download|share|copy|log out|sign out|turn on|turn off|open\b|export\b|get app|install\b)/.test(low) ||
         /\b(cancel|dismiss)\b/.test(low)
       ) {
         continue;
       }
-      let score = 0;
-      if (/^start\s+verification$/i.test(txt)) score = 100;
-      else if (/^continue(\s+verification)?$/i.test(txt)) score = 92;
-      else if (/^(resume|restart|retry)\b/i.test(txt) || /\b(resume|restart|retry)\b[^.]{0,24}\bverif/i.test(txt)) score = 88;
-      else if (/^get\s+started$/i.test(txt)) score = 82;
-      else if (/\b(verify now|start now|begin|proceed)\b/i.test(txt)) score = 72;
-      else if (/\b(verify|verification|continue|resume|start)\b/i.test(txt)) score = 64;
+      let textScore = 0;
+      if (/^start\s+verification$/i.test(txt)) textScore = 100;
+      else if (/^continue(\s+verification)?$/i.test(txt)) textScore = 92;
+      else if (/^(resume|restart|retry)\b/i.test(txt) || /\b(resume|restart|retry)\b[^.]{0,24}\bverif/i.test(txt)) textScore = 88;
+      else if (/^get\s+started$/i.test(txt)) textScore = 82;
+      else if (/\b(verify now|start now|begin|proceed)\b/i.test(txt)) textScore = 72;
+      else if (/\b(verify|verification|continue|resume|start)\b/i.test(txt)) textScore = 64;
+      const anchored = isAnchoredInVerificationCard(el);
+      // Text is mandatory unless the button is at the verification place.
+      if (!(textScore >= 64 || anchored)) continue;
       const primaryStyled = isPrimaryStyledButton(el);
-      if (primaryStyled) score += 40;
+      let score = (textScore >= 64 ? textScore : 55) + (anchored ? 25 : 0) + (primaryStyled ? 5 : 0);
       if (String(el.tagName || "").toUpperCase() === "BUTTON") score += 3;
-      if (!(score >= 64 || (primaryStyled && score >= 40))) continue;
       const cand = {
         text: txt,
         element: el,
         disabled: Boolean(el.disabled || el.getAttribute?.("aria-disabled") === "true"),
         primary_styled: primaryStyled,
+        anchored,
         score,
       };
+      if (!best || cand.score > best.score) best = cand;
+    }
+    return best;
+  }
+
+  /**
+   * Find the CORRECT "+ Add" button on the WhatsApp accounts list page
+   * (screenshot: blue "+ Add" at top-right, after the "WhatsApp accounts"
+   * heading). Text must be exactly "+ Add" / "Add" / "Add account" or an
+   * "Add WhatsApp..." label — "Add people/admin/payment..." are excluded.
+   */
+  function findWhatsAppAddButton(doc) {
+    if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return null;
+    const heading = Array.from(doc.body.querySelectorAll("h1, h2, h3, h4, div, span"))
+      .find((el) => !isInsideAssistant(el) && isElementVisible(el) && /^whats\s*app\s+accounts?$/i.test(normalizeText(el.textContent || ""))) || null;
+    let best = null;
+    const els = Array.from(doc.body.querySelectorAll('button, [role="button"], a[role="button"], a[href]'));
+    for (const el of els) {
+      if (!el || isInsideAssistant(el) || !isVisuallyPresented(el)) continue;
+      const txt = normalizeText(
+        el.innerText || el.textContent || el.getAttribute?.("aria-label") || el.getAttribute?.("title") || ""
+      );
+      if (!txt || txt.length > 40) continue;
+      if (!(/^\+\s*add$/i.test(txt) || /^add$/i.test(txt) || /^add\s+account$/i.test(txt) || /add\s+whatsapps?/i.test(txt) || /^\+\s*add\s+whatsapps?/i.test(txt))) continue;
+      if (/add\s+(people|person|admin|payment|user|partner|page|number)/i.test(txt)) continue;
+      const afterHeading = heading ? isAfterInDocument(doc, heading, el) : false;
+      const primaryStyled = isPrimaryStyledButton(el);
+      const score = (afterHeading ? 50 : 0) + (primaryStyled ? 20 : 0) + (/whats/i.test(txt) ? 30 : 0);
+      const cand = { text: txt, element: el, primary_styled: primaryStyled, after_heading: afterHeading, score };
       if (!best || cand.score > best.score) best = cand;
     }
     return best;
@@ -2168,6 +2242,8 @@
     scanAttachedImageFilenames,
     findVisibleMetaButtons,
     findPrimaryMetaButton,
+    findWhatsAppAddButton,
+    isAfterInDocument,
     clickSafeMetaButton,
     highlightSafeChoices,
     auditVisiblePageAgainstProfile,

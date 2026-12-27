@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.10).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.11).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -427,6 +427,25 @@
       if (!whatsappCreationStarted && alreadyListed) {
         return proceedToStage2(`✓ A WhatsApp account with display name '${bizName}' already exists in Meta — no duplicate created.`);
       }
+      // Accounts-list row detection (user screenshot: number row with the
+      // business name under it; the portfolio header is excluded by
+      // requiring the exact name AFTER the "WhatsApp accounts" heading).
+      // If such a row exists, the account is already created — do NOT click
+      // "+ Add" again (no duplicates); hand over to BM verification.
+      let bizRowListed = false;
+      if (bizLow && !whatsappCreationStarted) {
+        try {
+          const waHeading = Array.from(doc.querySelectorAll("h1, h2, h3, h4, div, span")).find(
+            (el) => ENGINE.isElementVisible(el) && /^whats\s*app\s+accounts?$/i.test(ENGINE.normalizeText(el.textContent || ""))
+          );
+          bizRowListed = Array.from(doc.querySelectorAll("div, span"))
+            .filter((el) => ENGINE.isElementVisible(el) && ENGINE.normalizeText(el.textContent || "").toLowerCase() === bizLow)
+            .some((el) => !waHeading || (typeof ENGINE.isAfterInDocument === "function" ? ENGINE.isAfterInDocument(doc, waHeading, el) : true));
+        } catch (_e) { bizRowListed = false; }
+      }
+      if (!whatsappCreationStarted && bizRowListed) {
+        return proceedToStage2(`✓ A WhatsApp account for '${bizName}' is already listed in Meta — no duplicate created.`);
+      }
       // Finish was clicked in the creation wizard (Messaging account step):
       // creation is submitted even though a display-name-only account may
       // show no phone number in the list.
@@ -445,7 +464,19 @@
           return { ok: false, reason: "whatsapp_unfinished" };
         }
       }
-      // Start creation from the list page.
+      // Start creation from the list page — the CORRECT "+ Add" button
+      // (engine finder: exact "+ Add"/"Add" text after the WhatsApp accounts
+      // heading, robust tap on button + inner span).
+      const waAdd = typeof ENGINE.findWhatsAppAddButton === "function" ? ENGINE.findWhatsAppAddButton(doc) : null;
+      if (waAdd && waAdd.element) {
+        await humanTapDelay();
+        if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(waAdd.element);
+        else waAdd.element.click();
+        whatsappCreationStarted = true;
+        addLog(`Stage 1.5 (WhatsApp): Clicked '${waAdd.text}' (+ Add) to start creating your WhatsApp Business account (name: ${bizName || "business name from PDF"}) — choose 'Create a new WhatsApp account' in Meta; Auto-Pilot then fills it.`, "ok");
+        notify();
+        return { ok: true, action: "clicked_add_whatsapp" };
+      }
       const addRes = await clickMetaButtonDelayed(/add.*whatsapp|create.*whatsapp|whatsapp.*account/i, { scope: doc.body });
       if (addRes.clicked) {
         whatsappCreationStarted = true;
@@ -773,7 +804,7 @@
                 }
               } catch (_e) {}
               primary.element.click();
-              addLog(`Stage 2: Clicked '${primary.text}' (primary blue button) in Security Centre...`, "ok");
+              addLog(`Stage 2: Clicked '${primary.text}' — the Business Verification button in Security Centre...`, "ok");
               const action = /^start\s+verification$/i.test(primary.text)
                 ? "clicked_start_verification"
                 : /^continue/i.test(primary.text)

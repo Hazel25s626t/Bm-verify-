@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.10");
+    assert.equal(manifest.version, "3.2.11");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.10 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.11 strictly scoped to business.facebook.com");
   }
 
 
@@ -1806,8 +1806,151 @@ async function runTests() {
     console.log("✓ Test 31 PASS: bare-text heading found; Edit-open waits then fills + Saves in same tick (no manual tap, no re-click toggle)");
   }
 
+
+  // TEST 32: Security Centre blue buttons are TEXT + PLACE aware (user report):
+  //          banner OPEN / other-card Add / Turn on must NEVER be clicked; only the
+  //          Business verification card's Start verification / Continue / same-place
+  //          button qualifies. Generic blue styling alone never qualifies.
+  {
+    // (a) Screenshot-3 layout: many blue buttons, correct one is Continue in the verification card
+    let openClicked32 = false, addClicked32 = false, turnOnClicked32 = false, continueClicked32 = false;
+    const { doc: docA32 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const bannerBtn = makeEl("button", { text: "OPEN", class: "primary" });
+        bannerBtn.click = () => { openClicked32 = true; };
+        const addAdminBtn = makeEl("button", { text: "Add", class: "primary" });
+        addAdminBtn.click = () => { addClicked32 = true; };
+        const turnOnBtn = makeEl("button", { text: "Turn on", class: "primary" });
+        turnOnBtn.click = () => { turnOnClicked32 = true; };
+        const contBtn = makeEl("button", { text: "Continue", class: "primary" });
+        contBtn.click = () => { continueClicked32 = true; };
+        const verifCard = makeEl("div", {}, [
+          makeEl("span", { text: "Business verification" }),
+          makeEl("div", { text: "Verification use case WhatsApp Business account left off Pending submission" }),
+          contBtn,
+        ]);
+        const card1 = makeEl("div", {}, [makeEl("div", { text: "Add another admin" }), addAdminBtn]);
+        const card2 = makeEl("div", {}, [makeEl("div", { text: "Two-factor authentication" }), turnOnBtn]);
+        body.children.push(bannerBtn, card1, card2, verifCard);
+        [bannerBtn, card1, card2, verifCard].forEach((c) => { c.parentElement = body; });
+        body.innerText = "OPEN Add another admin Add Two-factor authentication Turn on Business verification Verification use case Pending submission Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotA32 = makePilot(docA32, state);
+    const ra32 = await pilotA32.executeSingleStepNow();
+    assert.equal(continueClicked32, true, "Must click the verification card's Continue (text + place)");
+    assert.equal(openClicked32, false, "Banner OPEN blue button must NEVER be clicked");
+    assert.equal(addClicked32, false, "Other card's blue Add must NEVER be clicked");
+    assert.equal(turnOnClicked32, false, "Turn on blue button must NEVER be clicked");
+    assert.equal(ra32.action, "clicked_continue_verification");
+
+    // (b) Unknown label AT the verification place still qualifies (anchored rule)
+    let completeClicked32 = false;
+    const { doc: docB32 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const cBtn = makeEl("button", { text: "Complete" });
+        cBtn.click = () => { completeClicked32 = true; };
+        const card = makeEl("div", {}, [
+          makeEl("span", { text: "Business verification" }),
+          makeEl("div", { text: "You left off your business verification submission" }),
+          cBtn,
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Security Centre Business verification Complete";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotB32 = makePilot(docB32, state);
+    const rb32 = await pilotB32.executeSingleStepNow();
+    assert.equal(completeClicked32, true, "An unfamiliar button AT the verification place must be clicked");
+    assert.equal(rb32.action, "clicked_primary_button");
+
+    // (c) Only generic blue buttons on the page -> click NOTHING
+    let anyClicked32 = false;
+    const { doc: docC32 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const mkBlue = (text) => {
+          const b = makeEl("button", { text, class: "primary" });
+          b.click = () => { anyClicked32 = true; };
+          return b;
+        };
+        const wrap = makeEl("div", {}, [mkBlue("OPEN"), mkBlue("Learn more"), mkBlue("Get the app")]);
+        body.children.push(wrap); wrap.parentElement = body;
+        body.innerText = "Security Centre OPEN Learn more Get the app";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilotC32 = makePilot(docC32, state);
+    const rc32 = await pilotC32.executeSingleStepNow();
+    assert.equal(anyClicked32, false, "Generic blue buttons without verification text/place must never be clicked");
+    assert.equal(rc32.reason, "no_primary_button");
+    console.log("✓ Test 32 PASS: blue buttons need verification TEXT or the verification PLACE — OPEN/Add/Turn on untouched, same-place unknown label ok");
+  }
+
+  // TEST 33: WhatsApp accounts list — the CORRECT "+ Add" button is clicked (robust tap);
+  //          an already-listed account row for this business is detected (no duplicate Add)
+  {
+    // (a) No account yet -> click the top-right "+ Add"
+    let addClicked33 = false;
+    const { doc: docA33 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const searchInp = makeEl("input", { id: "wa-search-33", placeholder: "Search by phone number", value: "" });
+        const addBtn = makeEl("button", {}, [makeEl("span", { text: "+ Add" })]);
+        addBtn.click = () => { addClicked33 = true; };
+        const header = makeEl("div", {}, [makeEl("span", { text: "WhatsApp accounts" }), searchInp, addBtn]);
+        const row = makeEl("div", {}, [
+          makeEl("div", { text: "+1 555-111-2222" }),
+          makeEl("div", { text: "Some Other Business" }),
+        ]);
+        body.children.push(header, row);
+        header.parentElement = body; row.parentElement = body;
+        body.innerText = "WhatsApp accounts Search by phone number + Add +1 555-111-2222 Some Other Business Details";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const pilotA33 = makePilot(docA33, state);
+    const ra33 = await pilotA33.executeSingleStepNow();
+    assert.equal(addClicked33, true, "Must click the correct '+ Add' button on WhatsApp accounts page");
+    assert.equal(ra33.action, "clicked_add_whatsapp");
+
+    // (b) This business's account already listed -> do NOT click Add again
+    let addClicked33b = false;
+    const { doc: docB33 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const searchInp = makeEl("input", { id: "wa-search-33b", placeholder: "Search by phone number", value: "" });
+        const addBtn = makeEl("button", {}, [makeEl("span", { text: "+ Add" })]);
+        addBtn.click = () => { addClicked33b = true; };
+        const header = makeEl("div", {}, [makeEl("span", { text: "WhatsApp accounts" }), searchInp, addBtn]);
+        const row = makeEl("div", {}, [
+          makeEl("div", { text: "+1 555-970-0650" }),
+          makeEl("div", { text: "A J TRADERS" }),
+          makeEl("div", { text: "1 person 0 people 0 partners Details" }),
+        ]);
+        body.children.push(header, row);
+        header.parentElement = body; row.parentElement = body;
+        body.innerText = "WhatsApp accounts Search by phone number + Add +1 555-970-0650 A J TRADERS 1 person Details";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=123"
+    );
+    const pilotB33 = makePilot(docB33, state);
+    await pilotB33.executeSingleStepNow().catch(() => {});
+    // proceedToStage2 may schedule countdown navigation; give the tick a moment
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(addClicked33b, false, "Already-listed business account must NOT trigger another '+ Add' (no duplicates)");
+    const logs33 = pilotB33.getSnapshot().logs.map((l) => l.text).join(" | ");
+    assert.ok(logs33.includes("already listed"), `Must log the already-listed detection (logs: ${logs33.slice(0, 220)})`);
+    pilotB33.stopPilot();
+    console.log("✓ Test 33 PASS: correct '+ Add' clicked when no account exists; existing business row detected without duplicate Add");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 31 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 33 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
