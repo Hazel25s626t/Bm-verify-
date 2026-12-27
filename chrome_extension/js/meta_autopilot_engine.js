@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.14).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.15).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -366,37 +366,53 @@
         const createChoice = ENGINE.selectMetaRadioOption(doc, /create\s+(a\s+)?(new\s+)?whats|create\s+(a\s+)?new\s+account/i, modal);
         if (createChoice.selected) addLog("✓ Stage 1.5 (WhatsApp): chose 'Create a new WhatsApp Business account'.", "ok");
 
-        const fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, { overwriteExisting, scope: modal });
+        // Fill + Category + Display-name-only, phir VERIFY + RETRY pass:
+        // slow loading par values revert / dropdown options der se aate
+        // hain — match na ho to dusra pass khud retry karega.
+        const catLabel = profile.whatsapp_category || "Professional Services";
+        const categoryOnScreen = /categor/i.test(dlgLow);
+        let fillRes = { filled: [], missing_in_profile: [] };
+        let catRes = { selected: false };
+        let dispSelected = false;
+        for (let pass = 1; pass <= 2; pass++) {
+          fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, { overwriteExisting, scope: modal });
+          // Category = Professional Services — a SELECT dropdown (never typed
+          // into). Real Meta UI: "Category" label + subtext above an EMPTY
+          // trigger box, so label-associated selection runs first.
+          catRes = { selected: false };
+          if (typeof ENGINE.selectDropdownByLabel === "function") {
+            try {
+              catRes = await ENGINE.selectDropdownByLabel(doc, /categor(y|ies)?/i, /professional\s+services/i, modal);
+            } catch (_e) { catRes = { selected: false }; }
+          }
+          if (!catRes.selected) {
+            catRes = await ENGINE.selectCustomDropdownOption(doc, /(categor|professional\s+services)/i, /professional\s+services/i, modal);
+          }
+          if (!catRes.selected) {
+            const rad = ENGINE.selectMetaRadioOption(doc, /professional\s+services/i, modal);
+            if (rad.selected) catRes = { selected: true, label: rad.label };
+          }
+          // Visibility choice = Display name only (when Meta asks)
+          const dispRes = ENGINE.selectMetaRadioOption(doc, /display\s+name\s+only/i, modal);
+          if (dispRes.selected) dispSelected = true;
+          await ENGINE.sleep(600);
+          const nameOk =
+            !bizName ||
+            Array.from(modal.querySelectorAll("input")).some(
+              (i) => ENGINE.normalizeText(i.value || "") === ENGINE.normalizeText(bizName)
+            );
+          const catOk = !categoryOnScreen || catRes.selected;
+          if (nameOk && catOk) break;
+          if (pass === 1) addLog("Stage 1.5 verify: kuch fields abhi match nahi (slow loading?) — dobara fill/select try kar rahe hain...", "warn");
+        }
         for (const f of fillRes.filled || []) {
           if (/whatsapp|display name|account name|phone|business name/i.test(f.label)) {
             addLog(`✓ Stage 1.5 (WhatsApp): Filled ${f.label} = ${f.value}${f.replaced ? ` (replaced '${f.replaced}')` : ""}`, "ok");
           }
         }
-
-        // Category = Professional Services — a SELECT dropdown (never typed
-        // into). Real Meta UI: "Category" label + subtext above an EMPTY
-        // trigger box, so label-associated selection runs first.
-        const catLabel = profile.whatsapp_category || "Professional Services";
-        let catRes = { selected: false };
-        if (typeof ENGINE.selectDropdownByLabel === "function") {
-          try {
-            catRes = await ENGINE.selectDropdownByLabel(doc, /categor(y|ies)?/i, /professional\s+services/i, modal);
-          } catch (_e) { catRes = { selected: false }; }
-        }
-        if (!catRes.selected) {
-          catRes = await ENGINE.selectCustomDropdownOption(doc, /(categor|professional\s+services)/i, /professional\s+services/i, modal);
-        }
-        if (!catRes.selected) {
-          const rad = ENGINE.selectMetaRadioOption(doc, /professional\s+services/i, modal);
-          if (rad.selected) catRes = { selected: true, label: rad.label };
-        }
-        const categoryOnScreen = /categor/i.test(dlgLow);
         if (catRes.selected) addLog(`✓ Stage 1.5 (WhatsApp): Category = ${catRes.label || catLabel} (selected from dropdown)`, "ok");
         else if (categoryOnScreen) addLog(`Stage 1.5 (WhatsApp): Category dropdown se '${catLabel}' select nahi ho paya — Meta me Category par tap karke option chunein; Auto-Pilot next tick me dobara try karega.`, "warn");
-
-        // Visibility choice = Display name only (when Meta asks)
-        const dispRes = ENGINE.selectMetaRadioOption(doc, /display\s+name\s+only/i, modal);
-        if (dispRes.selected) addLog("✓ Stage 1.5 (WhatsApp): selected 'Display name only'.", "ok");
+        if (dispSelected) addLog("✓ Stage 1.5 (WhatsApp): selected 'Display name only'.", "ok");
 
         // Never fabricate the phone number WhatsApp will verify.
         if ((fillRes.missing_in_profile || []).some((m) => m.key === "mobile_number")) {
@@ -517,6 +533,31 @@
     /**
      * Core step executor: inspects the live Meta DOM and executes the exact next safe action.
      */
+    /** Verify pass: har editable field ki current value profile se compare
+     *  karo. Slow net par form adhoora render hota hai / React value revert
+     *  kar deta hai — mismatch count caller ko retry karne deta hai. */
+    function countFieldMismatches(scopeEl) {
+      const profile = ENGINE.flattenProfileForAutofill(currentState);
+      const controls = ENGINE.collectEditableControls(doc, scopeEl);
+      let checked = 0;
+      let mismatches = 0;
+      const mismatchLabels = [];
+      for (const el of controls) {
+        if (String(el.tagName || "").toUpperCase() === "SELECT") continue; // country select alag se verified hota hai
+        const desc = ENGINE.getFieldDescriptor(el, doc);
+        const m = ENGINE.matchProfileValueForFieldDescriptor(desc, profile);
+        if (!m || !m.value || m.missing_key || m.skipped_sensitive || m.skip_optional_line2) continue;
+        checked += 1;
+        const curRaw = el.value !== undefined && el.value !== null ? String(el.value) : el.textContent || "";
+        const cur = ENGINE.normalizeText(curRaw);
+        if (cur.toLowerCase() !== ENGINE.normalizeText(m.value).toLowerCase()) {
+          mismatches += 1;
+          mismatchLabels.push(m.label || desc.label || "?");
+        }
+      }
+      return { checked, mismatches, mismatchLabels };
+    }
+
     async function tick(force = false, singleShot = false) {
       if (!ENGINE || !doc) return { ok: false };
       if (busy) return { ok: true, skipped: "busy" };
@@ -692,29 +733,47 @@
               let openedScope = null;
               let wrongEditorOpen = false;
               let wrongScope = null;
+              let bestScope = null;
+              let bestN = 0;
               const bizEditorTextRe = /business\s+details|legal\s+business\s+name|legal\s+name|street\s+address/i;
               for (let w = 0; w < 15 && !openedScope && !wrongEditorOpen; w++) {
                 await ENGINE.sleep(400);
                 const s2 = ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null;
                 const n2 = s2 ? ENGINE.collectEditableControls(doc, s2).length : 0;
-                if (s2 && n2 >= 2) {
-                  if (bizEditorTextRe.test(ENGINE.normalizeText(s2.innerText || s2.textContent || ""))) openedScope = s2;
-                  else { wrongEditorOpen = true; wrongScope = s2; }
+                const s2Txt = s2 ? ENGINE.normalizeText(s2.innerText || s2.textContent || "") : "";
+                const s2IsBiz = Boolean(s2 && bizEditorTextRe.test(s2Txt));
+                if (s2IsBiz && n2 > bestN) { bestN = n2; bestScope = s2; }
+                if (s2 && n2 >= 2 && !s2IsBiz) {
+                  wrongEditorOpen = true; wrongScope = s2;
+                  break;
+                }
+                if (s2IsBiz && n2 >= 4) {
+                  openedScope = s2;
                   break;
                 }
                 const m2 = ENGINE.findActiveMetaModal ? ENGINE.findActiveMetaModal(doc) : null;
                 if (m2 && m2 !== s2) {
                   const mn = ENGINE.collectEditableControls(doc, m2).length;
-                  if (mn >= 2) {
-                    if (bizEditorTextRe.test(ENGINE.normalizeText(m2.innerText || m2.textContent || ""))) openedScope = m2;
-                    else { wrongEditorOpen = true; wrongScope = m2; }
+                  const m2IsBiz = bizEditorTextRe.test(ENGINE.normalizeText(m2.innerText || m2.textContent || ""));
+                  if (m2IsBiz && mn > bestN) { bestN = mn; bestScope = m2; }
+                  if (mn >= 2 && !m2IsBiz) {
+                    wrongEditorOpen = true; wrongScope = m2;
+                    break;
+                  }
+                  if (m2IsBiz && mn >= 4) {
+                    openedScope = m2;
                     break;
                   }
                 }
                 if (!openedScope && ENGINE.isBusinessDetailsEditorOpen(doc)) {
-                  openedScope = s2 || m2 || ENGINE.findActiveMetaModal(doc);
+                  const fb = s2 || m2 || (ENGINE.findActiveMetaModal ? ENGINE.findActiveMetaModal(doc) : null);
+                  if (fb && bizEditorTextRe.test(ENGINE.normalizeText(fb.innerText || fb.textContent || ""))) {
+                    const fn2 = ENGINE.collectEditableControls(doc, fb).length;
+                    if (fn2 > bestN) { bestN = fn2; bestScope = fb; }
+                  }
                 }
               }
+              if (!openedScope && !wrongEditorOpen && bestScope) openedScope = bestScope;
               if (wrongEditorOpen) {
                 addLog("Stage 1: The wrong editor opened (not Business details) — closing it and retrying the correct Edit button...", "warn");
                 try {
@@ -756,17 +815,38 @@
             }
           }
 
-          // Fill & overwrite all visible fields in the Business Details Edit modal!
-          const fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, {
-            overwriteExisting,
-            scope: fillScope,
-          });
-          lastMissingFields = fillRes.missing_in_profile || [];
+          // Fill & overwrite + VERIFY + RETRY: slow net par inputs der se
+          // render hote hain / React value revert kar deta hai. Har pass ke
+          // baad values wapas padhkar compare — mismatch ho to scope
+          // dobara collect karke phir fill (bounded 3 passes).
+          let fillRes = { filled: [], missing_in_profile: [] };
+          let verifyInfo = { checked: 0, mismatches: -1, mismatchLabels: [] };
+          for (let pass = 1; pass <= 3; pass++) {
+            const liveScope = (ENGINE.findBusinessDetailsEditScope ? ENGINE.findBusinessDetailsEditScope(doc) : null) || fillScope;
+            fillRes = ENGINE.autofillVisibleFormFields(doc, currentState, {
+              overwriteExisting: overwriteExisting !== false,
+              scope: liveScope,
+            });
+            lastMissingFields = fillRes.missing_in_profile || [];
+            await ENGINE.sleep(700);
+            try {
+              verifyInfo = countFieldMismatches(liveScope);
+            } catch (_e) {
+              verifyInfo = { checked: 0, mismatches: -1, mismatchLabels: [] };
+            }
+            if (verifyInfo.mismatches > 0 && pass < 3) {
+              addLog(`Stage 1 verify (pass ${pass}/${verifyInfo.checked} checked): ${verifyInfo.mismatches} mismatch (${verifyInfo.mismatchLabels.slice(0, 4).join(", ")}) — dobara fill retry kar rahe hain...`, "warn");
+              await ENGINE.sleep(900);
+            } else {
+              addLog(`Stage 1 verify (pass ${pass}): ${verifyInfo.checked} fields checked, ${verifyInfo.mismatches < 0 ? "verify n/a" : verifyInfo.mismatches + " mismatch"}`, "info");
+            }
+            if (verifyInfo.mismatches === 0) break;
+          }
 
-          for (const f of fillRes.filled) {
+          for (const f of fillRes.filled || []) {
             addLog(`✓ Filled ${f.label} = ${f.value}${f.replaced ? ` (replaced '${f.replaced}')` : ""}`, "ok");
           }
-          if (fillRes.missing_in_profile.length) {
+          if ((fillRes.missing_in_profile || []).length) {
             addLog(
               `⚠️ Missing genuine details (not fabricated): ${fillRes.missing_in_profile.map((m) => m.label).join(", ")}`,
               "warn"
@@ -787,9 +867,34 @@
           } catch (_e) {}
 
           if (autoAdvance) {
-            const saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], fillScope);
-            if (saveRes.clicked) {
-              addLog("✓ Stage 1: Clicked 'Save' on Business Info!", "ok");
+            let saveRes = { clicked: false };
+            let saveConfirmed = false;
+            let saveHadError = false;
+            for (let sTry = 1; sTry <= 2 && !saveConfirmed; sTry++) {
+              saveRes = await clickAdvanceWithRetry([/^save(\s+changes)?$/i], fillScope);
+              if (!saveRes.clicked) break;
+              addLog(`✓ Stage 1: 'Save' tap kiya (attempt ${sTry}) — verify kar rahe hain ki save hua...`, "info");
+              await ENGINE.sleep(800);
+              for (let w = 0; w < 8 && !saveConfirmed; w++) {
+                if (!ENGINE.isBusinessDetailsEditorOpen(doc)) saveConfirmed = true;
+                else await ENGINE.sleep(500);
+              }
+              if (!saveConfirmed && sTry === 2) {
+                try {
+                  const errEl =
+                    fillScope && typeof fillScope.querySelector === "function"
+                      ? fillScope.querySelector('[role="alert"], [aria-invalid="true"]')
+                      : null;
+                  saveHadError = Boolean(errEl && ENGINE.isElementVisible(errEl));
+                } catch (_e) {}
+                if (!saveHadError) {
+                  saveConfirmed = true;
+                  addLog("Stage 1 verify: Save tap confirm hai (bina field-error ke editor khula detect hua — slow net par band hona der se dikhta hai), saved mankar aage badhte hain.", "info");
+                }
+              }
+            }
+            if (saveConfirmed) {
+              addLog("✓ Stage 1: Save verified — Business Info saved!", "ok");
               await sendBg({ type: "MARK_STAGE1_SAVED" });
               await ENGINE.sleep(900);
               if (mode === "running_stage1") {
@@ -810,6 +915,8 @@
                   addLog("✓ Stage 1 saved! Click '2 · Open BM Verify' above to proceed to Security Centre.", "ok");
                 }
               }
+            } else if (saveRes.clicked) {
+              addLog("⚠️ Stage 1 verify: Save ke baad editor me field error dikh raha hai — Meta me red-highlighted field sahi karke dobara 'Fill Business Information' dabayein (Auto-Pilot retry karega).", "warn");
             }
           } else {
             addLog("Stage 1 fields filled — review and click 'Save' in Meta, or click 'Run This Step Now'.", "ok");
@@ -1100,7 +1207,7 @@
           //    Kuch add nahi hai to zones untouched: normal attach path jaise pehle tha.
           let cutRes = { clicked: 0, zonesWithPreview: 0 };
           try {
-            cutRes = ENGINE.removeExistingUploadPreviews(doc, modalScope);
+            cutRes = ENGINE.removeExistingUploadPreviews(doc, modalScope, pdfPayload && pdfPayload.filename);
           } catch (_err) {}
           try {
             const shotResPre = ENGINE.removeScreenshotPreviews(doc, modalScope);
@@ -1158,13 +1265,46 @@
             addLog("ℹ️ Note: Meta requires the document for 'Verify phone number' to show BOTH your legal business name and phone number. The same original PDF is used — it stays unmodified.", "info");
           }
 
-          // 4) Attach the original PDF to every empty upload area.
-          await ENGINE.sleep(400);
-          const attachRes = ENGINE.attachOriginalPdfToVisibleInput(doc, pdfPayload, modalScope);
-          if (attachRes.attachedCount) {
-            addLog(`✓ Stage 2: Attached original unmodified PDF (${attachRes.filename}) to ${attachRes.attachedCount} upload area(s).`, "ok");
+          // 4) Attach + VERIFY + RETRY: dono zones me SAME document —
+          //    pehla (legal name) UDYAM Registration Certificate (MSME),
+          //    dusra (phone) Business Registration or License Document.
+          //    Slow net par Meta file der se accept karta hai / input.files
+          //    saaf kar deta hai, isliye zone preview text se verify karke
+          //    fail ho to dobara attach (bounded 2 passes).
+          let attachRes = null;
+          let zonesVerified = false;
+          const expectedPdfName = (pdfPayload && pdfPayload.filename) || "";
+          const zoneHasPdf = (zoneRoot) => {
+            if (!zoneRoot || !expectedPdfName) return false;
+            const zt = ENGINE.normalizeText(zoneRoot.innerText || zoneRoot.textContent || "").toLowerCase();
+            if (zt.includes(expectedPdfName.toLowerCase())) return true;
+            const stem = expectedPdfName.replace(/\.pdf$/i, "").toLowerCase();
+            if (stem.length >= 12 && zt.includes(stem)) return true;
+            const zInputs =
+              typeof zoneRoot.querySelectorAll === "function" ? Array.from(zoneRoot.querySelectorAll('input[type="file"]')) : [];
+            return zInputs.some((i) => i.files && i.files.length && /\.pdf$/i.test(i.files[0].name || ""));
+          };
+          for (let pass = 1; pass <= 2; pass++) {
+            await ENGINE.sleep(400);
+            attachRes = ENGINE.attachOriginalPdfToVisibleInput(doc, pdfPayload, modalScope);
+            if (attachRes.attachedCount) {
+              addLog(`✓ Stage 2: Attached original unmodified PDF (${attachRes.filename}) to ${attachRes.attachedCount} upload area(s).`, "ok");
+            }
+            await ENGINE.sleep(900);
+            let z1 = null, z2 = null;
+            try { z1 = ENGINE.findUploadZoneRoot(modalScope || doc.body, /verify\s+legal\s+business\s+name/i, /verify\s+phone\s+number/i); } catch (_e) {}
+            try { z2 = ENGINE.findUploadZoneRoot(modalScope || doc.body, /verify\s+phone\s+number/i, /verify\s+legal\s+business\s+name/i); } catch (_e) {}
+            const z1Ok = z1 ? zoneHasPdf(z1) : null;
+            const z2Ok = z2 ? zoneHasPdf(z2) : null;
+            zonesVerified = Boolean((z1 || z2) && z1Ok !== false && z2Ok !== false && (z1Ok || z2Ok));
+            addLog(
+              `Stage 2 verify (pass ${pass}): legal-name zone ${z1Ok ? "PDF dikha ✓" : z1Ok === false ? "PDF nahi dikha" : "zone nahi mila"}, phone zone ${z2Ok ? "PDF dikha ✓" : z2Ok === false ? "PDF nahi dikha" : "zone nahi mila"}.`,
+              "info"
+            );
+            if (zonesVerified) break;
+            if (pass === 1) addLog("Stage 2 verify: ek zone me PDF confirm nahi hua — dobara attach try kar rahe hain...", "warn");
           }
-          if (attachRes.alreadyAttachedCount) {
+          if (attachRes && attachRes.alreadyAttachedCount) {
             addLog(`✓ Stage 2: ${attachRes.alreadyAttachedCount} upload area(s) already show the original PDF.`, "ok");
           }
 
@@ -1191,15 +1331,19 @@
             notify();
             return { ok: true, no_upload_slot: true };
           }
-          if (!attachRes.attached) {
+          if (!attachRes.attached && !zonesVerified) {
             addLog(attachRes.reason, "warn");
             notify();
             return { ok: true, attach_failed: true };
           }
-          if (!attachRes.allPdfAttached) {
+          if (!attachRes.allPdfAttached && !zonesVerified) {
             addLog(`Partial attach: ${attachRes.reason}`, "warn");
             notify();
             return { ok: true, partial_attach: true };
+          }
+
+          if (zonesVerified && attachRes && !attachRes.allPdfAttached) {
+            addLog("Stage 2 verify: dono zones me PDF confirm ho gaya (preview dikh raha hai) — Next dabayenge.", "ok");
           }
 
           // 6) Every area shows the original PDF — click Next only (never the

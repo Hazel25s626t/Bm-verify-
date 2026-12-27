@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.14).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.15).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -617,7 +617,7 @@
   /** True when the real Business details editor (dialog OR inline slide-over drawer) is open. */
   function isBusinessDetailsEditorOpen(doc) {
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return false;
-    const labelRe = /^(legal\s+(business\s+)?name|organi[sz]ation\s+name|address\s+line\s+1|street\s+address|business\s+address)\s*\*?$/i;
+    const labelRe = /^(legal\s+(business\s+)?name|legal\s+name\s+of\s+business|organi[sz]ation\s+name|address\s+line\s+1|street\s+address|business\s+address)\s*\*?$/i;
     const labels = Array.from(doc.body.querySelectorAll("label, span, div, p")).filter((el) => {
       if (isInsideAssistant(el) || !isElementVisible(el)) return false;
       return labelRe.test(normalizeText(el.textContent || ""));
@@ -1007,6 +1007,23 @@
       el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
       el.dispatchEvent(new Event("blur", { bubbles: false }));
 
+      // Read-back retry: on slow devices Meta's re-render can revert the
+      // value right after the events above — set it once more if it bounced.
+      try {
+        if (tag === "INPUT" && el.value !== String(value || "")) {
+          const proto3 = typeof HTMLInputElement !== "undefined" ? HTMLInputElement.prototype : Object.getPrototypeOf(el);
+          const setter3 = Object.getOwnPropertyDescriptor(proto3, "value");
+          if (setter3 && typeof setter3.set === "function") {
+            if (el._valueTracker && typeof el._valueTracker.setValue === "function") el._valueTracker.setValue("");
+            setter3.set.call(el, value);
+          } else {
+            el.value = value;
+          }
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, data: String(value || ""), inputType: "insertText" }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } catch (_e) {}
+
       if (el.style) {
         el.style.outline = "2px solid #10b981";
         el.style.backgroundColor = "rgba(16, 185, 129, 0.08)";
@@ -1164,7 +1181,7 @@
 
   /**
    * Autofill all visible eligible form inputs on the currently open Meta modal/page.
-   * CRITICAL FIX v3.2.14: Overwrites stale/wrong existing values (e.g. State="INDIA",
+   * CRITICAL FIX v3.2.15: Overwrites stale/wrong existing values (e.g. State="INDIA",
    * website="yopmail.com", old business name/address) when overwrite_mismatched_values is true!
    */
   function autofillVisibleFormFields(doc, state, opts = {}) {
@@ -1842,7 +1859,7 @@
    * attach path runs exactly as before.
    * Returns { clicked, zonesWithPreview }.
    */
-  function removeExistingUploadPreviews(doc, customScope) {
+  function removeExistingUploadPreviews(doc, customScope, expectedFilename) {
     const scope = customScope || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return { clicked: 0, zonesWithPreview: 0 };
     const zoneRoots = [];
@@ -1874,6 +1891,30 @@
       const nameMatch = zoneTxt.match(filenameRe);
       const onlyOneMsg = /only upload 1 document|already uploaded/i.test(zoneTxt);
       if (!hasFile && !nameMatch && !onlyOneMsg) continue; // nothing added here — normal attach path
+      // Sahi (expected) PDF pehle se is zone me hai to cut NAHI karenge:
+      // dono zones me same document hi chahiye, aur sahi file ko baar-baar
+      // cut+reattach karne se dusra zone kabhi attach nahi hota (loop).
+      // Sirf galat naam ki file / .jpg screenshot cut hogi, phir fresh
+      // select as usual — bilkul user ki instruction ke mutabik.
+      const detectedNames = [];
+      inputs.forEach((i) => {
+        if (i.files && i.files.length && i.files[0].name) detectedNames.push(i.files[0].name);
+      });
+      const allMatches = zoneTxt.match(/[A-Za-z0-9][A-Za-z0-9._\-() ]{0,90}\.(pdf|jpe?g|png)\b/gi) || [];
+      allMatches.forEach((m) => {
+        const mm = String(m || "").trim();
+        if (mm) detectedNames.push(mm);
+      });
+      const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const expNorm = normName(expectedFilename);
+      const allMatchExpected =
+        Boolean(expNorm) &&
+        detectedNames.length > 0 &&
+        detectedNames.every((n) => {
+          const nn = normName(n);
+          return nn === expNorm || nn.endsWith(expNorm) || expNorm.endsWith(nn);
+        });
+      if (allMatchExpected) continue;
       zonesWithPreview += 1;
 
       const needle = nameMatch ? nameMatch[0].toLowerCase() : "";
@@ -2033,20 +2074,30 @@
         continue;
       }
       let ok = false;
-      try {
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        input.files = dt.files;
-        if (!input.files || !input.files.length) {
-          try {
-            Object.defineProperty(input, "files", { value: dt.files, configurable: true });
-          } catch (_e2) {}
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          if (attempt === 0) {
+            input.files = dt.files;
+            if (!input.files || !input.files.length) {
+              try {
+                Object.defineProperty(input, "files", { value: dt.files, configurable: true });
+              } catch (_e2) {}
+            }
+          } else {
+            try {
+              Object.defineProperty(input, "files", { value: dt.files, configurable: true });
+            } catch (_e2) {
+              input.files = dt.files;
+            }
+          }
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          ok = Boolean(input.files && input.files.length && /\.pdf$/i.test(input.files[0].name || filename));
+        } catch (_err) {
+          ok = false;
         }
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-        ok = Boolean(input.files && input.files.length && /\.pdf$/i.test(input.files[0].name || filename));
-      } catch (_err) {
-        ok = false;
       }
       if (ok) attachedCount += 1;
       else failedCount += 1;

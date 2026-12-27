@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.14");
+    assert.equal(manifest.version, "3.2.15");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.14 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.15 strictly scoped to business.facebook.com");
   }
 
 
@@ -2258,8 +2258,223 @@ async function runTests() {
     console.log("✓ Test 40 PASS: WhatsApp Category label-associated SELECT — trigger opened, Professional Services tapped, Continue clicked");
   }
 
+
+  // TEST 41: Slow-net React revert — legal-name field value pilot ke fill ke
+  //          baad Meta re-render se purani value par wapas chala jata hai.
+  //          Verify pass mismatch pakadkar khud dobara fill karega (pass 2),
+  //          phir Save verified hoga (editor band ⇒ ek hi Save tap).
+  {
+    let bizClicked41 = false, saveCount41 = 0;
+    let legalInput41 = null, streetInput41 = null;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const bizBtn = makeEl("button", {}, [makeEl("svg", {}), makeEl("span", { text: "Edit" })]);
+        bizBtn.click = () => {
+          bizClicked41 = true;
+          const dlg = makeEl("div", { role: "dialog", text: "Edit business details" });
+          const l1 = makeEl("label", { for: "t41-i1", text: "Legal business name" });
+          const i1 = makeEl("input", { id: "t41-i1", value: "OLD WRONG NAME" });
+          const l2 = makeEl("label", { for: "t41-i2", text: "Street address" });
+          const i2 = makeEl("input", { id: "t41-i2", value: "OLD STREET" });
+          legalInput41 = i1; streetInput41 = i2;
+          // Meta re-render simulation: legal field par pehli 2 value-sets
+          // (pass 1 ki main set + engine read-back retry) purani value par
+          // revert ho jati hain; uske baad ki set stick karti hai (pass 2).
+          let i1Stored41 = "OLD WRONG NAME";
+          let i1Sets41 = 0;
+          Object.defineProperty(i1, "value", {
+            configurable: true,
+            get() { return i1Stored41; },
+            set(v) {
+              i1Sets41 += 1;
+              i1Stored41 = i1Sets41 <= 2 ? "OLD WRONG NAME" : v;
+            },
+          });
+          const sBtn = makeEl("div", { role: "button", text: "Save" });
+          sBtn.click = () => {
+            saveCount41 += 1;
+            body.children = body.children.filter((c) => c !== dlg);
+          };
+          dlg.children.push(l1, i1, l2, i2, sBtn);
+          [l1, i1, l2, i2, sBtn].forEach((c) => { c.parentElement = dlg; });
+          dlg.parentElement = body;
+          body.children.push(dlg);
+        };
+        const card = makeEl("div", {}, [
+          makeEl("div", {}, [makeEl("div", {}, [makeEl("span", { text: "Business details" })])]),
+          makeEl("div", {}, [bizBtn]),
+        ]);
+        body.children.push(card); card.parentElement = body;
+        body.innerText = "Business details Edit Legal business name TEST AGENCY";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const pilot = makePilot(doc, state);
+    const r41 = await pilot.executeSingleStepNow();
+    assert.equal(bizClicked41, true, "Edit must be tapped");
+    assert.equal(legalInput41.value, "A J TRADERS", `Reverted legal name must be re-filled by verify+retry (got '${legalInput41.value}')`);
+    assert.ok(/MISHRPUR/i.test(streetInput41.value || ""), `Street must be filled (got '${streetInput41.value}')`);
+    assert.equal(saveCount41, 1, "Save must be tapped exactly once when the editor verifiably closes");
+    assert.equal(r41.ok, true);
+    const logText41 = pilot.getSnapshot().logs.map((l) => l.text).join(" | ");
+    assert.ok(logText41.includes("Stage 1 verify (pass 1"), "Verify pass 1 must be logged");
+    assert.ok(logText41.includes("verify (pass 2"), "Verify retry pass 2 must be logged");
+    pilot.stopPilot();
+    console.log("✓ Test 41 PASS: React-reverted value caught by verify pass 1, re-filled on pass 2, Save verified (editor closed)");
+  }
+
+  // TEST 42: Sahi (expected) PDF pehle se Zone-1 me hai to CUT NAHI hoga —
+  //          sirf khaali Zone-2 me attach hoga, phir Next. (Loop rokne ke liye;
+  //          galat file cut hone ka coverage Test 39 me hai.)
+  {
+    let cutClicked42 = false, nextClicked42 = false;
+    let attachedName2 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "UDYAM Registration Certificate (MSME) Recommended" });
+        const alertEl = makeEl("div", { text: "You can only upload 1 document. To add another document, delete the ones already uploaded." });
+        const fileNameEl = makeEl("div", { text: "Print _ Udyam Registration Certificate (23).pdf" });
+        const cutBtn = makeEl("button", { text: "×" });
+        cutBtn.click = () => { cutClicked42 = true; fileNameEl.innerText = ""; fileNameEl.textContent = ""; };
+        const preview = makeEl("div", {}, [fileNameEl, cutBtn]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        const zone1 = makeEl("div", {}, [heading1, combo1, alertEl, preview, inp1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg = makeEl("div", { role: "option", text: "Business Registration or License Document" });
+        optBizReg.click = () => { combo2.innerText = optBizReg.innerText; combo2.textContent = optBizReg.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg]);
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => { if (ev.type === "change" && inp2.files && inp2.files[0]) attachedName2 = inp2.files[0].name; };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, inp2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked42 = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title, zone1, zone2, nextBtn]);
+        body.children.push(dlg);
+        body.innerText = "Upload documents Verify legal business name UDYAM Registration Certificate (MSME) You can only upload 1 document Verify phone number Select a document type Back Next";
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r42 = await pilot.executeSingleStepNow();
+    assert.equal(cutClicked42, false, "Correct expected PDF already in Zone 1 must NOT be cut");
+    assert.equal(attachedName2, "Print _ Udyam Registration Certificate (23).pdf", "Empty Zone 2 must receive the same original PDF");
+    assert.equal(nextClicked42, true, "Next must be clicked once both zones show the PDF");
+    assert.equal(r42.attached_all_zones, true);
+    console.log("✓ Test 42 PASS: correct PDF kept in Zone 1 (no cut), empty Zone 2 attached, Next clicked");
+  }
+
+  // TEST 43: Meta file accept karke input.files saaf kar deta hai (React) —
+  //          preview row me filename dikhta hai. Pilot ka zone-preview
+  //          verify isko SUCCESS manega aur Next dabayega (partial nahi).
+  {
+    let nextClicked43 = false;
+    let attachedName1 = "", attemptedName2 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optUdyam = makeEl("div", { role: "option", text: "UDYAM Registration Certificate (MSME) Recommended" });
+        optUdyam.click = () => { combo1.innerText = optUdyam.innerText; combo1.textContent = optUdyam.innerText; };
+        const list1 = makeEl("div", { role: "listbox" }, [optUdyam]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp1.dispatchEvent = (ev) => { if (ev.type === "change" && inp1.files && inp1.files[0]) attachedName1 = inp1.files[0].name; };
+        const zone1 = makeEl("div", {}, [heading1, combo1, list1, inp1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg = makeEl("div", { role: "option", text: "Business Registration or License Document" });
+        optBizReg.click = () => { combo2.innerText = optBizReg.innerText; combo2.textContent = optBizReg.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg]);
+        const preview2El = makeEl("div", { text: "" });
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => {
+          if (ev.type === "change" && inp2.files && inp2.files[0]) {
+            attemptedName2 = inp2.files[0].name;
+            inp2.files = [];
+            preview2El.innerText = "Print _ Udyam Registration Certificate (23).pdf";
+            preview2El.textContent = preview2El.innerText;
+          }
+          return true;
+        };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, preview2El, inp2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked43 = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title, zone1, zone2, nextBtn]);
+        body.children.push(dlg);
+        body.innerText = "Upload documents Verify legal business name Select a document type Verify phone number Select a document type Back Next";
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot = makePilot(doc, state);
+    const r43 = await pilot.executeSingleStepNow();
+    assert.equal(attachedName1, "Print _ Udyam Registration Certificate (23).pdf", "Zone 1 must receive the PDF");
+    assert.equal(attemptedName2, "Print _ Udyam Registration Certificate (23).pdf", "Zone 2 attach must have been attempted with the PDF");
+    assert.equal(nextClicked43, true, "Preview-verified Zone 2 (files cleared by Meta) must still count as success — Next clicked");
+    assert.equal(r43.attached_all_zones, true);
+    console.log("✓ Test 43 PASS: Meta cleared input.files but preview shows the PDF — zone verify counts it, Next clicked");
+  }
+
+  // TEST 44: WhatsApp Category options slow loading par der se aate hain
+  //          (trigger ke pehle 2 taps par list khaali). Pilot ka verify
+  //          pass 2 trigger dobara kholkar option select karega, phir Continue.
+  {
+    let dnEl, anEl, phEl, trigClicks44 = 0, catClicked44 = false, nextClicked44 = false;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dlg = makeEl("div", { role: "dialog", text: "Create your WhatsApp profile" });
+        const l1 = makeEl("label", { for: "dn", text: "WhatsApp business display name" });
+        dnEl = makeEl("input", { id: "dn", value: "" });
+        const l2 = makeEl("label", { for: "an", text: "Account name" });
+        anEl = makeEl("input", { id: "an", value: "" });
+        const l3 = makeEl("label", { for: "ph", text: "Phone number" });
+        phEl = makeEl("input", { id: "ph", value: "" });
+        const catLabelEl = makeEl("div", { text: "Category" });
+        const catSubEl = makeEl("div", { text: "Select the category that best describes your business." });
+        const catTrig = makeEl("div", { role: "combobox" }, [makeEl("svg", {})]);
+        const catField = makeEl("div", {}, [catLabelEl, catSubEl, catTrig]);
+        catLabelEl.parentElement = catField; catSubEl.parentElement = catField; catTrig.parentElement = catField;
+        catTrig.click = () => {
+          trigClicks44 += 1;
+          if (trigClicks44 >= 3) {
+            const li = makeEl("div", { role: "listbox" });
+            const opt = makeEl("div", { role: "option", text: "Professional Services" });
+            opt.click = () => { catClicked44 = true; catTrig.innerText = "Professional Services"; catTrig.textContent = "Professional Services"; };
+            li.children.push(opt); opt.parentElement = li; li.parentElement = catField;
+            catField.children.push(li);
+          }
+        };
+        const dispOnly = makeEl("div", { role: "radio", "aria-label": "Display name only", text: "Display name only" });
+        dispOnly.click = () => { dispOnly._attrs["aria-checked"] = "true"; };
+        const contBtn = makeEl("div", { role: "button", text: "Continue" });
+        contBtn.click = () => { nextClicked44 = true; };
+        dlg.children.push(l1, dnEl, l2, anEl, l3, phEl, catField, dispOnly, contBtn);
+        [l1, dnEl, l2, anEl, l3, phEl, catField, dispOnly, contBtn].forEach((c) => { c.parentElement = dlg; });
+        catField.parentElement = dlg;
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "WhatsApp accounts Create your WhatsApp profile WhatsApp business display name Account name Phone number Category Select the category that best describes your business Display name only Back Continue";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts"
+    );
+    const pilot = makePilot(doc, state);
+    await pilot.executeSingleStepNow();
+    assert.equal(dnEl.value, "A J TRADERS", "Display name must be filled");
+    assert.ok(trigClicks44 >= 3, `Category trigger must be re-opened on retry pass (clicks=${trigClicks44})`);
+    assert.equal(catClicked44, true, "'Professional Services' must be tapped once options arrive");
+    assert.equal(nextClicked44, true, "Continue must be tapped after verified category selection");
+    console.log("✓ Test 44 PASS: slow WhatsApp category list — verify pass 2 re-opens trigger, selects Professional Services, Continue clicked");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 40 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 44 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
