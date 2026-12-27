@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.17");
+    assert.equal(manifest.version, "3.2.18");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.17 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.18 strictly scoped to business.facebook.com");
   }
 
 
@@ -1494,11 +1494,11 @@ async function runTests() {
     const pilotB = makePilot(docB, state);
     pilotB.startPilot("running_whatsapp");
     const guided = await pollFor(() =>
-      pilotB.getSnapshot().logs.map((l) => l.text).join(" | ").includes("open the WhatsApp accounts page")
+      pilotB.getSnapshot().logs.map((l) => l.text).join(" | ").includes("WhatsApp accounts page khol rahe hain")
     );
-    assert.ok(guided, "WhatsApp mode on the wrong page must guide the user to WhatsApp accounts");
+    assert.ok(guided, "WhatsApp mode on Business Info page must auto-navigate to WhatsApp accounts (no stall)");
     pilotB.stopPilot();
-    console.log("✓ Test 26 PASS: standalone 💬 WhatsApp mode starts creation on the accounts page and guides from other pages");
+    console.log("✓ Test 26 PASS: standalone 💬 WhatsApp mode starts creation on the accounts page and auto-navigates from Business Info page");
   }
 
   // TEST 27: Pencil Edit button with NO aria-label (svg icon only) is still auto-tapped
@@ -2603,8 +2603,124 @@ async function runTests() {
     console.log("✓ Test 47 PASS: scan always opens switcher, scrolls menu, lists ALL account portfolios (link + data-id + scrolled-in)");
   }
 
+
+  // TEST 48: MASTER re-run jab Stage 1 pehle se verified-save hai —
+  //          dobara Edit kholkar refill NAHI hoga ("bahut time" + loop ki
+  //          wajah). Seedha WhatsApp step ke liye countdown-navigate +
+  //          autostart persist hoga, Edit kabhi tap nahi hoga.
+  {
+    let editClicked48 = false;
+    const makeRecPilot48 = (docX, stX, msgsX) =>
+      pilotMod.createAutopilotController({
+        document: docX,
+        sendBg: async (msg) => {
+          msgsX.push(msg);
+          if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: stX };
+          if (msg.type === "GET_ORIGINAL_PDF_BASE64") return fakePdfPayload;
+          return { ok: true };
+        },
+      });
+    const poll48 = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fn();
+    };
+    const { doc: doc48 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const editBtn48 = makeEl("button", {}, [makeEl("span", { text: "Edit" })]);
+        editBtn48.click = () => { editClicked48 = true; };
+        const wrap48 = makeEl("div", {}, [
+          makeEl("div", { text: "Business details" }),
+          makeEl("div", { text: "Legal business name A J TRADERS Address LUCKNOW Tax ID UDYAM-UP-50-0250812" }),
+          editBtn48,
+        ]);
+        body.children.push(wrap48); wrap48.parentElement = body;
+        body.innerText = "Business portfolio info Business details Legal business name A J TRADERS Address LUCKNOW Tax ID UDYAM-UP-50-0250812 Edit";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=123"
+    );
+    const st48 = makeRealUdyamState("https://ajtraders.in");
+    st48.workflow_progress = { stage1_business_info_saved: true };
+    st48.pilot_config = { ...st48.pilot_config, auto_navigate_stage2: false };
+    const msgs48 = [];
+    const pilot48 = makeRecPilot48(doc48, st48, msgs48);
+    pilot48.startPilot("running_full");
+    assert.ok(
+      await poll48(() => msgs48.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "Already-saved Stage 1 + MASTER must persist autostart and head to WhatsApp (step 2) without refill"
+    );
+    assert.equal(editClicked48, false, "Already-saved Stage 1 must NEVER reopen the editor / refill on MASTER re-run");
+    const logs48 = pilot48.getSnapshot().logs.map((l) => l.text).join(" | ");
+    assert.ok(logs48.includes("pehle se saved hai"), `Skip must be logged honestly (logs: ${logs48.slice(0, 200)})`);
+    pilot48.stopPilot();
+    console.log("✓ Test 48 PASS: MASTER re-run with Stage-1 already saved — no refill, straight countdown-navigate to WhatsApp");
+  }
+
+  // TEST 49: MASTER Stage-1 Save ke baad config auto_navigate_stage2=false
+  //          ho tab bhi aage badhta hai (gate hi loop ki wajah tha), aur
+  //          countdown ke beech dobara step chalane par "advancing" guard
+  //          Edit re-tap/refill rok deta hai.
+  {
+    let saveClicked49 = false;
+    const makeRecPilot49 = (docX, stX, msgsX) =>
+      pilotMod.createAutopilotController({
+        document: docX,
+        sendBg: async (msg) => {
+          msgsX.push(msg);
+          if (msg.type === "GET_PROFILE_STATE") return { ok: true, state: stX };
+          if (msg.type === "GET_ORIGINAL_PDF_BASE64") return fakePdfPayload;
+          return { ok: true };
+        },
+      });
+    const poll49 = async (fn, tries = 200) => {
+      for (let i = 0; i < tries; i++) {
+        if (fn()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return fn();
+    };
+    const { doc: doc49 } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog49 = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Street address" });
+        const l1 = makeEl("label", { for: "i1", text: "Legal business name" });
+        const i1 = makeEl("input", { id: "i1", value: "OLD WRONG NAME" });
+        const l2 = makeEl("label", { for: "i2", text: "Street address" });
+        const i2 = makeEl("input", { id: "i2", value: "" });
+        const sBtn49 = makeEl("div", { role: "button", text: "Save" });
+        sBtn49.click = () => { saveClicked49 = true; };
+        dialog49.children.push(l1, i1, l2, i2, sBtn49);
+        body.children.push(dialog49); dialog49.parentElement = body;
+        body.innerText = "Edit business details Legal business name Street address";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/business_info"
+    );
+    const st49 = makeRealUdyamState("https://ajtraders.in");
+    st49.pilot_config = { ...st49.pilot_config, auto_navigate_stage2: false, create_whatsapp_before_verify: true };
+    const msgs49 = [];
+    const pilot49 = makeRecPilot49(doc49, st49, msgs49);
+    pilot49.startPilot("running_full");
+    assert.ok(await poll49(() => saveClicked49), "MASTER must fill + Save Business Info (step 1)");
+    assert.ok(
+      await poll49(() => msgs49.some((m) => m.type === "SET_PENDING_AUTOSTART" && m.mode === "running_full")),
+      "MASTER must advance to WhatsApp after Save even when auto_navigate_stage2=false in config (step 2 handover)"
+    );
+    let advResult49 = null;
+    for (let k49 = 0; k49 < 25 && !advResult49; k49++) {
+      const r49 = await pilot49.executeSingleStepNow();
+      if (r49 && r49.skipped === "advancing") advResult49 = r49;
+      else await new Promise((r) => setTimeout(r, 120));
+    }
+    assert.ok(advResult49, "During countdown navigation, steps must be skipped as 'advancing' (no Edit re-tap / refill loop)");
+    pilot49.stopPilot();
+    console.log("✓ Test 49 PASS: MASTER advances after Stage-1 Save regardless of config gate; countdown re-entry blocked ('advancing')");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 47 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 49 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

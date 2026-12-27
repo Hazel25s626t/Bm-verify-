@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.17).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.18).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -47,6 +47,9 @@
     let modeBeforeManualPause = null;
     let contactBlankWebsiteNextAttempts = 0;
     let stage1EditAttempts = 0;
+    let stage1SaveFailures = 0;
+    let advancePending = false;
+    let advancePendingAt = 0;
     let whatsappCreationStarted = false;
     let waAddVerifyAttempts = 0;
     let whatsappFinishClicked = false;
@@ -72,6 +75,7 @@
         countdownTimer = null;
       }
       countdownSec = 0;
+      advancePending = false;
     }
 
     function getSnapshot() {
@@ -142,6 +146,8 @@
     function startCountdownThenNavigate(targetUrl, label, onCancelMode) {
       cancelCountdown();
       persistAutostartForNavigation();
+      advancePending = true;
+      advancePendingAt = Date.now();
       countdownSec = 3;
       addLog(`${label} in 3 seconds...`, "ok");
       countdownTimer = setInterval(() => {
@@ -184,6 +190,7 @@
       modeBeforeManualPause = null;
       contactBlankWebsiteNextAttempts = 0;
       stage1EditAttempts = 0;
+      stage1SaveFailures = 0;
       whatsappCreationStarted = false;
       whatsappFinishClicked = false;
       whatsappStageDone = false;
@@ -301,7 +308,7 @@
         try {
           await sendBg({ type: "MARK_WHATSAPP_CREATED" });
         } catch (_e) {}
-        if (mode === "running_full" && profile.pilot_config.auto_navigate_stage2 && !whatsappNavigatedToStage2) {
+        if (mode === "running_full" && !whatsappNavigatedToStage2) {
           whatsappNavigatedToStage2 = true;
           startCountdownThenNavigate(
             ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.STAGE2_SECURITY_CENTER_URL, (doc.location && doc.location.href) || ""),
@@ -620,6 +627,20 @@
           return { ok: true, skipped: "not_running" };
         }
 
+        // Countdown navigation chal raha hai (3s) — is beech koi step dobara
+        // mat chalao. Yahi re-entry Stage-1 Edit re-tap/refill loop banati
+        // thi ("MASTER ruk ja rha / bahut time"). 20s expiry safety ke liye:
+        // navigation fail ho jaye to pilot dobara check karega, hamesha ke
+        // liye atka nahi rahega.
+        if (advancePending) {
+          if (Date.now() - advancePendingAt < 20000) {
+            notify();
+            return { ok: true, skipped: "advancing" };
+          }
+          advancePending = false;
+          addLog("Stage advance: navigation der se hui lagti hai — Auto-Pilot dobara check kar raha hai...", "warn");
+        }
+
         // 2. Guard: Must have genuine non-demo Udyam profile loaded
         const profile = ENGINE.flattenProfileForAutofill(currentState);
         if (!profile.business_name && !profile.udyam_registration_number) {
@@ -675,6 +696,14 @@
           ctx.screen_id !== "whatsapp_accounts" &&
           ctx.screen_id !== "whatsapp_create_dialog"
         ) {
+          if (ctx.screen_id === "business_info_page" || ctx.screen_id === "security_center_home") {
+            startCountdownThenNavigate(
+              ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, (doc.location && doc.location.href) || ""),
+              "✓ WhatsApp account banane ke liye WhatsApp accounts page khol rahe hain..."
+            );
+            notify();
+            return { ok: true, action: "whatsapp_navigate", context: ctx };
+          }
           addLog("WhatsApp creation: open the WhatsApp accounts page (Settings → WhatsApp accounts, or tap '💬 Create WhatsApp Account' again) — Auto-Pilot starts there automatically.", "warn");
           notify();
           return { ok: false, reason: "whatsapp_wrong_page", context: ctx };
@@ -714,6 +743,23 @@
           let editorOpen = Boolean((modal && looksLikeBizEditModal) || editorInputCount >= 2);
           let fillScope = editScope || modal || undefined;
           if (editorOpen) stage1EditAttempts = 0;
+
+          // MASTER re-run par Stage 1 pehle se verified-save hai to dobara
+          // Edit kholkar refill karna hi "bahut time" aur loop ki wajah tha.
+          // Flag (MARK_STAGE1_SAVED) set hai + editor band hai → seedha
+          // WhatsApp step par countdown-navigate karo.
+          const stage1AlreadySaved = Boolean(
+            currentState && currentState.workflow_progress && currentState.workflow_progress.stage1_business_info_saved
+          );
+          if (!editorOpen && stage1AlreadySaved && mode === "running_full") {
+            addLog("✓ Stage 1 (Business Info) pehle se saved hai — dobara fill nahi karenge, seedha WhatsApp account step par badhte hain.", "ok");
+            startCountdownThenNavigate(
+              ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, (doc.location && doc.location.href) || ""),
+              "✓ Stage 1 already saved! Next: creating your WhatsApp Business account, then BM verification"
+            );
+            notify();
+            return { ok: true, action: "stage1_skipped_advance" };
+          }
 
           if (!editorOpen) {
             if (stage1EditAttempts >= 3) {
@@ -885,17 +931,33 @@
               if (!saveRes.clicked) break;
               addLog(`✓ Stage 1: 'Save' tap kiya (attempt ${sTry}) — verify kar rahe hain ki save hua...`, "info");
               await ENGINE.sleep(800);
-              for (let w = 0; w < 8 && !saveConfirmed; w++) {
+              for (let w = 0; w < 12 && !saveConfirmed; w++) {
                 if (!ENGINE.isBusinessDetailsEditorOpen(doc)) saveConfirmed = true;
-                else await ENGINE.sleep(500);
+                else await ENGINE.sleep(300);
               }
               if (!saveConfirmed && sTry === 2) {
                 try {
-                  const errEl =
+                  // Asli save-error = visible alert jisme text ho, YA khaali
+                  // required field par aria-invalid. Bhare hue field par sirf
+                  // aria-invalid flag aksar stale Meta state hota hai (verify
+                  // pass values pehle hi match kar chuka hai) — use error
+                  // mat mano, saved mankar aage badho.
+                  const alertEl =
                     fillScope && typeof fillScope.querySelector === "function"
-                      ? fillScope.querySelector('[role="alert"], [aria-invalid="true"]')
+                      ? fillScope.querySelector('[role="alert"]')
                       : null;
-                  saveHadError = Boolean(errEl && ENGINE.isElementVisible(errEl));
+                  if (
+                    alertEl &&
+                    ENGINE.isElementVisible(alertEl) &&
+                    ENGINE.normalizeText(alertEl.innerText || alertEl.textContent || "").length > 0
+                  ) {
+                    saveHadError = true;
+                  } else if (fillScope && typeof fillScope.querySelectorAll === "function") {
+                    const invalids = Array.from(fillScope.querySelectorAll('[aria-invalid="true"]')).filter((el) =>
+                      ENGINE.isElementVisible(el)
+                    );
+                    saveHadError = invalids.some((el) => !ENGINE.normalizeText(el.value || el.textContent || ""));
+                  }
                 } catch (_e) {}
                 if (!saveHadError) {
                   saveConfirmed = true;
@@ -906,27 +968,35 @@
             if (saveConfirmed) {
               addLog("✓ Stage 1: Save verified — Business Info saved!", "ok");
               await sendBg({ type: "MARK_STAGE1_SAVED" });
-              await ENGINE.sleep(900);
+              stage1SaveFailures = 0;
+              await ENGINE.sleep(400);
               if (mode === "running_stage1") {
                 mode = "completed_stage1";
                 addLog("✓ Stage 1 complete! Your Business Info is saved.", "ok");
               } else if (mode === "running_full") {
-                if (profile.pilot_config.auto_navigate_stage2 && profile.pilot_config.create_whatsapp_before_verify) {
+                // MASTER hamesha aage badhta hai — auto_navigate config gate
+                // par nirbhar nahi (wahi band hone par Stage-1 refill loop
+                // ban raha tha). Order: Business Info → WhatsApp → BM Verify.
+                if (profile.pilot_config.create_whatsapp_before_verify) {
                   startCountdownThenNavigate(
                     ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.WHATSAPP_ACCOUNTS_URL, (doc.location && doc.location.href) || ""),
                     "✓ Stage 1 saved! Next: creating your WhatsApp Business account, then BM verification"
                   );
-                } else if (profile.pilot_config.auto_navigate_stage2) {
+                } else {
                   startCountdownThenNavigate(
-                    ENGINE.STAGE2_SECURITY_CENTER_URL,
+                    ENGINE.buildMetaUrlPreservingBusinessId(ENGINE.STAGE2_SECURITY_CENTER_URL, (doc.location && doc.location.href) || ""),
                     "✓ Stage 1 saved! Opening Stage 2: Security Centre BM Verify"
                   );
-                } else {
-                  addLog("✓ Stage 1 saved! Click '2 · Open BM Verify' above to proceed to Security Centre.", "ok");
                 }
               }
             } else if (saveRes.clicked) {
-              addLog("⚠️ Stage 1 verify: Save ke baad editor me field error dikh raha hai — Meta me red-highlighted field sahi karke dobara 'Fill Business Information' dabayein (Auto-Pilot retry karega).", "warn");
+              stage1SaveFailures += 1;
+              if (stage1SaveFailures >= 2) {
+                mode = "paused";
+                addLog("⚠️ Stage 1 verify: Save ke baad editor me field error 2 baar dikha — loop rok diya hai taaki time waste na ho. Meta me red-highlighted field dekho/sahi karo, phir 'Fill Business Information' dabao — Auto-Pilot wahi se aage badhega.", "err");
+              } else {
+                addLog("⚠️ Stage 1 verify: Save ke baad editor me field error dikh raha hai — Meta me red-highlighted field sahi karke dobara 'Fill Business Information' dabayein (Auto-Pilot retry karega).", "warn");
+              }
             }
           } else {
             addLog("Stage 1 fields filled — review and click 'Save' in Meta, or click 'Run This Step Now'.", "ok");
