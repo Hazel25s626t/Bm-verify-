@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.21).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.22).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -64,6 +64,7 @@
     let advancePendingAt = 0;
     let whatsappCreationStarted = false;
     let waAddVerifyAttempts = 0;
+    let uploadCutPhaseDone = false;
     let whatsappFinishClicked = false;
     let whatsappStageDone = false;
     let whatsappNavigatedToStage2 = false;
@@ -204,6 +205,7 @@
       stage1EditAttempts = 0;
       stage1SaveFailures = 0;
       stage1FillCycles = 0;
+      uploadCutPhaseDone = false;
       whatsappCreationStarted = false;
       whatsappFinishClicked = false;
       whatsappStageDone = false;
@@ -688,6 +690,7 @@
         lastRunAt = now;
 
         if (ctx.screen_id !== "bm_verify_contact") contactBlankWebsiteNextAttempts = 0;
+        if (ctx.screen_id !== "bm_verify_upload_docs") uploadCutPhaseDone = false;
 
         const autoAdvance = singleShot ? true : profile.pilot_config.auto_advance_steps;
         const overwriteExisting = profile.pilot_config.overwrite_mismatched_values;
@@ -1351,14 +1354,22 @@
           // 0) Pehle se koi document add hai to uska cut/remove (×) button
           //    dabakar hatao (user instruction) — phir fresh select as usual.
           //    Kuch add nahi hai to zones untouched: normal attach path jaise pehle tha.
+          // Har baar cut (user instruction): pehle se uploaded kuch bhi ho —
+          // naam same ho ya na ho — dono zones ke × dabakar hatayenge, phir
+          // stored original fresh attach. Cut is modal-entry par EK baar hi
+          // hoga (uploadCutPhaseDone) warna cut+attach loop ban jata; preview
+          // tha par cut button na mila ho to agle tick retry hoga.
           let cutRes = { clicked: 0, zonesWithPreview: 0 };
-          try {
-            cutRes = ENGINE.removeExistingUploadPreviews(doc, modalScope, pdfPayload && pdfPayload.filename);
-          } catch (_err) {}
-          try {
-            const shotResPre = ENGINE.removeScreenshotPreviews(doc, modalScope);
-            if (shotResPre.clicked) cutRes.clicked += shotResPre.clicked;
-          } catch (_err) {}
+          if (!uploadCutPhaseDone) {
+            try {
+              cutRes = ENGINE.removeExistingUploadPreviews(doc, modalScope, pdfPayload && pdfPayload.filename);
+            } catch (_err) {}
+            try {
+              const shotResPre = ENGINE.removeScreenshotPreviews(doc, modalScope);
+              if (shotResPre.clicked) cutRes.clicked += shotResPre.clicked;
+            } catch (_err) {}
+            if (cutRes.clicked > 0 || !cutRes.zonesWithPreview) uploadCutPhaseDone = true;
+          }
           if (cutRes.clicked) {
             addLog(`✓ Stage 2: Pehle se added ${cutRes.clicked} document preview(s) cut/remove kar diye — ab fresh original PDF select hoga.`, "ok");
             await ENGINE.sleep(800);
@@ -1424,7 +1435,7 @@
             if (!zoneRoot || !expectedPdfName) return false;
             const zt = ENGINE.normalizeText(zoneRoot.innerText || zoneRoot.textContent || "").toLowerCase();
             if (zt.includes(expectedPdfName.toLowerCase())) return true;
-            const stem = expectedPdfName.replace(/\.pdf$/i, "").toLowerCase();
+            const stem = expectedPdfName.replace(/\.pdf$/i, "").toLowerCase().replace(/\s*\(\d+\)\s*$/g, "").trim();
             if (stem.length >= 12 && zt.includes(stem)) return true;
             const zInputs =
               typeof zoneRoot.querySelectorAll === "function" ? Array.from(zoneRoot.querySelectorAll('input[type="file"]')) : [];

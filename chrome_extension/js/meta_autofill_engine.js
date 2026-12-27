@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.21).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.22).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -2133,30 +2133,11 @@
       const nameMatch = zoneTxt.match(filenameRe);
       const onlyOneMsg = /only upload 1 document|already uploaded/i.test(zoneTxt);
       if (!hasFile && !nameMatch && !onlyOneMsg) continue; // nothing added here — normal attach path
-      // Sahi (expected) PDF pehle se is zone me hai to cut NAHI karenge:
-      // dono zones me same document hi chahiye, aur sahi file ko baar-baar
-      // cut+reattach karne se dusra zone kabhi attach nahi hota (loop).
-      // Sirf galat naam ki file / .jpg screenshot cut hogi, phir fresh
-      // select as usual — bilkul user ki instruction ke mutabik.
-      const detectedNames = [];
-      inputs.forEach((i) => {
-        if (i.files && i.files.length && i.files[0].name) detectedNames.push(i.files[0].name);
-      });
-      const allMatches = zoneTxt.match(/[A-Za-z0-9][A-Za-z0-9._\-() ]{0,90}\.(pdf|jpe?g|png)\b/gi) || [];
-      allMatches.forEach((m) => {
-        const mm = String(m || "").trim();
-        if (mm) detectedNames.push(mm);
-      });
-      const normName = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
-      const expNorm = normName(expectedFilename);
-      const allMatchExpected =
-        Boolean(expNorm) &&
-        detectedNames.length > 0 &&
-        detectedNames.every((n) => {
-          const nn = normName(n);
-          return nn === expNorm || nn.endsWith(expNorm) || expNorm.endsWith(nn);
-        });
-      if (allMatchExpected) continue;
+      // User instruction (final): BM verification upload me pehle se kuch bhi
+      // laga ho — naam same ho ya alag — HAR BAAR cut karke extension ka
+      // stored original PDF fresh attach hoga. Har zone ka × alag dabega
+      // (pehle zone ka cross dusre zone ko nahi kaat-ta). Pilot is cut ko
+      // modal ki ek entry par hi karta hai taaki cut+attach loop na bane.
       zonesWithPreview += 1;
 
       const needle = nameMatch ? nameMatch[0].toLowerCase() : "";

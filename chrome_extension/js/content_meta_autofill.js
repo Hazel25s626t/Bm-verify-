@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.21).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.22).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -35,6 +35,17 @@
   let currentState = null;
   let activePortfolio = null; // Dashboard Scan & Select se chuna hua target portfolio {name,id}
   let panelExpanded = true;
+  // Mini panel hide state: 🙈 Hide dabane par sirf chhota ⚡ dot dikhta hai;
+  // wahi dot dabane par mini panel wapas. Choice pages par yaad rehti hai.
+  let miniHidden = false;
+  try { miniHidden = localStorage.getItem("bm_verify_mini_hidden_v1") === "1"; } catch (_e) {}
+  const setMiniHidden = (v) => {
+    miniHidden = Boolean(v);
+    try {
+      if (miniHidden) localStorage.setItem("bm_verify_mini_hidden_v1", "1");
+      else localStorage.removeItem("bm_verify_mini_hidden_v1");
+    } catch (_e) {}
+  };
   let activeDrawer = ""; // "" | "edit" | "copy" | "tools"
   let manualStatusMsg = "";
 
@@ -309,6 +320,32 @@
       render();
     };
 
+    if (!panelExpanded && miniHidden) {
+      shadow.innerHTML = `
+        <style>
+          .mini-dot {
+            width: 52px; height: 52px; border-radius: 50%;
+            border: 2px solid rgba(129,140,248,0.9); background: #0b1120; color: #fff;
+            font-size: 22px; line-height: 1; cursor: pointer;
+            box-shadow: 0 8px 24px rgba(15,23,42,0.45);
+            display: flex; align-items: center; justify-content: center; touch-action: none;
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          }
+          .mini-dot:active { background: #1e1b4b; }
+        </style>
+        <button class="mini-dot" id="hud-mini-dot" type="button" title="BM Verify Pilot wapas dikhao — tap = mini panel, drag = jagah badlo">⚡</button>
+      `;
+      const dotEl = shadow.getElementById("hud-mini-dot");
+      if (dotEl) {
+        dotEl.addEventListener("click", () => {
+          setMiniHidden(false);
+          render();
+        });
+        try { makePanelDraggable(shadow.host, dotEl); } catch (_e) {}
+      }
+      return;
+    }
+
     if (!panelExpanded) {
       shadow.innerHTML = `
         <style>
@@ -348,6 +385,7 @@
             <button class="mini-chip hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬 WhatsApp</button>
             <button class="mini-chip hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️ BM Verify</button>
             <button class="mini-chip hud-show-tab" type="button" title="Show Active Tab — extension wala tab saamne lao">📺 Tab</button>
+            <button class="mini-chip" id="hud-mini-hide" type="button" title="Mini panel chhupao — chhota ⚡ button dabakar wapas aayega">🙈 Hide</button>
             <button class="mini-chip mini-stop" id="hud-mini-stop" type="button" title="Stop All Process">🛑 Stop</button>
           </div>
         </div>
@@ -375,6 +413,14 @@
         miniPf.addEventListener("click", (ev) => {
           ev.stopPropagation();
           scanPortfoliosNow();
+        });
+      }
+      const miniHide = shadow.getElementById("hud-mini-hide");
+      if (miniHide) {
+        miniHide.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setMiniHidden(true);
+          render();
         });
       }
       const miniStop = shadow.getElementById("hud-mini-stop");
@@ -1145,6 +1191,7 @@
         return true;
       }
       if (msg.type === "SHOW_PANEL_EXPANDED") {
+        setMiniHidden(false);
         panelExpanded = true;
         refreshState().then(() => {
           render();

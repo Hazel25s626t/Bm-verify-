@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.21");
+    assert.equal(manifest.version, "3.2.22");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.21 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.22 strictly scoped to business.facebook.com");
   }
 
 
@@ -2324,9 +2324,9 @@ async function runTests() {
     console.log("✓ Test 41 PASS: React-reverted value caught by verify pass 1, re-filled on pass 2, Save verified (editor closed)");
   }
 
-  // TEST 42: Sahi (expected) PDF pehle se Zone-1 me hai to CUT NAHI hoga —
-  //          sirf khaali Zone-2 me attach hoga, phir Next. (Loop rokne ke liye;
-  //          galat file cut hone ka coverage Test 39 me hai.)
+  // TEST 42: Sahi naam ki PDF pehle se Zone-1 me hai — tab bhi CUT hogi aur
+  //          stored original fresh attach hogi (user instruction: naam same
+  //          ho ya na ho, har baar kaato + apna PDF daalo).
   {
     let cutClicked42 = false, nextClicked42 = false;
     let attachedName2 = "";
@@ -2362,11 +2362,11 @@ async function runTests() {
     );
     const pilot = makePilot(doc, state);
     const r42 = await pilot.executeSingleStepNow();
-    assert.equal(cutClicked42, false, "Correct expected PDF already in Zone 1 must NOT be cut");
+    assert.equal(cutClicked42, true, "Pre-added PDF in Zone 1 must be CUT even when the name matches (user instruction)");
     assert.equal(attachedName2, "Print _ Udyam Registration Certificate (23).pdf", "Empty Zone 2 must receive the same original PDF");
     assert.equal(nextClicked42, true, "Next must be clicked once both zones show the PDF");
     assert.equal(r42.attached_all_zones, true);
-    console.log("✓ Test 42 PASS: correct PDF kept in Zone 1 (no cut), empty Zone 2 attached, Next clicked");
+    console.log("✓ Test 42 PASS: pre-added PDF cut even with matching name, fresh original attached, Next clicked");
   }
 
   // TEST 43: Meta file accept karke input.files saaf kar deta hai (React) —
@@ -2954,8 +2954,62 @@ async function runTests() {
     console.log("✓ Test 55 PASS: fill-cycle cap — no infinite Stage-1 refill loop; honest pause after 3 cycles");
   }
 
+
+  // TEST 56: Dono zones me pehle se GALAT (copy-suffix wali) file lagi hai —
+  //          har zone ka apna × ALAG se dabana hai (pehla cross dusre ko nahi
+  //          kaat-ta), phir stored original MSME PDF DONO sections me upload:
+  //          1) MSME Udyam registration, 2) Business registration/licence.
+  {
+    let cut1_56 = false, cut2_56 = false, nextClicked56 = false;
+    let attachedName1_56 = "", attachedName2_56 = "";
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const title56 = makeEl("div", { text: "Upload documents" });
+        const heading1 = makeEl("div", { text: "Verify legal business name" });
+        const combo1 = makeEl("div", { role: "combobox", text: "UDYAM registration certificate (MSME) Recommended" });
+        const fileNameEl1 = makeEl("div", { text: "Print _ Udyam Registration Certificate (1) (1) (2).pdf" });
+        const cutBtn1 = makeEl("button", { text: "×" });
+        cutBtn1.click = () => { cut1_56 = true; fileNameEl1.innerText = ""; fileNameEl1.textContent = ""; };
+        const preview1 = makeEl("div", {}, [fileNameEl1, cutBtn1]);
+        const inp1 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp1.dispatchEvent = (ev) => { if (ev.type === "change" && inp1.files && inp1.files[0]) attachedName1_56 = inp1.files[0].name; };
+        const zone1 = makeEl("div", {}, [heading1, combo1, preview1, inp1]);
+
+        const heading2 = makeEl("div", { text: "Verify phone number" });
+        const combo2 = makeEl("div", { role: "combobox", text: "Select a document type" });
+        const optBizReg2 = makeEl("div", { role: "option", text: "Business registration or licence document" });
+        optBizReg2.click = () => { combo2.innerText = optBizReg2.innerText; combo2.textContent = optBizReg2.innerText; };
+        const list2 = makeEl("div", { role: "listbox" }, [optBizReg2]);
+        const fileNameEl2 = makeEl("div", { text: "Print _ Udyam Registration Certificate (1) (1) (2).pdf" });
+        const cutBtn2 = makeEl("button", { text: "×" });
+        cutBtn2.click = () => { cut2_56 = true; fileNameEl2.innerText = ""; fileNameEl2.textContent = ""; };
+        const preview2 = makeEl("div", {}, [fileNameEl2, cutBtn2]);
+        const inp2 = makeEl("input", { type: "file", accept: ".pdf,.jpg,.png" });
+        inp2.dispatchEvent = (ev) => { if (ev.type === "change" && inp2.files && inp2.files[0]) attachedName2_56 = inp2.files[0].name; };
+        const zone2 = makeEl("div", {}, [heading2, combo2, list2, preview2, inp2]);
+
+        const nextBtn = makeEl("div", { role: "button", text: "Next" });
+        nextBtn.click = () => { nextClicked56 = true; };
+        const dlg = makeEl("div", { role: "dialog" }, [title56, zone1, zone2, nextBtn]);
+        body.children.push(dlg); dlg.parentElement = body;
+        body.innerText = "Upload documents Verify legal business name UDYAM registration certificate (MSME) Print _ Udyam Registration Certificate (1) (1) (2).pdf Verify phone number Select a document type Print _ Udyam Registration Certificate (1) (1) (2).pdf Back Next";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center"
+    );
+    const pilot56 = makePilot(doc, state);
+    const r56 = await pilot56.executeSingleStepNow();
+    assert.equal(cut1_56, true, "Zone 1 ka apna × dabna chahiye (galat pre-added file)");
+    assert.equal(cut2_56, true, "Zone 2 ka apna × ALAG se dabna chahiye (pehle cross se dusra nahi katta)");
+    assert.equal(attachedName1_56, "Print _ Udyam Registration Certificate (23).pdf", "Zone 1 (MSME) me stored original PDF upload hona chahiye");
+    assert.equal(attachedName2_56, "Print _ Udyam Registration Certificate (23).pdf", "Zone 2 (Business registration/licence) me bhi wahi original PDF upload hona chahiye");
+    assert.equal(nextClicked56, true, "Dono zones ready hon tabhi Next dabna chahiye");
+    assert.equal(r56.attached_all_zones, true);
+    console.log("✓ Test 56 PASS: dono zone ke × alag-alag cut, original MSME dono sections mein upload (1=MSME, 2=Business registration/licence), Next");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 55 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 56 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
