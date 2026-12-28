@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "BM Verify Auto-Pilot & Udyam Extractor",
   "short_name": "BM Verify Pilot",
-  "version": "3.2.27",
+  "version": "3.2.28",
   "description": "Pro-level 100% local Udyam/MSME PDF extractor and 2-stage Meta Business Suite Auto-Pilot (Stage 1: Business Info -> Stage 2: Security Centre BM Verify) for business.facebook.com. Pauses for manual OTP/CAPTCHA and requires user approval before final Submit.",
   "permissions": [
     "storage",
@@ -13,7 +13,10 @@
     "unlimitedStorage"
   ],
   "host_permissions": [
-    "https://business.facebook.com/*"
+    "https://business.facebook.com/*",
+    "https://adsmanager.facebook.com/*",
+    "https://www.facebook.com/*",
+    "https://graph.facebook.com/*"
   ],
   "action": {
     "default_title": "BM Verify Auto-Pilot \u2014 Launch / Status",

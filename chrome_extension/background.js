@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.27).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.28).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -72,7 +72,7 @@ async function ensureContentScriptInjected(tabId) {
   }
 }
 
-/** Wide portfolio scan (v3.2.27): EK hi temporary (background) tab me diye
+/** Wide portfolio scan (v3.2.28): EK hi temporary (background) tab me diye
  *  gaye pages ek-ek karke kholkar har page par SCAN_PORTFOLIOS chalao aur
  *  results merge karke lautao. Pehle har page ke liye alag tab khulta tha
  *  (user ko tab-jhalak dikhti thi) — ab ek hi background tab navigate hota
@@ -199,6 +199,137 @@ function applyActivePortfolio(urlStr, active) {
   }
 }
 
+/* ===== BM Graph scan (v3.2.28) =====
+ * Dusre working extension (FB Ads Manager Suite) se liya gaya asli tareeka:
+ * page HTML me embedded EAA* token -> Graph API /me/businesses -> saare BMs
+ * (id + name + verification_status) ek hi authenticated call me. Switcher
+ * tap nahi, temp tab nahi. Token 10-min memory cache me rehta hai, kabhi
+ * chrome.storage me save NAHI hota. Token patterns engine ke mirror hain. */
+const BM_GRAPH_API_VERSION = "v20.0";
+const BM_TOKEN_TTL_MS = 10 * 60 * 1000;
+let bmTokenCache = { token: "", fetchedAt: 0 };
+
+function parseBmAccessTokenFromHtml(html) {
+  const s = String(html || "");
+  if (!s) return "";
+  const patterns = [
+    /"access_token"\s*:\s*"(EAA[A-Za-z0-9]{40,})"/,
+    /window\.__accessToken\s*=\s*"(EAA[A-Za-z0-9]{40,})"/,
+    /"accessToken"\s*:\s*"(EAA[A-Za-z0-9]{40,})"/,
+    /EAAB[A-Za-z0-9]{60,}/,
+    /EAAG[A-Za-z0-9]{60,}/,
+    /EAAD[A-Za-z0-9]{60,}/,
+    /EAAI[A-Za-z0-9]{60,}/,
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    const tok = m ? m[1] || m[0] : "";
+    if (tok && tok.startsWith("EAA") && tok.length >= 60) return tok;
+  }
+  return "";
+}
+
+async function fetchBmAccessToken(hintToken, forceRefresh) {
+  if (!forceRefresh && bmTokenCache.token && Date.now() - bmTokenCache.fetchedAt < BM_TOKEN_TTL_MS) {
+    return bmTokenCache.token;
+  }
+  const hint = String(hintToken || "").trim();
+  if (hint && hint.startsWith("EAA") && hint.length >= 60) {
+    bmTokenCache = { token: hint, fetchedAt: Date.now() };
+    return hint;
+  }
+  const seedUrls = [
+    "https://adsmanager.facebook.com/adsmanager/manage/campaigns",
+    "https://business.facebook.com/adsmanager/manage/campaigns",
+    "https://business.facebook.com/billing_hub/accounts",
+    "https://business.facebook.com/content_management",
+    "https://www.facebook.com/adsmanager/manage/campaigns",
+  ];
+  for (const u of seedUrls) {
+    try {
+      const resp = await fetch(u, {
+        method: "GET",
+        credentials: "include",
+        headers: { Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+      });
+      if (!resp.ok) continue;
+      const tok = parseBmAccessTokenFromHtml(await resp.text());
+      if (tok) {
+        bmTokenCache = { token: tok, fetchedAt: Date.now() };
+        return tok;
+      }
+    } catch (_e) {}
+  }
+  return "";
+}
+
+async function graphBmFetchJson(url, token) {
+  const sep = url.includes("?") ? "&" : "?";
+  const full = url.includes("access_token=") ? url : url + sep + "access_token=" + encodeURIComponent(token);
+  const resp = await fetch(full, { method: "GET" });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || (data && data.error)) {
+    const err = new Error((data && data.error && data.error.message) || ("HTTP " + resp.status));
+    err.code = (data && data.error && data.error.code) || resp.status;
+    throw err;
+  }
+  return data;
+}
+
+async function graphBmFetchAllPages(url, token, maxPages) {
+  const all = [];
+  let next = url;
+  let pages = 0;
+  const cap = typeof maxPages === "number" && maxPages > 0 ? maxPages : 4;
+  while (next && pages < cap) {
+    pages += 1;
+    const data = await graphBmFetchJson(next, token);
+    if (Array.isArray(data && data.data)) all.push(...data.data);
+    next = (data && data.paging && data.paging.next) || "";
+  }
+  return all;
+}
+
+function normalizeGraphBusinessesBg(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    const id = String((raw && raw.id) || "").replace(/\D/g, "");
+    if (!id || id.length < 5 || id.length > 25 || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      name: String((raw && raw.name) || "").trim().slice(0, 120),
+      id,
+      source: "graph",
+      verification_status: String((raw && raw.verification_status) || "").trim().slice(0, 30),
+    });
+  }
+  return out;
+}
+
+async function scanBusinessesViaGraph(hintToken) {
+  const token = await fetchBmAccessToken(hintToken, false);
+  if (!token) return [];
+  const url =
+    "https://graph.facebook.com/" + BM_GRAPH_API_VERSION +
+    "/me/businesses?fields=" + encodeURIComponent("id,name,verification_status") +
+    "&limit=100";
+  try {
+    return normalizeGraphBusinessesBg(await graphBmFetchAllPages(url, token, 4));
+  } catch (e) {
+    // OAuth 190 = token expired/invalid -> ek baar fresh token lekar retry.
+    if (e && e.code === 190) {
+      try {
+        const fresh = await fetchBmAccessToken("", true);
+        if (fresh && fresh !== token) {
+          return normalizeGraphBusinessesBg(await graphBmFetchAllPages(url, fresh, 4));
+        }
+      } catch (_e) {}
+    }
+    return [];
+  }
+}
+
 function sanitizePortfolios(list) {
   const out = [];
   const seen = new Set();
@@ -210,6 +341,7 @@ function sanitizePortfolios(list) {
       name: String((raw && raw.name) || "").trim().slice(0, 120),
       id,
       source: String((raw && raw.source) || "manual").slice(0, 20),
+      verification_status: String((raw && raw.verification_status) || "").trim().slice(0, 30),
     });
   }
   return out;
@@ -491,13 +623,34 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let allHints = [...(resp.nameHints || [])];
         let wideUsed = false;
         let dangerPopupSeen = Boolean(resp.dangerPopup);
-        // Tagda wide scan (v3.2.27): current tab se 3 se kam mile, ya 2 se
+        // Tagda wide scan (v3.2.28): current tab se 3 se kam mile, ya 2 se
         // kam naam wale mile, to temp tabs me 3 pages (Business Info / Home /
         // WhatsApp accounts) par switcher + harvest dobara chalao aur sab
         // merge karo — account ke SAARE portfolios pakadne ke liye. User ka
         // asal tab disturb nahi hota; har page par timeout hai.
         const namedCountNow = () => allCandidates.filter((c) => c && c.name).length;
-        if (allCandidates.length < 3 || namedCountNow() < 2) {
+        // v3.2.28 Graph scan (pehle chalta hai): /me/businesses se saare BMs
+        // ek call me — mile to temp-tab wide scan ki zaroorat hi nahi.
+        let graphUsed = false;
+        try {
+          const graphCands = await scanBusinessesViaGraph(resp.bmToken || "");
+          if (graphCands.length) {
+            graphUsed = true;
+            const byId = new Map(allCandidates.map((c) => [String((c && c.id) || ""), c]));
+            for (const gc of graphCands) {
+              const prev = byId.get(String(gc.id));
+              if (!prev) {
+                allCandidates.push(gc);
+                byId.set(String(gc.id), gc);
+              } else {
+                if (!prev.name && gc.name) prev.name = gc.name;
+                if (gc.verification_status) prev.verification_status = gc.verification_status;
+                if (!prev.source || prev.source === "manual") prev.source = "graph";
+              }
+            }
+          }
+        } catch (_e) {}
+        if (!graphUsed && (allCandidates.length < 3 || namedCountNow() < 2)) {
           const seedUrls = [
             withBusinessId("https://business.facebook.com/latest/settings/business_info", tab.url),
             withBusinessId("https://business.facebook.com/latest/", tab.url),
@@ -539,7 +692,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             allHints.map((n) => String(n || "").trim()).filter((n) => n && !candNameSet.has(n.toLowerCase()))
           ),
         ].slice(0, 20);
-        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: allCandidates.length, nameHints, wideScan: wideUsed, dangerPopup: dangerPopupSeen });
+        sendResponse({ ok: true, portfolios: merged, active, current: resp.current || null, scanned: allCandidates.length, nameHints, wideScan: wideUsed, graphScan: graphUsed, dangerPopup: dangerPopupSeen });
       });
     });
     return true;

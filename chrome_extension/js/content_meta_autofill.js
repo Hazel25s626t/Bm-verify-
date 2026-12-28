@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.27).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.28).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -283,7 +283,7 @@
         }
         const total = (setRes && setRes.portfolios) || [...found, ...existing];
         const hintsNow = (res && res.nameHints) || [];
-        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}).${hintsNow.length ? ` Switcher me ${hintsNow.length} aur naam mile jinka BM ID nahi mila (${hintsNow.slice(0, 3).join(", ")}) — Dashboard → 🏢 Portfolios me hints se unke ID add karo.` : ""} Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.${res.dangerPopup ? " ⚠️ Scan ke dauran Meta ka remove-dialog aa gaya tha — use band kar diya gaya, kuch bhi remove/delete NAHI hua." : ""}`;
+        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}).${hintsNow.length ? ` Switcher me ${hintsNow.length} aur naam mile jinka BM ID nahi mila (${hintsNow.slice(0, 3).join(", ")}) — Dashboard → 🏢 Portfolios me hints se unke ID add karo.` : ""} Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.${res.graphScan ? " 📡 Graph API se bhi saare BMs mile." : ""}${res.dangerPopup ? " ⚠️ Scan ke dauran Meta ka remove-dialog aa gaya tha — use band kar diya gaya, kuch bhi remove/delete NAHI hua." : ""}`;
       } catch (e) {
         manualStatusMsg = `Scan fail: ${String((e && e.message) || e)} — Meta tab reload karke dobara try karein.`;
       }
@@ -1201,7 +1201,7 @@
         (async () => {
           try {
             const res = await ENGINE.scanBusinessPortfolios(document);
-            sendResponse({ ok: true, current: res.current, candidates: res.candidates, nameHints: res.nameHints || [] });
+            sendResponse({ ok: true, current: res.current, candidates: res.candidates, nameHints: res.nameHints || [], bmToken: res.bmToken || "", dangerPopup: Boolean(res.dangerPopup) });
           } catch (e) {
             sendResponse({ ok: false, error: String((e && e.message) || e) });
           }

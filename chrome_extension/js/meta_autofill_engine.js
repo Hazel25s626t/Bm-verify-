@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.27).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.28).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -658,8 +658,89 @@
     }
   }
 
+  // ---- BM access-token + Graph businesses (v3.2.28) ----
+  // Dusre working extension (FB Ads Manager Suite) se liya gaya asli tareeka:
+  // Business Suite / Ads Manager pages ke HTML me embedded EAA* access token
+  // regex se milta hai; usi token se Graph API GET /me/businesses saare BMs
+  // (id + name + verification_status) deta hai — switcher tap kiye BINA, temp
+  // tab kiye BINA. Token SIRF scan ke dauran memory me rehta hai; kabhi
+  // store/save nahi hota. Template/boilerplate token patterns hi match hote
+  // hain (EAA prefix + >=60 chars), varna "" laut ta hai.
+  function parseBmAccessTokenFromHtml(html) {
+    const s = String(html || "");
+    if (!s) return "";
+    const patterns = [
+      /"access_token"\s*:\s*"(EAA[A-Za-z0-9]{40,})"/,
+      /window\.__accessToken\s*=\s*"(EAA[A-Za-z0-9]{40,})"/,
+      /"accessToken"\s*:\s*"(EAA[A-Za-z0-9]{40,})"/,
+      /EAAB[A-Za-z0-9]{60,}/,
+      /EAAG[A-Za-z0-9]{60,}/,
+      /EAAD[A-Za-z0-9]{60,}/,
+      /EAAI[A-Za-z0-9]{60,}/,
+    ];
+    for (const re of patterns) {
+      const m = s.match(re);
+      const tok = m ? m[1] || m[0] : "";
+      if (tok && tok.startsWith("EAA") && tok.length >= 60) return tok;
+    }
+    return "";
+  }
+
+  function extractBmAccessTokenFromDoc(doc) {
+    try {
+      let budget = 2500000;
+      const parts = [];
+      try {
+        const scripts = Array.from(doc.body.querySelectorAll("script")).slice(0, 120);
+        for (const sc of scripts) {
+          const txt = String(sc.textContent || "");
+          if (!txt) continue;
+          parts.push(txt.slice(0, Math.max(0, budget)));
+          budget -= txt.length;
+          if (budget <= 0) break;
+        }
+      } catch (_e) {}
+      const tok1 = parseBmAccessTokenFromHtml(parts.join("\n"));
+      if (tok1) return tok1;
+      try {
+        const de = doc.documentElement;
+        if (de && typeof de.innerHTML === "string" && de.innerHTML) {
+          const tok2 = parseBmAccessTokenFromHtml(de.innerHTML.slice(0, 2500000));
+          if (tok2) return tok2;
+        }
+      } catch (_e) {}
+      try {
+        if (doc.body && typeof doc.body.innerHTML === "string" && doc.body.innerHTML) {
+          const tok3 = parseBmAccessTokenFromHtml(doc.body.innerHTML.slice(0, 2500000));
+          if (tok3) return tok3;
+        }
+      } catch (_e) {}
+      return "";
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  // Graph /me/businesses response -> scan candidates (id validated, dedupe).
+  function normalizeGraphBusinesses(list) {
+    const out = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(list) ? list : []) {
+      const id = String((raw && raw.id) || "").replace(/\D/g, "");
+      if (!id || id.length < 5 || id.length > 25 || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        name: normalizeText((raw && raw.name) || "").slice(0, 120),
+        id,
+        source: "graph",
+        verification_status: String((raw && raw.verification_status) || "").trim().slice(0, 30),
+      });
+    }
+    return out;
+  }
+
   async function scanBusinessPortfolios(doc) {
-    const result = { current: null, candidates: [], nameHints: [], dangerPopup: false };
+    const result = { current: null, candidates: [], nameHints: [], dangerPopup: false, bmToken: "" };
     if (!doc || !doc.body || typeof doc.body.querySelectorAll !== "function") return result;
     const idFromText = (u) => {
       const m = String(u || "").match(/[?&]business_id=(\d{5,25})/);
@@ -850,7 +931,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #4 (v3.2.27): cookies + web storage se business IDs —
+    // Tagda harvest #4 (v3.2.28): cookies + web storage se business IDs —
     // switcher tap kiye BINA. document.cookie me readable business cookies,
     // local/session storage ke values me business_id patterns (JSON ho ya
     // URL-style); naam aas-paas ke "name" field se pair hota hai. Sirf ID
@@ -931,7 +1012,7 @@
         } catch (_e) {}
       }
     };
-    // Tagda harvest #5 (v3.2.27): React FIBER memoizedProps deep walk.
+    // Tagda harvest #5 (v3.2.28): React FIBER memoizedProps deep walk.
     // Live screenshot (Satyam/Dinesh/Hazel switcher): menu items par sirf
     // naam + "0 business assets" dikhta hai — IDs DOM text/attrs me nahi
     // hote, lekin item components ke fiber props me business object
@@ -1020,7 +1101,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #6 (v3.2.27): menu items ke descendants ke saare
+    // Tagda harvest #6 (v3.2.28): menu items ke descendants ke saare
     // attributes me business-ish data-* values (data-business-id wale
     // variants jo pehle attr harvest ke exact selectors se chook jate the),
     // naam row text se pair hota hai.
@@ -1057,7 +1138,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #7 (v3.2.27): page ke network resource URLs me
+    // Tagda harvest #7 (v3.2.28): page ke network resource URLs me
     // business_id= params (switcher/API calls) — jo ID page ne khud manga
     // hai wo sahi BM ka hi hoga; naam baad me page khulne par pair hoga.
     const collectPerformanceHarvest = () => {
@@ -1129,6 +1210,7 @@
     collectReactFiberHarvest();
     collectMenuAttrHarvest();
     collectPerformanceHarvest();
+    try { result.bmToken = extractBmAccessTokenFromDoc(doc); } catch (_e) {}
 
     // Portfolio switcher kholkar SAARE portfolios harvest karo. Live mobile
     // par menu der se render hota hai aur pehla tap kabhi miss hota hai —
@@ -1226,7 +1308,7 @@
           if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
           // Retry taps TABHI jab koi overlay (menu ya dialog-sheet) khula na
           // ho — khule sheet ke neeche coordinate tap galat item (jaise
-          // Leave/Remove) par ja sakta hai (live incident v3.2.27).
+          // Leave/Remove) par ja sakta hai (live incident v3.2.28).
           const overlayOpen = menuPresent || dialogPresent;
           if (poll === 3 && !overlayOpen && byId.size <= 1) await tapTrigger("click");
           if (poll === 7 && !overlayOpen && byId.size <= 1) await tapTrigger("pointer");
@@ -1260,7 +1342,7 @@
   }
 
   /**
-   * NAYA Business Portfolio banao PDF details se (v3.2.27): portfolio
+   * NAYA Business Portfolio banao PDF details se (v3.2.28): portfolio
    * switcher kholkar "Create a business portfolio" tap karo, wizard me
    * Portfolio name = PDF legal name, First/Last name = proprietor (PDF),
    * Business email = PDF official email bharo, phir Create dabao.
@@ -1762,7 +1844,7 @@
     }
 
     // 8. Website (screenshot 01-34-51: "Website" — ONLY genuine HTTPS website!)
-    //    v3.2.27 (user rule): PDF me website blank ho to business name se
+    //    v3.2.28 (user rule): PDF me website blank ho to business name se
     //    carrd website banao — slug (lowercase, non-alphanumerics hata kar)
     //    + .carrd.co, e.g. "Vivek Parmacy" -> https://vivekparmacy.carrd.co
     if (/\bwebsite\b|\bweb\s*site\b/.test(textToMatch)) {
@@ -2415,7 +2497,7 @@
     //    slow devices the first click can toggle an already-open menu closed.
     let lastRes = { selected: false, reason: `Dropdown trigger not found for ${String(triggerPattern)}` };
     if (chosenTrig) {
-      // v3.2.27 FIX (live bug): pehle dusri attempt me trigger dobara click
+      // v3.2.28 FIX (live bug): pehle dusri attempt me trigger dobara click
       // ho jata tha aur khula menu BAND ho jata tha — phir India (virtualized
       // list me, scroll kiye bina render hi nahi hota) kabhi mil hi nahi pata
       // tha. Ab: menu pehle se khula hai to click hi nahi karte; ek baar
@@ -3511,6 +3593,9 @@
     detectMetaPageContext,
     detectActivePortfolioName,
     scanBusinessPortfolios,
+    parseBmAccessTokenFromHtml,
+    extractBmAccessTokenFromDoc,
+    normalizeGraphBusinesses,
     createBusinessPortfolioFromPdf,
     findBusinessDetailsEditButton,
     tapElementRobust,

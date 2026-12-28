@@ -17,6 +17,29 @@ EXT_DIR = REPO_ROOT / "chrome_extension"
 ZIP_PATH = REPO_ROOT / "downloads" / "bm-verify-chrome-extension.zip"
 
 
+def test_v3228_graph_businesses_scan():
+    """v3.2.28: portfolio scan via Graph API — technique taken from the
+    working 'FB Ads Manager Suite' extension the user supplied: an EAA*
+    access token embedded in Ads Manager/Business Suite page HTML is parsed
+    (access_token / __accessToken / accessToken / bare EAAB-family) and used
+    for GET graph.facebook.com/v20.0/me/businesses, returning every BM the
+    user belongs to (id + name + verification_status) with no switcher tap
+    and no temp tab. Token/file scope guards: token is memory-only (never
+    written to storage), CSP stays exact, no cookies permission is added."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    man = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
+    assert "parseBmAccessTokenFromHtml" in eng
+    assert "extractBmAccessTokenFromDoc" in eng
+    assert "normalizeGraphBusinesses" in eng
+    assert "scanBusinessesViaGraph" in bg
+    assert "me/businesses" in bg
+    assert "graph.facebook.com" in bg
+    assert "adsmanager.facebook.com/adsmanager/manage/campaigns" in bg
+    assert "https://graph.facebook.com/*" in man["host_permissions"]
+    assert "cookies" not in man["permissions"]
+
+
 def test_v3227_fiber_scan_country_list_and_carrd_website():
     """v3.2.27: (1) Portfolio scan React-fiber harvest — live switcher shows
     only names + '0 business assets' (no IDs in DOM text), so IDs are mined
@@ -192,10 +215,10 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.27"
+    assert manifest["version"] == "3.2.28"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
-    assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
+    assert manifest["host_permissions"] == ["https://business.facebook.com/*", "https://adsmanager.facebook.com/*", "https://www.facebook.com/*", "https://graph.facebook.com/*"]
     assert len(manifest["content_scripts"]) == 1
     assert manifest["content_scripts"][0]["matches"] == ["https://business.facebook.com/*"]
     assert "js/meta_autofill_engine.js" in manifest["content_scripts"][0]["js"]
@@ -491,15 +514,15 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
         check=False,
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "ALL 69 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+    assert "ALL 70 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.27 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.28 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.27"
+    assert root_manifest["version"] == "3.2.28"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.27");
-    assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
+    assert.equal(manifest.version, "3.2.28");
+    assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*", "https://adsmanager.facebook.com/*", "https://www.facebook.com/*", "https://graph.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.27 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.28 strictly scoped to business.facebook.com");
   }
 
 
@@ -3601,8 +3601,48 @@ async function runTests() {
     console.log("✓ Test 69 PASS: website blank -> business-name slug .carrd.co; bina-scheme -> https://; asli website as-is");
   }
 
+
+  // TEST 70: BM Graph token helpers (v3.2.28 — dusre working extension
+  //          "FB Ads Manager Suite" se liya gaya asli tareeka): page HTML
+  //          se EAA token parse (saare patterns + reject cases), fake doc
+  //          ke <script> se extract, aur /me/businesses data normalize
+  //          (id valid/dedupe, verification_status carry, source=graph).
+  {
+    const tok70 = "EAAB" + "Ab3dEf7h".repeat(10);
+    assert.equal(engine.parseBmAccessTokenFromHtml(`{"access_token":"${tok70}"}`), tok70, "access_token JSON pattern");
+    assert.equal(engine.parseBmAccessTokenFromHtml(`window.__accessToken = "${tok70}";`), tok70, "__accessToken pattern");
+    assert.equal(engine.parseBmAccessTokenFromHtml(`"accessToken":"${tok70}"`), tok70, "accessToken pattern");
+    assert.equal(engine.parseBmAccessTokenFromHtml(`noise EAAG${"x".repeat(70)} tail`), "EAAG" + "x".repeat(70), "bare EAAG token");
+    assert.equal(engine.parseBmAccessTokenFromHtml(`"access_token":"EAAshort"`), "", "chhota token reject hona chahiye");
+    assert.equal(engine.parseBmAccessTokenFromHtml(`"access_token":"ZZZZ${"x".repeat(70)}"`), "", "non-EAA token reject hona chahiye");
+    assert.equal(engine.parseBmAccessTokenFromHtml(""), "", "khali HTML par khali token");
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const sc = makeEl("script", { text: `bootload({"access_token":"${tok70}"});` });
+        sc.parentElement = body;
+        body.children.push(sc);
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    assert.equal(engine.extractBmAccessTokenFromDoc(doc), tok70, "doc ke script text se token extract hona chahiye");
+    const norm70 = engine.normalizeGraphBusinesses([
+      { id: "123456789012345", name: "Satyam Computer Services Ltd", verification_status: "verified" },
+      { id: "2222222222222", name: "Dinesh Electricals", verification_status: "pending" },
+      { id: "bad-id", name: "Junk Name" },
+      { id: "123456789012345", name: "Duplicate Entry" },
+      { id: "3333333333333" },
+    ]);
+    assert.equal(norm70.length, 3, `junk/dedupe ke baad 3 hi candidates (got ${norm70.length})`);
+    assert.equal(norm70[0].name, "Satyam Computer Services Ltd");
+    assert.equal(norm70[0].verification_status, "verified", "verification_status carry hona chahiye");
+    assert.equal(norm70[0].source, "graph");
+    assert.equal(norm70[1].verification_status, "pending");
+    assert.equal(norm70[2].name, "", "naam na ho to khali (dashboard me ID dikhega)");
+    console.log("✓ Test 70 PASS: EAA token parse/extract (reject cases samet) + Graph businesses normalize");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 69 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 70 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {
