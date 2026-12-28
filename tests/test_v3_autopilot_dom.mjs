@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.28");
+    assert.equal(manifest.version, "3.2.29");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*", "https://adsmanager.facebook.com/*", "https://www.facebook.com/*", "https://graph.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.28 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.29 strictly scoped to business.facebook.com");
   }
 
 
@@ -3641,8 +3641,144 @@ async function runTests() {
     console.log("✓ Test 70 PASS: EAA token parse/extract (reject cases samet) + Graph businesses normalize");
   }
 
+
+  // TEST 71: Country India dedicated routine (live screenshot IMG_0226xx) —
+  //          editor ka Country trigger BILKUL KHALI hai (koi text nahi),
+  //          listbox portal me hai (dialog ke bahar), India row virtualized
+  //          hai (scrollTop >= 2000 par hi visible), aur paas me phone ka
+  //          "Country code" combobox decoy hai. Routine ko label[for] se
+  //          trigger pehchanna hai, phone-code ko NAHI chhuna, menu EK baar
+  //          kholna hai, listbox scroll karke India tap karna hai.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal name of business Country Business phone number" });
+        const lblName = makeEl("label", { for: "n1", text: "Legal name of business" });
+        const nameInp = makeEl("input", { id: "n1", value: "SHUBHAM STORE" });
+        const lblCountry = makeEl("label", { for: "c1", text: "Country" });
+        const trig = makeEl("div", { id: "c1", role: "combobox", "aria-haspopup": "listbox" }); // khali text!
+        let decoyClicked71 = false;
+        const lblCode = makeEl("label", { for: "cc1", text: "Country code" });
+        const codeTrig = makeEl("div", { id: "cc1", role: "combobox", "aria-haspopup": "listbox", text: "+1" });
+        codeTrig.click = () => { decoyClicked71 = true; };
+        let open71 = false;
+        let revealed71 = false;
+        let st71 = 0;
+        const portal = makeEl("div", { role: "listbox" });
+        portal.scrollHeight = 9000;
+        portal.clientHeight = 320;
+        Object.defineProperty(portal, "scrollTop", {
+          get: () => st71,
+          set: (v) => { st71 = v; if (v >= 2000) revealed71 = true; },
+        });
+        portal.getBoundingClientRect = () =>
+          open71
+            ? { top: 100, left: 100, width: 300, height: 320, bottom: 420, right: 400 }
+            : { top: 5000, left: 100, width: 0, height: 0, bottom: 5000, right: 100 };
+        const searchInp = makeEl("input", { type: "search", placeholder: "Search" });
+        const af = makeEl("div", { role: "option", text: "Afghanistan" });
+        const india = makeEl("div", { role: "option", text: "India" });
+        india.getBoundingClientRect = () =>
+          revealed71
+            ? { top: 100, left: 100, width: 280, height: 36, bottom: 136, right: 380 }
+            : { top: 6000, left: 100, width: 0, height: 0, bottom: 6000, right: 100 };
+        let indiaClicked71 = false;
+        india.click = () => { indiaClicked71 = true; trig._text = "India"; };
+        trig.click = () => { trig.clickCount += 1; open71 = !open71; };
+        [searchInp, af, india].forEach((c) => { c.parentElement = portal; portal.children.push(c); });
+        portal.parentElement = body;
+        body.children.push(portal);
+        [lblName, nameInp, lblCountry, trig, lblCode, codeTrig].forEach((c) => { c.parentElement = dialog; dialog.children.push(c); });
+        dialog.parentElement = body;
+        body.children.push(dialog);
+        body.innerText = "Edit business details Legal name of business Country Business phone number";
+        body._scope71 = dialog;
+        body._trig71 = trig;
+        body._decoy71 = () => decoyClicked71;
+        body._india71 = () => indiaClicked71;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res71 = await engine.selectCountryIndia(doc, doc.body._scope71);
+    assert.equal(res71.selected, true, `Khali Country trigger se India select hona chahiye (got ${JSON.stringify(res71)})`);
+    assert.equal(doc.body._india71(), true, "India row par tap hona chahiye");
+    assert.equal(doc.body._trig71.clickCount, 1, `Trigger sirf ek baar click (menu toggle-close nahi) (got ${doc.body._trig71.clickCount})`);
+    assert.equal(doc.body._decoy71(), false, "Phone 'Country code' decoy combobox KABHI click nahi hona chahiye");
+    assert.equal(doc.body._trig71._text, "India", "Trigger par India dikhna chahiye");
+    console.log("✓ Test 71 PASS: khaali Country trigger label se mila, portal listbox scroll karke India tap, phone-code decoy untouched");
+  }
+
+
+  // TEST 72: WhatsApp Category dedicated routine (live laptop screenshot
+  //          IMG_025044) — Category trigger KHALI box, label upar alag,
+  //          neeche "Show more options" decoy button, display name pehle
+  //          se "Shubham Store" bhara. Listbox portal me hai, Professional
+  //          Services row virtualized (scrollTop >= 1200 par visible).
+  //          Routine ko decoy/display-name ko chhuye BINA category tap
+  //          karna hai, trigger sirf EK baar click.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const modal = makeEl("div", { role: "dialog", text: "Create your WhatsApp profile WhatsApp business display name Category Show more options" });
+        const lblName = makeEl("label", { text: "WhatsApp business display name" });
+        const nameInp = makeEl("input", { type: "text", value: "Shubham Store", "aria-label": "WhatsApp business display name" });
+        const lblCat = makeEl("label", { for: "cat1", text: "Category" });
+        const subCat = makeEl("div", { text: "Select the category that best describes your business." });
+        const trig = makeEl("div", { id: "cat1", role: "combobox", "aria-haspopup": "listbox" }); // khali!
+        let decoyClicked72 = false;
+        const decoy = makeEl("button", { text: "Show more options" });
+        decoy.click = () => { decoyClicked72 = true; };
+        let open72 = false;
+        let revealed72 = false;
+        let st72 = 0;
+        const portal = makeEl("div", { role: "listbox" });
+        portal.scrollHeight = 4000;
+        portal.clientHeight = 280;
+        Object.defineProperty(portal, "scrollTop", {
+          get: () => st72,
+          set: (v) => { st72 = v; if (v >= 1200) revealed72 = true; },
+        });
+        portal.getBoundingClientRect = () =>
+          open72
+            ? { top: 100, left: 100, width: 340, height: 280, bottom: 380, right: 440 }
+            : { top: 5000, left: 100, width: 0, height: 0, bottom: 5000, right: 100 };
+        const shop = makeEl("div", { role: "option", text: "Shopping & retail" });
+        const prof = makeEl("div", { role: "option", text: "Professional Services" });
+        prof.getBoundingClientRect = () =>
+          revealed72
+            ? { top: 100, left: 100, width: 320, height: 36, bottom: 136, right: 420 }
+            : { top: 6000, left: 100, width: 0, height: 0, bottom: 6000, right: 100 };
+        const food = makeEl("div", { role: "option", text: "Food & beverage" });
+        let profClicked72 = false;
+        prof.click = () => { profClicked72 = true; trig._text = "Professional Services"; };
+        trig.click = () => { trig.clickCount += 1; open72 = !open72; };
+        [shop, prof, food].forEach((c) => { c.parentElement = portal; portal.children.push(c); });
+        portal.parentElement = body;
+        body.children.push(portal);
+        [lblName, nameInp, lblCat, subCat, trig, decoy].forEach((c) => { c.parentElement = modal; modal.children.push(c); });
+        modal.parentElement = body;
+        body.children.push(modal);
+        body.innerText = "Create your WhatsApp profile WhatsApp business display name Category Show more options";
+        body._modal72 = modal;
+        body._trig72 = trig;
+        body._name72 = nameInp;
+        body._decoy72 = () => decoyClicked72;
+        body._prof72 = () => profClicked72;
+      },
+      "https://business.facebook.com/latest/settings/whatsapp_accounts?business_id=1352255621312605"
+    );
+    const res72 = await engine.selectCategoryFromList(doc, doc.body._modal72, "Professional Services");
+    assert.equal(res72.selected, true, `Category 'Professional Services' select hona chahiye (got ${JSON.stringify(res72)})`);
+    assert.equal(doc.body._prof72(), true, "Professional Services row par tap hona chahiye");
+    assert.equal(doc.body._trig72.clickCount, 1, `Category trigger sirf ek baar click (got ${doc.body._trig72.clickCount})`);
+    assert.equal(doc.body._decoy72(), false, "'Show more options' decoy button KABHI click nahi hona chahiye");
+    assert.equal(doc.body._name72.value, "Shubham Store", "Prefilled display name untouched rehna chahiye");
+    assert.equal(doc.body._trig72._text, "Professional Services");
+    console.log("✓ Test 72 PASS: khaali Category trigger label se mila, portal list scroll karke Professional Services tap, decoy/name untouched");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 70 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 72 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

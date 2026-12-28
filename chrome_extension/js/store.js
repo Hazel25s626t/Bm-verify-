@@ -113,7 +113,7 @@ export function defaultPilotConfig() {
 
 /**
  * Merge a stored pilot_config with current defaults. Profiles saved before
- * v3.2.28 (permanent_defaults_version < 3, defaulted to "Not yet registered")
+ * v3.2.29 (permanent_defaults_version < 3, defaulted to "Not yet registered")
  * are migrated once to "Registered" so the BM-verification form matches the
  * uploaded Udyam certificate. An explicit choice passed in the same save
  * (opts.explicitRegistrationChoice — e.g. the dashboard select) is respected.

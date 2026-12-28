@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.28).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.29).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -122,7 +122,7 @@
       return res && res.ok ? res : null;
     }
 
-    // ===== CREATE PORTFOLIO FROM PDF (v3.2.28) =====
+    // ===== CREATE PORTFOLIO FROM PDF (v3.2.29) =====
     // Naya Business Portfolio banana: engine wizard fill karega (PDF naam/
     // proprietor/email). Create ke baad Meta email-confirm mang sakta hai ya
     // naye portfolio par redirect kar sakta hai — pending flag (localStorage,
@@ -536,7 +536,12 @@
           // into). Real Meta UI: "Category" label + subtext above an EMPTY
           // trigger box, so label-associated selection runs first.
           catRes = { selected: false };
-          if (typeof ENGINE.selectDropdownByLabel === "function") {
+          if (typeof ENGINE.selectCategoryFromList === "function") {
+            try {
+              catRes = await ENGINE.selectCategoryFromList(doc, modal, catLabel);
+            } catch (_e) { catRes = { selected: false }; }
+          }
+          if (!catRes.selected && typeof ENGINE.selectDropdownByLabel === "function") {
             try {
               catRes = await ENGINE.selectDropdownByLabel(doc, /categor(y|ies)?/i, /professional\s+services/i, modal);
             } catch (_e) { catRes = { selected: false }; }
@@ -1094,7 +1099,9 @@
           // showing India, open it and tap the India row (scrolling the list
           // when needed). Already-India is detected without opening the list.
           try {
-            const countryRes = await ENGINE.selectCustomDropdownOption(doc, /country|select|india/i, /^india$/i, fillScope);
+            const countryRes = typeof ENGINE.selectCountryIndia === "function"
+              ? await ENGINE.selectCountryIndia(doc, fillScope)
+              : await ENGINE.selectCustomDropdownOption(doc, /country|select|india/i, /^india$/i, fillScope);
             if (countryRes.selected) {
               if (!countryRes.alreadySelected) addLog(`✓ Stage 1: Country = ${countryRes.label} (selected from the Country list)`, "ok");
             } else {
@@ -1391,7 +1398,7 @@
             return { ok: true, missing_fields: missingFields };
           }
 
-          // The website is NOT printed on the Udyam certificate. v3.2.28
+          // The website is NOT printed on the Udyam certificate. v3.2.29
           // (user rule): PDF blank ho to filler business-name slug ki
           // carrd website derive karta hai (stale yopmail.com cleared).
           // Tap Next as before; only if Meta bounces back to this same

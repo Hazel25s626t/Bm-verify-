@@ -1,5 +1,5 @@
 /**
- * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.28).
+ * Manifest V3 Service Worker for BM Verify Auto-Pilot & Udyam Extractor (v3.2.29).
  *
  * Scoped strictly to https://business.facebook.com/*.
  * Provides on-demand injection & 1-click Auto-Pilot launch across Stage 1 (Business Info)
@@ -72,7 +72,7 @@ async function ensureContentScriptInjected(tabId) {
   }
 }
 
-/** Wide portfolio scan (v3.2.28): EK hi temporary (background) tab me diye
+/** Wide portfolio scan (v3.2.29): EK hi temporary (background) tab me diye
  *  gaye pages ek-ek karke kholkar har page par SCAN_PORTFOLIOS chalao aur
  *  results merge karke lautao. Pehle har page ke liye alag tab khulta tha
  *  (user ko tab-jhalak dikhti thi) — ab ek hi background tab navigate hota
@@ -199,7 +199,7 @@ function applyActivePortfolio(urlStr, active) {
   }
 }
 
-/* ===== BM Graph scan (v3.2.28) =====
+/* ===== BM Graph scan (v3.2.29) =====
  * Dusre working extension (FB Ads Manager Suite) se liya gaya asli tareeka:
  * page HTML me embedded EAA* token -> Graph API /me/businesses -> saare BMs
  * (id + name + verification_status) ek hi authenticated call me. Switcher
@@ -623,13 +623,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         let allHints = [...(resp.nameHints || [])];
         let wideUsed = false;
         let dangerPopupSeen = Boolean(resp.dangerPopup);
-        // Tagda wide scan (v3.2.28): current tab se 3 se kam mile, ya 2 se
+        // Tagda wide scan (v3.2.29): current tab se 3 se kam mile, ya 2 se
         // kam naam wale mile, to temp tabs me 3 pages (Business Info / Home /
         // WhatsApp accounts) par switcher + harvest dobara chalao aur sab
         // merge karo — account ke SAARE portfolios pakadne ke liye. User ka
         // asal tab disturb nahi hota; har page par timeout hai.
         const namedCountNow = () => allCandidates.filter((c) => c && c.name).length;
-        // v3.2.28 Graph scan (pehle chalta hai): /me/businesses se saare BMs
+        // v3.2.29 Graph scan (pehle chalta hai): /me/businesses se saare BMs
         // ek call me — mile to temp-tab wide scan ki zaroorat hi nahi.
         let graphUsed = false;
         try {

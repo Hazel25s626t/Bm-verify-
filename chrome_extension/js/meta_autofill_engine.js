@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.28).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.29).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -658,7 +658,7 @@
     }
   }
 
-  // ---- BM access-token + Graph businesses (v3.2.28) ----
+  // ---- BM access-token + Graph businesses (v3.2.29) ----
   // Dusre working extension (FB Ads Manager Suite) se liya gaya asli tareeka:
   // Business Suite / Ads Manager pages ke HTML me embedded EAA* access token
   // regex se milta hai; usi token se Graph API GET /me/businesses saare BMs
@@ -931,7 +931,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #4 (v3.2.28): cookies + web storage se business IDs —
+    // Tagda harvest #4 (v3.2.29): cookies + web storage se business IDs —
     // switcher tap kiye BINA. document.cookie me readable business cookies,
     // local/session storage ke values me business_id patterns (JSON ho ya
     // URL-style); naam aas-paas ke "name" field se pair hota hai. Sirf ID
@@ -1012,7 +1012,7 @@
         } catch (_e) {}
       }
     };
-    // Tagda harvest #5 (v3.2.28): React FIBER memoizedProps deep walk.
+    // Tagda harvest #5 (v3.2.29): React FIBER memoizedProps deep walk.
     // Live screenshot (Satyam/Dinesh/Hazel switcher): menu items par sirf
     // naam + "0 business assets" dikhta hai — IDs DOM text/attrs me nahi
     // hote, lekin item components ke fiber props me business object
@@ -1101,7 +1101,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #6 (v3.2.28): menu items ke descendants ke saare
+    // Tagda harvest #6 (v3.2.29): menu items ke descendants ke saare
     // attributes me business-ish data-* values (data-business-id wale
     // variants jo pehle attr harvest ke exact selectors se chook jate the),
     // naam row text se pair hota hai.
@@ -1138,7 +1138,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #7 (v3.2.28): page ke network resource URLs me
+    // Tagda harvest #7 (v3.2.29): page ke network resource URLs me
     // business_id= params (switcher/API calls) — jo ID page ne khud manga
     // hai wo sahi BM ka hi hoga; naam baad me page khulne par pair hoga.
     const collectPerformanceHarvest = () => {
@@ -1308,7 +1308,7 @@
           if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
           // Retry taps TABHI jab koi overlay (menu ya dialog-sheet) khula na
           // ho — khule sheet ke neeche coordinate tap galat item (jaise
-          // Leave/Remove) par ja sakta hai (live incident v3.2.28).
+          // Leave/Remove) par ja sakta hai (live incident v3.2.29).
           const overlayOpen = menuPresent || dialogPresent;
           if (poll === 3 && !overlayOpen && byId.size <= 1) await tapTrigger("click");
           if (poll === 7 && !overlayOpen && byId.size <= 1) await tapTrigger("pointer");
@@ -1342,7 +1342,7 @@
   }
 
   /**
-   * NAYA Business Portfolio banao PDF details se (v3.2.28): portfolio
+   * NAYA Business Portfolio banao PDF details se (v3.2.29): portfolio
    * switcher kholkar "Create a business portfolio" tap karo, wizard me
    * Portfolio name = PDF legal name, First/Last name = proprietor (PDF),
    * Business email = PDF official email bharo, phir Create dabao.
@@ -1844,7 +1844,7 @@
     }
 
     // 8. Website (screenshot 01-34-51: "Website" — ONLY genuine HTTPS website!)
-    //    v3.2.28 (user rule): PDF me website blank ho to business name se
+    //    v3.2.29 (user rule): PDF me website blank ho to business name se
     //    carrd website banao — slug (lowercase, non-alphanumerics hata kar)
     //    + .carrd.co, e.g. "Vivek Parmacy" -> https://vivekparmacy.carrd.co
     if (/\bwebsite\b|\bweb\s*site\b/.test(textToMatch)) {
@@ -2415,6 +2415,443 @@
    * Select an option inside Meta's custom non-<select> dropdown (e.g., Country=India in 01-33-43,
    * Select a document type=UDYAM Registration Certificate (MSME) in 01-36-04).
    */
+  // ---- Country = India, dedicated selection-list routine (v3.2.29) ----
+  // Live bug (screenshot): Business Info editor ka Country trigger KHALI
+  // hota hai (koi text nahi) — purana finder text-match par trigger dhoondta
+  // tha isliye use mil hi nahi pata tha; aur scroll fallback scope-first
+  // ordering me portal listbox top-4 se bahar reh jata tha. Ye routine:
+  //  1) trigger ko LABEL association se pehchanta hai (label[for],
+  //     aria-labelledby, aria-label, wrapping/parent label) — takhali
+  //     trigger bhi milta hai; phone ke "Country code" selector ko
+  //     explicitly exclude karta hai.
+  //  2) menu EK baar kholta hai (toggle-close kabhi nahi).
+  //  3) [role=listbox] ko role-priority se pakadta hai (scope se pehle),
+  //     usi ka scrollable container scroll karke virtualized India row
+  //     render hone par TAP karta hai.
+  //  4) last resort me listbox ke search box se filter karke row tap
+  //     karta hai (typing sirf filter me; selection hamesha row-tap se).
+  // Har tap ke baad trigger par "India" verify hota hai.
+  function bmLabelTextFor(doc2, el) {
+    const parts = [];
+    try { const al = el.getAttribute && el.getAttribute("aria-label"); if (al) parts.push(al); } catch (_e) {}
+    try {
+      const lb = el.getAttribute && el.getAttribute("aria-labelledby");
+      if (lb && typeof doc2.getElementById === "function") {
+        for (const id of String(lb).split(/\s+/).filter(Boolean)) {
+          const t = doc2.getElementById(id);
+          if (t) parts.push(t.innerText || t.textContent || "");
+        }
+      }
+    } catch (_e) {}
+    try {
+      if (el.id && doc2.body && typeof doc2.body.querySelectorAll === "function") {
+        const hit = Array.from(doc2.body.querySelectorAll("label")).find(
+          (l) => (l.getAttribute && l.getAttribute("for") === el.id) || l.htmlFor === el.id
+        );
+        if (hit) parts.push(hit.innerText || hit.textContent || "");
+      }
+    } catch (_e) {}
+    try {
+      const cl = typeof el.closest === "function" ? el.closest("label") : null;
+      if (cl) parts.push(cl.innerText || cl.textContent || "");
+    } catch (_e) {}
+    try {
+      const p = el.parentElement;
+      if (p && typeof p.querySelector === "function") {
+        const sib = Array.from(p.querySelectorAll("label")).filter((l) => l !== el)[0];
+        if (sib) parts.push(sib.innerText || sib.textContent || "");
+      }
+    } catch (_e) {}
+    return normalizeText(parts.join(" "));
+  }
+
+  async function selectCountryIndia(doc, customScope) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function") return { selected: false, reason: "No scope" };
+
+    // 0) Native <select> ho to seedha India set karo.
+    try {
+      const selects = Array.from(scope.querySelectorAll("select")).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+      for (const sel of selects) {
+        const hit = Array.from(sel.options || []).find((o) => /^india$/i.test(normalizeText(o.text || o.value)));
+        if (hit) {
+          sel.value = hit.value;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return { selected: true, label: "India", native: true };
+        }
+      }
+    } catch (_e) {}
+
+    // 1) Trigger: label-association se (khali trigger bhi milega).
+    const scoreTrig = (el) => {
+      let score = 0;
+      const lt = bmLabelTextFor(doc, el).toLowerCase();
+      if (/country/.test(lt) && !/country\s*code|dial|\bphone\b/.test(lt)) score += 12;
+      if (/country\s*code|dial\s*code|calling\s*code/.test(lt)) score -= 25;
+      if (/phone/.test(lt)) score -= 10;
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      if (role === "combobox") score += 4;
+      try { if (el.getAttribute && el.getAttribute("aria-haspopup")) score += 3; } catch (_e) {}
+      if (String(el.tagName || "").toUpperCase() === "BUTTON") score += 2;
+      return score;
+    };
+    let trig = null;
+    let trigScore = -Infinity;
+    try {
+      const cands = Array.from(scope.querySelectorAll('[role="combobox"], [aria-haspopup], button, div'));
+      for (const el of cands.slice(0, 600)) {
+        if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) continue;
+        try {
+          if (typeof el.closest === "function" && el.closest('[role="listbox"], [role="menu"]')) continue;
+        } catch (_e) {}
+        const r = String(el.getAttribute?.("role") || "").toLowerCase();
+        if (["option", "radio", "menuitem", "listbox", "menu"].includes(r)) continue;
+        const s = scoreTrig(el);
+        if (s > trigScore) { trigScore = s; trig = el; }
+      }
+    } catch (_e) {}
+    if (!trig || trigScore <= 0) return { selected: false, reason: "Country trigger not found" };
+
+    const ownValueText = () => {
+      try {
+        return normalizeText(
+          [trig.innerText, trig.textContent, trig.value, trig.getAttribute && trig.getAttribute("aria-valuetext")]
+            .filter(Boolean).join(" ")
+        );
+      } catch (_e) { return ""; }
+    };
+    const showsIndia = () => {
+      const t = ownValueText();
+      if (/^india$/i.test(t)) return true;
+      const stripped = normalizeText(t.replace(/^(country|select\s+a\s+country|select)\s+/i, ""));
+      return /^india$/i.test(stripped);
+    };
+    if (showsIndia()) return { selected: true, label: "India", alreadySelected: true };
+
+    const findCountryListbox = () => {
+      let best = null;
+      let bestScore = -1;
+      try {
+        for (const lb of Array.from(doc.body.querySelectorAll('[role="listbox"]'))) {
+          if (isInsideAssistant(lb) || !isElementVisible(lb)) continue;
+          let score = 1;
+          try { if (lb.querySelector("input")) score += 2; } catch (_e) {}
+          const txt = normalizeText(lb.innerText || lb.textContent || "");
+          if (/afghanistan|albania|algeria|india|united states|canada/i.test(txt)) score += 3;
+          if (score > bestScore) { bestScore = score; best = lb; }
+        }
+      } catch (_e) {}
+      return best;
+    };
+    const isScrollableEl = (el) =>
+      el && typeof el.scrollHeight === "number" && typeof el.clientHeight === "number" && el.scrollHeight > el.clientHeight + 10;
+    const scrollableOf = (lb) => {
+      let best = isScrollableEl(lb) ? lb : null;
+      try {
+        for (const d of Array.from(lb.querySelectorAll("div, ul, section"))) {
+          if (isScrollableEl(d) && (!best || d.scrollHeight - d.clientHeight > best.scrollHeight - best.clientHeight)) best = d;
+        }
+      } catch (_e) {}
+      return best || lb;
+    };
+    const findIndiaRow = (lb) => {
+      const pool = [];
+      try {
+        const rootEl = lb && typeof lb.querySelectorAll === "function" ? lb : doc.body;
+        for (const el of Array.from(rootEl.querySelectorAll('[role="option"], [role="radio"], label, li, div, span'))) pool.push(el);
+      } catch (_e) {}
+      const hits = pool.filter((el) => {
+        if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+        if (el.children && el.children.length > 2) return false;
+        return /^india$/i.test(normalizeText(el.innerText || el.textContent || ""));
+      });
+      return (
+        hits.find((e) => /^(option|radio)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
+        hits[0] ||
+        null
+      );
+    };
+    const tapIndiaRow = (row) => {
+      let clickEl = row;
+      try {
+        const r = typeof row.closest === "function" ? row.closest('[role="option"], [role="radio"], label, button') : null;
+        if (r && !isInsideAssistant(r)) clickEl = r;
+      } catch (_e) {}
+      try {
+        if (typeof MouseEvent !== "undefined" && typeof clickEl.dispatchEvent === "function") {
+          clickEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          clickEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+        }
+      } catch (_e) {}
+      try { clickEl.click(); } catch (_e) {}
+      try { if (clickEl.style) clickEl.style.outline = "2px solid #10b981"; } catch (_e) {}
+    };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // Menu khula na ho tabhi click (toggle-close kabhi nahi).
+      let lb = findCountryListbox();
+      if (!lb) {
+        try { trig.click(); } catch (_e) {}
+        for (let w = 0; w < 10 && !lb; w++) {
+          await sleep(150);
+          lb = findCountryListbox();
+        }
+      }
+      if (!lb) continue;
+
+      const container = scrollableOf(lb);
+      try { container.scrollTop = 0; } catch (_e) {}
+      await sleep(150);
+      let row = findIndiaRow(lb);
+      if (!row && container !== lb) row = findIndiaRow(null);
+
+      // Virtualized list: scroll karke India row render hone par tap.
+      let lastTop = -1;
+      let stagnant = 0;
+      for (let s = 0; s < 80 && !row; s++) {
+        try {
+          container.scrollTop = (container.scrollTop || 0) + Math.max(220, Math.floor((container.clientHeight || 320) * 0.9));
+        } catch (_e) {}
+        try {
+          if (typeof Event !== "undefined" && typeof container.dispatchEvent === "function") {
+            container.dispatchEvent(new Event("scroll", { bubbles: true }));
+          }
+        } catch (_e) {}
+        await sleep(120);
+        row = findIndiaRow(lb);
+        if (!row && container !== lb) row = findIndiaRow(null);
+        const curTop = container.scrollTop || 0;
+        if (curTop === lastTop) stagnant += 1; else stagnant = 0;
+        lastTop = curTop;
+        if (stagnant >= 4) break;
+      }
+
+      // Last resort: listbox search-filter me "India" type karke row tap.
+      if (!row) {
+        try {
+          const searchInp = Array.from(lb.querySelectorAll("input")).find((i) => !isInsideAssistant(i) && isElementVisible(i));
+          if (searchInp) {
+            try { searchInp.focus(); } catch (_e) {}
+            setReactInputValue(searchInp, "India");
+            await sleep(600);
+            row = findIndiaRow(lb);
+          }
+        } catch (_e) {}
+      }
+
+      if (row) {
+        tapIndiaRow(row);
+        await sleep(300);
+        if (showsIndia()) return { selected: true, label: "India" };
+        // Kuch pickers trigger text turant nahi badalte; row tap ho gaya
+        // hai to dusri attempt me already-selected check sambhalega.
+        if (attempt === 1) return { selected: true, label: "India", unverified: true };
+      }
+    }
+    return { selected: false, reason: "India row not selected in Country list" };
+  }
+
+  // ---- WhatsApp Category, dedicated list routine (v3.2.29) ----
+  // Live bug (laptop screenshot): Category trigger KHALI box hai, label
+  // ("Category" + subtext) upar alag hai; purane selectDropdownByLabel ka
+  // retry-click menu ko toggle-CLOSE kar deta tha aur "Show more options"
+  // jaisi galat cheez open karne ki koshish hoti thi. Ye routine Country
+  // wale pattern par hai: label-association se trigger (display-name
+  // input aur "Show more options" decoy excluded), menu EK baar khulta
+  // hai, listbox role-priority se scroll karke exact category row TAP
+  // hota hai, trigger par value verify hoti hai. Typing sirf search-filter
+  // last-resort me; selection hamesha row-tap se.
+  async function selectCategoryFromList(doc, customScope, categoryLabel) {
+    const scope = customScope || getActiveFormScope(doc);
+    if (!scope || typeof scope.querySelectorAll !== "function" || !doc || !doc.body) return { selected: false, reason: "No scope" };
+    const catText = String(categoryLabel || "Professional Services").trim() || "Professional Services";
+    const catRe = new RegExp("^" + catText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i");
+
+    // 0) Native <select> (Category label wali, ya scope ki akeli select).
+    try {
+      const selects = Array.from(scope.querySelectorAll("select")).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+      for (const sel of selects) {
+        const lt = bmLabelTextFor(doc, sel).toLowerCase();
+        const assocHit = /categor/.test(lt);
+        if (!assocHit && selects.length > 1) continue;
+        const hit = Array.from(sel.options || []).find((o) => catRe.test(normalizeText(o.text || o.value)));
+        if (hit) {
+          try {
+            const protoSel = typeof HTMLSelectElement !== "undefined" ? HTMLSelectElement.prototype : Object.getPrototypeOf(sel);
+            const setterSel = protoSel && Object.getOwnPropertyDescriptor(protoSel, "value");
+            if (sel._valueTracker && typeof sel._valueTracker.setValue === "function") sel._valueTracker.setValue("");
+            if (setterSel && typeof setterSel.set === "function") setterSel.set.call(sel, hit.value);
+            else sel.value = hit.value;
+          } catch (_e) { sel.value = hit.value; }
+          sel.dispatchEvent(new Event("input", { bubbles: true }));
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+          return { selected: true, label: normalizeText(hit.text), native: true };
+        }
+      }
+    } catch (_e) {}
+
+    // 1) Trigger: Category label association; decoys excluded.
+    const scoreTrig = (el) => {
+      let score = 0;
+      const lt = bmLabelTextFor(doc, el).toLowerCase();
+      if (/categor/.test(lt)) score += 12;
+      const role = String(el.getAttribute?.("role") || "").toLowerCase();
+      const tag = String(el.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return -Infinity;
+      if (role === "combobox") score += 4;
+      try { if (el.getAttribute && el.getAttribute("aria-haspopup")) score += 3; } catch (_e) {}
+      if (tag === "BUTTON") score += 2;
+      const own = normalizeText(el.innerText || el.textContent || "");
+      if (/show\s+more|more\s+options/i.test(own)) score -= 30;
+      if (/display\s*name|profile\s*image/i.test(lt) && !/categor/.test(lt)) score -= 15;
+      if (catRe.test(own)) score += 2;
+      return score;
+    };
+    let trig = null;
+    let trigScore = -Infinity;
+    try {
+      const cands = Array.from(scope.querySelectorAll('[role="combobox"], [aria-haspopup], button, div'));
+      for (const el of cands.slice(0, 600)) {
+        if (el === scope || isInsideAssistant(el) || !isElementVisible(el)) continue;
+        try {
+          if (typeof el.closest === "function" && el.closest('[role="listbox"], [role="menu"]')) continue;
+        } catch (_e) {}
+        const r = String(el.getAttribute?.("role") || "").toLowerCase();
+        if (["option", "radio", "menuitem", "listbox", "menu"].includes(r)) continue;
+        const s = scoreTrig(el);
+        if (s > trigScore) { trigScore = s; trig = el; }
+      }
+    } catch (_e) {}
+    if (!trig || trigScore <= 0) return { selected: false, reason: "Category trigger not found" };
+
+    const ownValueText = () => {
+      try {
+        return normalizeText(
+          [trig.innerText, trig.textContent, trig.value, trig.getAttribute && trig.getAttribute("aria-valuetext")]
+            .filter(Boolean).join(" ")
+        );
+      } catch (_e) { return ""; }
+    };
+    if (catRe.test(ownValueText())) return { selected: true, label: catText, alreadySelected: true };
+
+    const findCategoryListbox = () => {
+      let best = null;
+      let bestScore = -1;
+      try {
+        for (const lb of Array.from(doc.body.querySelectorAll('[role="listbox"], [role="menu"]'))) {
+          if (isInsideAssistant(lb) || !isElementVisible(lb)) continue;
+          let score = 1;
+          const txt = normalizeText(lb.innerText || lb.textContent || "");
+          if (/professional\s+services|shopping|food\s*&\s*beverage|business\s*services/i.test(txt)) score += 3;
+          if (catRe.test(txt)) score += 2;
+          if (score > bestScore) { bestScore = score; best = lb; }
+        }
+      } catch (_e) {}
+      return best;
+    };
+    const isScrollableEl = (el) =>
+      el && typeof el.scrollHeight === "number" && typeof el.clientHeight === "number" && el.scrollHeight > el.clientHeight + 10;
+    const scrollableOf = (lb) => {
+      let best = isScrollableEl(lb) ? lb : null;
+      try {
+        for (const d of Array.from(lb.querySelectorAll("div, ul, section"))) {
+          if (isScrollableEl(d) && (!best || d.scrollHeight - d.clientHeight > best.scrollHeight - best.clientHeight)) best = d;
+        }
+      } catch (_e) {}
+      return best || lb;
+    };
+    const findCatRow = (lb) => {
+      const pool = [];
+      try {
+        const rootEl = lb && typeof lb.querySelectorAll === "function" ? lb : doc.body;
+        for (const el of Array.from(rootEl.querySelectorAll('[role="option"], [role="radio"], label, li, div, span'))) pool.push(el);
+      } catch (_e) {}
+      const hits = pool.filter((el) => {
+        if (isInsideAssistant(el) || !isElementVisible(el)) return false;
+        if (el.children && el.children.length > 2) return false;
+        return catRe.test(normalizeText(el.innerText || el.textContent || ""));
+      });
+      return (
+        hits.find((e) => /^(option|radio)$/.test(String(e.getAttribute?.("role") || "").toLowerCase())) ||
+        hits[0] ||
+        null
+      );
+    };
+    const tapCatRow = (row) => {
+      let clickEl = row;
+      try {
+        const r = typeof row.closest === "function" ? row.closest('[role="option"], [role="radio"], label, button') : null;
+        if (r && !isInsideAssistant(r)) clickEl = r;
+      } catch (_e) {}
+      try {
+        if (typeof MouseEvent !== "undefined" && typeof clickEl.dispatchEvent === "function") {
+          clickEl.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          clickEl.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+        }
+      } catch (_e) {}
+      try { clickEl.click(); } catch (_e) {}
+      try { if (clickEl.style) clickEl.style.outline = "2px solid #10b981"; } catch (_e) {}
+    };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let lb = findCategoryListbox();
+      if (!lb) {
+        try { trig.click(); } catch (_e) {}
+        for (let w = 0; w < 10 && !lb; w++) {
+          await sleep(150);
+          lb = findCategoryListbox();
+        }
+      }
+      if (!lb) continue;
+
+      const container = scrollableOf(lb);
+      try { container.scrollTop = 0; } catch (_e) {}
+      await sleep(150);
+      let row = findCatRow(lb);
+      if (!row && container !== lb) row = findCatRow(null);
+
+      let lastTop = -1;
+      let stagnant = 0;
+      for (let s = 0; s < 80 && !row; s++) {
+        try {
+          container.scrollTop = (container.scrollTop || 0) + Math.max(200, Math.floor((container.clientHeight || 300) * 0.9));
+        } catch (_e) {}
+        try {
+          if (typeof Event !== "undefined" && typeof container.dispatchEvent === "function") {
+            container.dispatchEvent(new Event("scroll", { bubbles: true }));
+          }
+        } catch (_e) {}
+        await sleep(120);
+        row = findCatRow(lb);
+        if (!row && container !== lb) row = findCatRow(null);
+        const curTop = container.scrollTop || 0;
+        if (curTop === lastTop) stagnant += 1; else stagnant = 0;
+        lastTop = curTop;
+        if (stagnant >= 4) break;
+      }
+
+      if (!row) {
+        try {
+          const searchInp = Array.from(lb.querySelectorAll("input")).find((i) => !isInsideAssistant(i) && isElementVisible(i));
+          if (searchInp) {
+            try { searchInp.focus(); } catch (_e) {}
+            setReactInputValue(searchInp, catText);
+            await sleep(600);
+            row = findCatRow(lb);
+          }
+        } catch (_e) {}
+      }
+
+      if (row) {
+        tapCatRow(row);
+        await sleep(300);
+        if (catRe.test(ownValueText())) return { selected: true, label: catText };
+        if (attempt === 1) return { selected: true, label: catText, unverified: true };
+      }
+    }
+    return { selected: false, reason: `Category '${catText}' not selected` };
+  }
+
   async function selectCustomDropdownOption(doc, triggerPattern, optionPattern, customScope, opts = {}) {
     const scope = customScope || getActiveFormScope(doc);
     if (!scope || typeof scope.querySelectorAll !== "function") return { selected: false, reason: "No scope" };
@@ -2497,7 +2934,7 @@
     //    slow devices the first click can toggle an already-open menu closed.
     let lastRes = { selected: false, reason: `Dropdown trigger not found for ${String(triggerPattern)}` };
     if (chosenTrig) {
-      // v3.2.28 FIX (live bug): pehle dusri attempt me trigger dobara click
+      // v3.2.29 FIX (live bug): pehle dusri attempt me trigger dobara click
       // ho jata tha aur khula menu BAND ho jata tha — phir India (virtualized
       // list me, scroll kiye bina render hi nahi hota) kabhi mil hi nahi pata
       // tha. Ab: menu pehle se khula hai to click hi nahi karte; ek baar
@@ -2810,15 +3247,29 @@
     }
 
     let lastRes = { selected: false, reason: `Dropdown option not found for ${String(optionPattern)}` };
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // v3.2.29: menu khula ho to dobara click NAHI (toggle-close bug —
+    // Category jaise khali-trigger dropdowns me dusra tap menu band kar
+    // deta tha). Sirf band menu par hi trigger tap hota hai.
+    const menuOpenNow2 = () => {
+      try { if (chosen.getAttribute && chosen.getAttribute("aria-expanded") === "true") return true; } catch (_e) {}
       try {
-        tapElementRobust(chosen, { pointer: attempt > 0 });
-      } catch (_e) {
-        try { chosen.click(); } catch (_e2) {}
+        return Array.from(doc.body.querySelectorAll('[role="listbox"], [role="menu"]')).some(
+          (el) => !isInsideAssistant(el) && isElementVisible(el)
+        );
+      } catch (_e) { return false; }
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!menuOpenNow2()) {
+        try {
+          tapElementRobust(chosen, { pointer: attempt > 0 });
+        } catch (_e) {
+          try { chosen.click(); } catch (_e2) {}
+        }
       }
       await sleep(450);
       lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
       if (lastRes.selected) return lastRes;
+      if (menuOpenNow2()) break;
     }
 
     // Scroll-search fallback: long virtualised option lists (e.g. WhatsApp
@@ -3611,6 +4062,8 @@
     fillInputByIndexWithFieldKey,
     selectMetaRadioOption,
     selectCustomDropdownOption,
+    selectCountryIndia,
+    selectCategoryFromList,
     selectAutocompleteSuggestion,
     attachOriginalPdfToVisibleInput,
     selectZoneDocumentType,
