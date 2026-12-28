@@ -1,5 +1,5 @@
 /**
- * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.26).
+ * Continuous Multi-Step Auto-Pilot State Machine for Meta Business Suite (v3.2.27).
  *
  * Drives ALL stages smoothly inside https://business.facebook.com/*:
  *  - Stage 1: Business Info page -> opens exact "Business details -> Edit" modal,
@@ -122,7 +122,7 @@
       return res && res.ok ? res : null;
     }
 
-    // ===== CREATE PORTFOLIO FROM PDF (v3.2.26) =====
+    // ===== CREATE PORTFOLIO FROM PDF (v3.2.27) =====
     // Naya Business Portfolio banana: engine wizard fill karega (PDF naam/
     // proprietor/email). Create ke baad Meta email-confirm mang sakta hai ya
     // naye portfolio par redirect kar sakta hai — pending flag (localStorage,
@@ -1391,23 +1391,30 @@
             return { ok: true, missing_fields: missingFields };
           }
 
-          // The website is NOT printed on the Udyam certificate, so it is
-          // expected to be blank (any stale yopmail.com was cleared by the
-          // filler — never fabricated). Tap Next on this mobile-number step
-          // as requested; only if Meta bounces back to this same screen do
-          // we pause and ask for a genuine https:// website.
+          // The website is NOT printed on the Udyam certificate. v3.2.27
+          // (user rule): PDF blank ho to filler business-name slug ki
+          // carrd website derive karta hai (stale yopmail.com cleared).
+          // Tap Next as before; only if Meta bounces back to this same
+          // screen do we pause and ask for a genuine https:// website —
+          // derived website par bhi wahi anti-loop pause lagta hai.
+          const derivedSlugHere =
+            !profile.website && profile.business_name
+              ? String(profile.business_name).toLowerCase().replace(/[^a-z0-9]+/g, "")
+              : "";
           const blankWebsiteHere =
             ctx.screen_id === "bm_verify_contact" &&
             !profile.website &&
-            missingFields.some((m) => m.key === "website");
+            (missingFields.some((m) => m.key === "website") || derivedSlugHere.length >= 3);
           if (blankWebsiteHere && contactBlankWebsiteNextAttempts >= 1) {
             mode = "paused";
-            addLog("⚠️ Meta returned to the Phone & Website screen after Next with the website blank — Meta requires a genuine HTTPS website here. Enter your real https:// website in 'Edit Details' above (never a sample/temporary domain), then resume Auto-Pilot.", "warn");
+            addLog("⚠️ Meta returned to the Phone & Website screen after Next — Meta requires a genuine HTTPS website here (the business-name derived website was not accepted). Enter your real https:// website manually here or in the dashboard, then resume Auto-Pilot.", "warn");
             notify();
             return { ok: true, missing_website: true, missing_fields: missingFields };
           }
           if (blankWebsiteHere) {
-            addLog("⚠️ No genuine website on your Udyam PDF (not fabricated; any stale yopmail.com was cleared). Tapping Next with the website blank — if Meta requires one, Auto-Pilot will pause and tell you.", "warn");
+            addLog(derivedSlugHere.length >= 3
+              ? `⚠️ No website on your Udyam PDF — derived https://${derivedSlugHere}.carrd.co from your business name (your rule; stale yopmail.com cleared). Tapping Next — if Meta requires a real website, Auto-Pilot will pause and tell you.`
+              : "⚠️ No genuine website on your Udyam PDF (any stale yopmail.com was cleared). Tapping Next with the website blank — if Meta requires one, Auto-Pilot will pause and tell you.", "warn");
           }
 
           if (autoAdvance) {

@@ -17,6 +17,27 @@ EXT_DIR = REPO_ROOT / "chrome_extension"
 ZIP_PATH = REPO_ROOT / "downloads" / "bm-verify-chrome-extension.zip"
 
 
+def test_v3227_fiber_scan_country_list_and_carrd_website():
+    """v3.2.27: (1) Portfolio scan React-fiber harvest — live switcher shows
+    only names + '0 business assets' (no IDs in DOM text), so IDs are mined
+    from fiber memoizedProps (business objects / businesses arrays), menu
+    data-* attributes and network resource URLs. (2) Country India is a
+    selection LIST: the dropdown is opened once (never toggle-closed by a
+    retry click) and the virtualized list is scrolled until the India row
+    is rendered and tapped — no typing. (3) Website: blank PDF website is
+    derived from the business name as https://<slug>.carrd.co (user rule);
+    a scheme-less PDF domain gains https://; a real PDF website is kept."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    assert "collectReactFiberHarvest" in eng
+    assert "__reactFiber$" in eng
+    assert "collectMenuAttrHarvest" in eng
+    assert "collectPerformanceHarvest" in eng
+    assert "isDropdownMenuOpen" in eng
+    assert ".carrd.co" in eng
+    assert "derivedSlugHere" in pilot
+
+
 def test_v3226_scan_safety_and_cookie_harvest():
     """v3.2.26: scan safety after the live 'Remove yourself from <portfolio>'
     popup incident — danger dialogs are recognised and dismissed with
@@ -171,7 +192,7 @@ def test_manifest_v3_security_and_files() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.26"
+    assert manifest["version"] == "3.2.27"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
     assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
@@ -470,15 +491,15 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
         check=False,
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "ALL 66 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+    assert "ALL 69 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.26 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.27 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.26"
+    assert root_manifest["version"] == "3.2.27"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

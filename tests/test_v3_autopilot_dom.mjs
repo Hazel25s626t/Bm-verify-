@@ -590,15 +590,15 @@ async function runTests() {
     assert.equal(webEl.value, "https://ajtraders.in");
     assert.equal(nextClicked, true);
 
-    // Missing website (not printed on Udyam PDF): NEVER fabricate, clear
-    // yopmail.com, but TAP NEXT on the mobile-number step (user instruction).
-    // Only if Meta bounces back to this same screen does Auto-Pilot pause.
+    // Missing website (not printed on Udyam PDF): v3.2.27 user rule — clear
+    // yopmail.com aur business name ("A J TRADERS") se carrd slug derive
+    // karo; TAP NEXT. Sirf Meta ke isi screen par bounce karne par pause.
     const noWebState = makeRealUdyamState("");
     webEl.value = "https://yopmail.com/";
     nextClicked = false;
     const pilot2 = makePilot(doc, noWebState);
     await pilot2.executeSingleStepNow();
-    assert.equal(webEl.value, "", "Must clear yopmail.com and NEVER fabricate a fake website");
+    assert.equal(webEl.value, "https://ajtraders.carrd.co", "Must clear yopmail.com and derive business-name carrd website when PDF website is blank (user rule v3.2.27)");
     assert.equal(nextClicked, true, "Must tap Next on the mobile-number step even when the website is blank (not on the Udyam PDF)");
     assert.notEqual(pilot2.getSnapshot().mode, "paused", "First blank-website visit must not pause");
     nextClicked = false;
@@ -606,7 +606,7 @@ async function runTests() {
     assert.equal(res3.missing_website, true, "Must pause honestly if Meta bounces back requiring a website");
     assert.equal(pilot2.getSnapshot().mode, "paused");
     assert.equal(nextClicked, false, "Must not loop-tap Next after Meta bounces back");
-    console.log("✓ Test 10 PASS: Contact info overwrites yopmail.com with genuine HTTPS URL; blank website taps Next once and pauses only if Meta bounces back");
+    console.log("✓ Test 10 PASS: Contact info overwrites yopmail.com with genuine HTTPS URL; blank PDF website derives business-name carrd slug, taps Next once, pauses only if Meta bounces back");
   }
 
   // TEST 11: Screenshot 01-35-46 — Select your business -> 'My business isn't listed' -> Next
@@ -889,10 +889,10 @@ async function runTests() {
     assert.equal(demoRes.reason, "demo_blocked", "Must refuse to automate Meta with demo data!");
 
     const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "manifest.json"), "utf8"));
-    assert.equal(manifest.version, "3.2.26");
+    assert.equal(manifest.version, "3.2.27");
     assert.deepEqual(manifest.host_permissions, ["https://business.facebook.com/*"]);
     assert.ok(!manifest.host_permissions.includes("<all_urls>"), "Must NOT request <all_urls>");
-    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.26 strictly scoped to business.facebook.com");
+    console.log("✓ Test 15 PASS: CAPTCHA hard-pause, Demo data blocked, Manifest v3.2.27 strictly scoped to business.facebook.com");
   }
 
 
@@ -3430,8 +3430,179 @@ async function runTests() {
     console.log("✓ Test 66 PASS: cookie + localStorage se business IDs (bina switcher tap), naam pair, c_user excluded");
   }
 
+
+  // TEST 67: React FIBER harvest (live screenshot: Satyam/Dinesh/Hazel
+  //          switcher — items par sirf naam + "0 business assets", IDs DOM
+  //          me nahi). Item fiber memoizedProps me business {id,name} hona
+  //          chahiye; menu-attr item par data-business-id bhi milega.
+  {
+    let trigClicks67 = 0;
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const trig = makeEl("button", { "aria-label": "Satyam Computer Services Ltd", text: "Satyam Computer Services Ltd" });
+        trig.click = () => {
+          trigClicks67 += 1;
+          if (trigClicks67 > 1) return;
+          const menu = makeEl("div", { role: "listbox" });
+          const item1 = makeEl("div", { role: "option", text: "Dinesh Electricals" });
+          item1["__reactFiber$test67"] = {
+            memoizedProps: { business: { id: "2222222222222", name: "Dinesh Electricals" } },
+            return: { memoizedProps: { businessCount: 3 }, return: null },
+          };
+          const item2 = makeEl("div", { role: "option", text: "Hazel enterprises" });
+          item2["__reactFiber$test67"] = {
+            memoizedProps: { label: "Hazel enterprises" },
+            return: {
+              memoizedProps: {
+                businesses: [
+                  { id: "3333333333333", name: "Hazel enterprises" },
+                  { id: "4444444444444", name: "Menu Attr Traders" },
+                ],
+              },
+              return: null,
+            },
+          };
+          const item3 = makeEl("div", { role: "option", text: "Attr Traders" });
+          const span3 = makeEl("span", { text: "" });
+          span3.attributes = [{ name: "data-business-id", value: "5555555555555" }];
+          span3.parentElement = item3;
+          item3.children.push(span3);
+          [item1, item2, item3].forEach((c) => { c.parentElement = menu; });
+          menu.children.push(item1, item2, item3);
+          menu.parentElement = body;
+          body.children.push(menu);
+        };
+        trig.parentElement = body;
+        body.children.push(trig);
+        body.innerText = "Satyam Computer Services Ltd\nBusiness portfolio ID: 1111111111111\nSecurity Centre\nSettings";
+        body.textContent = body.innerText;
+      },
+      "https://business.facebook.com/latest/settings/security_center?business_id=1111111111111"
+    );
+    const res67 = await engine.scanBusinessPortfolios(doc);
+    const ids67 = (res67.candidates || []).map((c) => c.id);
+    assert.ok(ids67.includes("1111111111111"), "current URL portfolio milna chahiye");
+    assert.ok(ids67.includes("2222222222222"), `fiber business{id,name} se ID milna chahiye (got ${JSON.stringify(ids67)})`);
+    assert.ok(ids67.includes("3333333333333"), `fiber businesses[] array se ID milna chahiye (got ${JSON.stringify(ids67)})`);
+    assert.ok(ids67.includes("4444444444444"), `fiber businesses[] dusra ID milna chahiye (got ${JSON.stringify(ids67)})`);
+    assert.ok(ids67.includes("5555555555555"), `menu data-business-id attr se ID milna chahiye (got ${JSON.stringify(ids67)})`);
+    const c2222 = (res67.candidates || []).find((c) => c.id === "2222222222222");
+    assert.equal(c2222 && c2222.name, "Dinesh Electricals", "fiber se naam pair hona chahiye");
+    const c4444 = (res67.candidates || []).find((c) => c.id === "4444444444444");
+    assert.equal(c4444 && c4444.name, "Menu Attr Traders", "fiber array se naam pair hona chahiye");
+    console.log("✓ Test 67 PASS: React fiber memoizedProps + menu-attr se saare switcher portfolios mile naam samet");
+  }
+
+  // TEST 68: Country selection-list (user: "india list type mein select
+  //          Krna hai typing wala nhi hai") — trigger ek baar click hokar
+  //          menu KHULTA hai; India virtualized row hai (scrollTop >= 1500
+  //          par hi render/visible). Purana code dusri attempt me trigger
+  //          dobara click karke menu BAND kar deta tha aur select fail tha.
+  {
+    const { doc } = createFakeDOM(
+      ({ makeEl, body }) => {
+        const scope = makeEl("div", { id: "editor" });
+        let menuOpen68 = false;
+        let revealed68 = false;
+        let st68 = 0;
+        const trig = makeEl("button", { role: "combobox", "aria-haspopup": "listbox", text: "Select country" });
+        trig.onclick = () => { menuOpen68 = !menuOpen68; };
+        const list = makeEl("div", { role: "listbox" });
+        list.scrollHeight = 6000;
+        list.clientHeight = 300;
+        Object.defineProperty(list, "scrollTop", {
+          get: () => st68,
+          set: (v) => { st68 = v; if (v >= 1500) revealed68 = true; },
+        });
+        list.getBoundingClientRect = () =>
+          menuOpen68
+            ? { top: 100, left: 100, width: 240, height: 300, bottom: 400, right: 340 }
+            : { top: 5000, left: 100, width: 0, height: 0, bottom: 5000, right: 100 };
+        const india = makeEl("div", { role: "option", text: "India" });
+        india.getBoundingClientRect = () =>
+          revealed68
+            ? { top: 100, left: 100, width: 240, height: 36, bottom: 136, right: 340 }
+            : { top: 5000, left: 100, width: 0, height: 0, bottom: 5000, right: 100 };
+        let indiaClicked68 = false;
+        india.click = () => { indiaClicked68 = true; trig._text = "India"; };
+        india.parentElement = list;
+        list.children.push(india);
+        trig.parentElement = scope;
+        list.parentElement = scope;
+        scope.children.push(trig, list);
+        scope.parentElement = body;
+        body.children.push(scope);
+        body.innerText = "Business details Country";
+        body._scope68 = scope;
+        body._trig68 = trig;
+        body._indiaClicked68 = () => indiaClicked68;
+      },
+      "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+    );
+    const res68 = await engine.selectCustomDropdownOption(doc, /country|select|india/i, /^india$/i, doc.body._scope68);
+    assert.equal(res68.selected, true, `Country list se India select hona chahiye (got ${JSON.stringify(res68)})`);
+    assert.equal(doc.body._indiaClicked68(), true, "India row par tap hona chahiye");
+    assert.equal(doc.body._trig68.clickCount, 1, `Trigger sirf EK baar click hona chahiye — menu toggle-close nahi (got ${doc.body._trig68.clickCount})`);
+    console.log("✓ Test 68 PASS: Country India selection-list scroll karke tap, trigger ek hi baar click (menu band nahi hua)");
+  }
+
+  // TEST 69: Website derivation (user rule) — PDF me website blank ho to
+  //          business name slug + .carrd.co; bina-scheme domain ko https://
+  //          mile; asli PDF website ho to wahi use ho.
+  {
+    const buildSiteDoc = () => {
+      let refs = {};
+      const { doc } = createFakeDOM(
+        ({ makeEl, body }) => {
+          // Editor-open fixture (Test 2 pattern): dialog + label[for] +
+          // inputs + Save — warna engine "needs_open_business_edit" deta hai.
+          const dialog = makeEl("div", { role: "dialog", text: "Edit business details Legal business name Website" });
+          const lbl = makeEl("label", { for: "w1", text: "Website" });
+          const inp = makeEl("input", { id: "w1", type: "text", "aria-label": "Website" });
+          const lbl2 = makeEl("label", { for: "b1", text: "Legal business name" });
+          const inp2 = makeEl("input", { id: "b1", type: "text", "aria-label": "Legal business name" });
+          const sBtn = makeEl("div", { role: "button", text: "Save" });
+          [lbl, inp, lbl2, inp2, sBtn].forEach((c) => { c.parentElement = dialog; dialog.children.push(c); });
+          dialog.parentElement = body;
+          body.children.push(dialog);
+          body.innerText = "Edit business details Legal business name Website";
+          body.textContent = body.innerText;
+          refs = { inp, inp2 };
+        },
+        "https://business.facebook.com/latest/settings/business_info?business_id=1111111111111"
+      );
+      return { doc, refs };
+    };
+    const siteState = (fields) => ({ mode: "pdf", is_demo: false, fields, pilot_config: {} });
+    {
+      const { doc, refs } = buildSiteDoc();
+      engine.autofillVisibleFormFields(doc, siteState({
+        business_name: { value: "Vivek Parmacy" },
+        website: { value: "" },
+      }));
+      assert.equal(refs.inp.value, "https://vivekparmacy.carrd.co", `blank website par business-name carrd slug banna chahiye (got '${refs.inp.value}')`);
+    }
+    {
+      const { doc, refs } = buildSiteDoc();
+      engine.autofillVisibleFormFields(doc, siteState({
+        business_name: { value: "Vivek Parmacy" },
+        website: { value: "realshop.in" },
+      }));
+      assert.equal(refs.inp.value, "https://realshop.in", `bina-scheme PDF domain ko https:// milna chahiye (got '${refs.inp.value}')`);
+    }
+    {
+      const { doc, refs } = buildSiteDoc();
+      engine.autofillVisibleFormFields(doc, siteState({
+        business_name: { value: "Vivek Parmacy" },
+        website: { value: "https://ajtraders.in" },
+      }));
+      assert.equal(refs.inp.value, "https://ajtraders.in", `asli PDF website hi use honi chahiye (got '${refs.inp.value}')`);
+    }
+    console.log("✓ Test 69 PASS: website blank -> business-name slug .carrd.co; bina-scheme -> https://; asli website as-is");
+  }
+
   engine.sleep = origSleep;
-  console.log("\nALL 66 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
+  console.log("\nALL 69 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!");
 }
 
 runTests().catch((err) => {

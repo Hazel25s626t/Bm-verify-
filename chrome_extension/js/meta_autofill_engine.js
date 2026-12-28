@@ -1,5 +1,5 @@
 /**
- * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.26).
+ * Meta Business Suite (business.facebook.com) Real-World DOM Engine (v3.2.27).
  *
  * Calibrated directly to Meta Business Suite Business Info & Security Centre BM Verify modals:
  *  - Detects Meta centered white modal cards even when Meta omits role="dialog".
@@ -850,7 +850,7 @@
         }
       } catch (_e) {}
     };
-    // Tagda harvest #4 (v3.2.26): cookies + web storage se business IDs —
+    // Tagda harvest #4 (v3.2.27): cookies + web storage se business IDs —
     // switcher tap kiye BINA. document.cookie me readable business cookies,
     // local/session storage ke values me business_id patterns (JSON ho ya
     // URL-style); naam aas-paas ke "name" field se pair hota hai. Sirf ID
@@ -922,10 +922,155 @@
           for (const k of keys) {
             let v = null;
             try { v = typeof store.getItem === "function" ? store.getItem(k) : store[k]; } catch (_e) {}
+            try {
+              const dv0 = String(v == null ? "" : v).trim();
+              if (/business|portfolio/i.test(String(k)) && /^\d{10,25}$/.test(dv0)) add("", dv0, "storagekey");
+            } catch (_e) {}
             if (v && String(v).length >= 8) scanText(String(v), kind === "localStorage" ? "localstorage" : "sessionstorage");
           }
         } catch (_e) {}
       }
+    };
+    // Tagda harvest #5 (v3.2.27): React FIBER memoizedProps deep walk.
+    // Live screenshot (Satyam/Dinesh/Hazel switcher): menu items par sirf
+    // naam + "0 business assets" dikhta hai — IDs DOM text/attrs me nahi
+    // hote, lekin item components ke fiber props me business object
+    // ({id, name}) zaroor hota hai (isi se list render hoti hai). Hum menu
+    // scope ke elements (aur option/radio/menuitem fallbacks) ke fibers ki
+    // return-chain upar tak walk karke memoizedProps/pendingProps me
+    // business_id-ish keys + naam-pair dhoondte hain. Bounded + cycle-safe;
+    // generic id+name pairs tabhi liye jate hain jab context business/
+    // portfolio ho (accounts/pages/assets wale contexts excluded) taaki
+    // ad-account/page IDs BM candidate na ban jayein.
+    const collectReactFiberHarvest = () => {
+      try {
+        const seenObj = new Set();
+        let budget = 40000;
+        const isBizIdKey = (k) => /^(business_?id|businessid|biz_?id|bm_?id|portfolio_?id)$/i.test(String(k || ""));
+        const isGenIdKey = (k) => String(k || "") === "id";
+        const isNameKey = (k) => /^(name|title|label|business_name|businessname|display_name|displayname)$/i.test(String(k || ""));
+        const visit = (val, depth, ctxKey) => {
+          if (budget-- <= 0 || val == null || depth > 5) return;
+          if (typeof val !== "object") return;
+          if (seenObj.has(val)) return;
+          seenObj.add(val);
+          const ctxStr = String(ctxKey || "");
+          const ctxBiz = /business|portfolio/i.test(ctxStr);
+          const ctxBad = /account|asset|page|user|profile/i.test(ctxStr) && !ctxBiz;
+          if (Array.isArray(val)) {
+            for (let i = 0; i < Math.min(val.length, 80); i++) visit(val[i], depth + 1, ctxKey);
+            return;
+          }
+          let explicitId = "";
+          let genericId = "";
+          let nm = "";
+          let ownBiz = ctxBiz;
+          const keys = Object.keys(val).slice(0, 80);
+          for (const k of keys) {
+            const v = val[k];
+            if ((typeof v === "string" || typeof v === "number")) {
+              const dv = String(v).replace(/\D/g, "");
+              if (isBizIdKey(k) && /^\d{10,25}$/.test(dv)) explicitId = dv;
+              else if (isGenIdKey(k) && /^\d{13,20}$/.test(dv)) genericId = dv;
+              if (!nm && isNameKey(k) && typeof v === "string" && v.length >= 2 && v.length <= 80) nm = v;
+            }
+            if (/business|portfolio/i.test(k)) ownBiz = true;
+          }
+          if (explicitId) add(nm, explicitId, "reactfiber");
+          else if (genericId && nm && ownBiz && !ctxBad) add(nm, genericId, "reactfiber");
+          for (const k of keys) {
+            const v = val[k];
+            if (v && typeof v === "object") visit(v, depth + 1, k);
+          }
+        };
+        const visitFiber = (fiber) => {
+          let f = fiber;
+          let hops = 0;
+          while (f && hops++ < 14 && budget > 0) {
+            try { if (f.memoizedProps) visit(f.memoizedProps, 0, ""); } catch (_e) {}
+            try { if (f.pendingProps && f.pendingProps !== f.memoizedProps) visit(f.pendingProps, 0, ""); } catch (_e) {}
+            try { f = f.return; } catch (_e) { break; }
+          }
+        };
+        const roots = [];
+        const seenEl = new Set();
+        const pushEl = (el) => { if (el && !seenEl.has(el)) { seenEl.add(el); roots.push(el); } };
+        try {
+          const menus = Array.from(doc.body.querySelectorAll('[role="listbox"], [role="menu"], [role="dialog"], [aria-modal="true"]'))
+            .filter((el) => !isInsideAssistant(el))
+            .slice(0, 6);
+          for (const m of menus) {
+            pushEl(m);
+            try {
+              for (const d of Array.from(m.querySelectorAll('[role="option"], [role="radio"], [role="menuitem"], li, div, span, button')).slice(0, 500)) pushEl(d);
+            } catch (_e) {}
+          }
+        } catch (_e) {}
+        try {
+          for (const el of Array.from(doc.body.querySelectorAll('[role="option"], [role="radio"], [role="menuitem"], [aria-haspopup]')).slice(0, 300)) pushEl(el);
+        } catch (_e) {}
+        for (const el of roots) {
+          if (budget <= 0) break;
+          try {
+            for (const k of Object.keys(el)) {
+              if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) visitFiber(el[k]);
+              else if (k.startsWith("__reactProps$")) visit(el[k], 0, "");
+            }
+          } catch (_e) {}
+        }
+      } catch (_e) {}
+    };
+    // Tagda harvest #6 (v3.2.27): menu items ke descendants ke saare
+    // attributes me business-ish data-* values (data-business-id wale
+    // variants jo pehle attr harvest ke exact selectors se chook jate the),
+    // naam row text se pair hota hai.
+    const collectMenuAttrHarvest = () => {
+      try {
+        const menus = Array.from(doc.body.querySelectorAll('[role="listbox"], [role="menu"]'))
+          .filter((el) => !isInsideAssistant(el) && isElementVisible(el))
+          .slice(0, 6);
+        for (const m of menus) {
+          const descs = Array.from(m.querySelectorAll('[role="option"], [role="radio"], [role="menuitem"], li, div, span, a, button')).slice(0, 600);
+          for (const el of descs) {
+            try {
+              const attrs = [];
+              if (el.attributes && typeof el.attributes.length === "number") {
+                for (let i = 0; i < el.attributes.length; i++) attrs.push(el.attributes[i]);
+              } else if (el.dataset) {
+                for (const dk of Object.keys(el.dataset)) attrs.push({ name: "data-" + dk, value: el.dataset[dk] });
+              }
+              for (const a of attrs) {
+                if (!a || !/business|biz|portfolio/i.test(String(a.name || ""))) continue;
+                const dv = String(a.value || "").replace(/\D/g, "");
+                if (!/^\d{10,25}$/.test(dv)) continue;
+                let row = el;
+                try {
+                  const r = typeof el.closest === "function" ? el.closest('[role="option"], [role="radio"], [role="menuitem"], li, button') : null;
+                  if (r) row = r;
+                } catch (_e) {}
+                let nm = normalizeText([row.innerText || row.textContent, el.getAttribute && el.getAttribute("aria-label")].filter(Boolean).join(" "));
+                if (nm.length > 120) nm = "";
+                add(nm, dv, "menuattr");
+              }
+            } catch (_e) {}
+          }
+        }
+      } catch (_e) {}
+    };
+    // Tagda harvest #7 (v3.2.27): page ke network resource URLs me
+    // business_id= params (switcher/API calls) — jo ID page ne khud manga
+    // hai wo sahi BM ka hi hoga; naam baad me page khulne par pair hoga.
+    const collectPerformanceHarvest = () => {
+      try {
+        const perf = (doc.defaultView && doc.defaultView.performance) || (typeof performance !== "undefined" ? performance : null);
+        if (!perf || typeof perf.getEntriesByType !== "function") return;
+        const entries = perf.getEntriesByType("resource") || [];
+        for (const e of entries.slice(-500)) {
+          const nm = String((e && e.name) || "");
+          const m = /business[_-]?id=(\d{10,25})/i.exec(nm);
+          if (m) add("", m[1], "network");
+        }
+      } catch (_e) {}
     };
     const findSwitcherTrigger = (curName) => {
       try {
@@ -981,6 +1126,9 @@
     collectScriptHarvest();
     collectReactPropsHarvest();
     collectCookieStorageHarvest();
+    collectReactFiberHarvest();
+    collectMenuAttrHarvest();
+    collectPerformanceHarvest();
 
     // Portfolio switcher kholkar SAARE portfolios harvest karo. Live mobile
     // par menu der se render hota hai aur pehla tap kabhi miss hota hai —
@@ -1078,7 +1226,7 @@
           if (byId.size > lastCount) { lastCount = byId.size; stablePolls = 0; } else stablePolls += 1;
           // Retry taps TABHI jab koi overlay (menu ya dialog-sheet) khula na
           // ho — khule sheet ke neeche coordinate tap galat item (jaise
-          // Leave/Remove) par ja sakta hai (live incident v3.2.26).
+          // Leave/Remove) par ja sakta hai (live incident v3.2.27).
           const overlayOpen = menuPresent || dialogPresent;
           if (poll === 3 && !overlayOpen && byId.size <= 1) await tapTrigger("click");
           if (poll === 7 && !overlayOpen && byId.size <= 1) await tapTrigger("pointer");
@@ -1093,6 +1241,9 @@
         collectScriptHarvest();
         collectReactPropsHarvest();
         collectCookieStorageHarvest();
+        collectReactFiberHarvest();
+        collectMenuAttrHarvest();
+        collectPerformanceHarvest();
         try {
           doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
         } catch (_e) {}
@@ -1109,7 +1260,7 @@
   }
 
   /**
-   * NAYA Business Portfolio banao PDF details se (v3.2.26): portfolio
+   * NAYA Business Portfolio banao PDF details se (v3.2.27): portfolio
    * switcher kholkar "Create a business portfolio" tap karo, wizard me
    * Portfolio name = PDF legal name, First/Last name = proprietor (PDF),
    * Business email = PDF official email bharo, phir Create dabao.
@@ -1611,8 +1762,17 @@
     }
 
     // 8. Website (screenshot 01-34-51: "Website" — ONLY genuine HTTPS website!)
+    //    v3.2.27 (user rule): PDF me website blank ho to business name se
+    //    carrd website banao — slug (lowercase, non-alphanumerics hata kar)
+    //    + .carrd.co, e.g. "Vivek Parmacy" -> https://vivekparmacy.carrd.co
     if (/\bwebsite\b|\bweb\s*site\b/.test(textToMatch)) {
-      const w = profile.website;
+      let w = String(profile.website || "").trim();
+      if (w && /yopmail|tempmail|mailinator|example\.com/i.test(w)) w = "";
+      if (w && !/^https?:\/\//i.test(w) && /^[^\s]+\.[^\s]+$/.test(w)) w = "https://" + w.replace(/^\/\//, "");
+      if (!w && profile.business_name) {
+        const slug = String(profile.business_name).toLowerCase().replace(/[^a-z0-9]+/g, "");
+        if (slug.length >= 3) w = `https://${slug}.carrd.co`;
+      }
       if (w && /^https:\/\//i.test(w) && !/yopmail|tempmail|mailinator|example\.com/i.test(w)) {
         return { key: "website", label: "Website (HTTPS)", value: w };
       }
@@ -2255,11 +2415,31 @@
     //    slow devices the first click can toggle an already-open menu closed.
     let lastRes = { selected: false, reason: `Dropdown trigger not found for ${String(triggerPattern)}` };
     if (chosenTrig) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try { chosenTrig.click(); } catch (_e) {}
-        await sleep(450);
+      // v3.2.27 FIX (live bug): pehle dusri attempt me trigger dobara click
+      // ho jata tha aur khula menu BAND ho jata tha — phir India (virtualized
+      // list me, scroll kiye bina render hi nahi hota) kabhi mil hi nahi pata
+      // tha. Ab: menu pehle se khula hai to click hi nahi karte; ek baar
+      // kholkar option dhoondte hain, aur menu khula mile to seedha scroll
+      // phase me jate hain (toggle-close kabhi nahi).
+      const isDropdownMenuOpen = () => {
+        try {
+          if (chosenTrig.getAttribute && chosenTrig.getAttribute("aria-expanded") === "true") return true;
+        } catch (_e) {}
+        try {
+          const openMenus = Array.from(
+            doc.body.querySelectorAll('[role="listbox"], [role="menu"], [role="radiogroup"]')
+          ).filter((el) => !isInsideAssistant(el) && isElementVisible(el));
+          return openMenus.length > 0;
+        } catch (_e) { return false; }
+      };
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (!isDropdownMenuOpen()) {
+          try { chosenTrig.click(); } catch (_e) {}
+        }
+        await sleep(400);
         lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
         if (lastRes.selected) return lastRes;
+        if (isDropdownMenuOpen()) break;
       }
 
       // Scroll-and-select fallback: the Country picker is a SELECTION list
@@ -2298,11 +2478,16 @@
           await sleep(150);
           lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
           if (lastRes.selected) return lastRes;
-          for (let s = 0; s < 12; s++) {
+          for (let s = 0; s < 64; s++) {
             try {
-              container.scrollTop = (container.scrollTop || 0) + Math.max(200, Math.floor((container.clientHeight || 300) * 0.8));
+              container.scrollTop = (container.scrollTop || 0) + Math.max(200, Math.floor((container.clientHeight || 300) * 0.85));
             } catch (_e) {}
-            await sleep(180);
+            try {
+              if (typeof Event !== "undefined" && typeof container.dispatchEvent === "function") {
+                container.dispatchEvent(new Event("scroll", { bubbles: true }));
+              }
+            } catch (_e) {}
+            await sleep(110);
             lastRes = await clickDropdownOptionInDocument(doc, optionPattern, scope);
             if (lastRes.selected) return lastRes;
             if (typeof container.scrollHeight === "number" && (container.scrollTop || 0) >= container.scrollHeight - (container.clientHeight || 0)) break;

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "BM Verify Auto-Pilot & Udyam Extractor",
   "short_name": "BM Verify Pilot",
-  "version": "3.2.26",
-  "description": "Pro-level 100% local Udyam/MSME PDF extractor and 2-stage Meta Business Suite Auto-Pilot (Stage 1: Business Info -> Stage 2: Security Centre BM Verify) for business.facebook.com. Permanent selections: India, Sole Proprietorship, Not yet registered, Text message (SMS). Pauses for manual OTP/CAPTCHA and requires user approval before final Submit. This root manifest simply points at chrome_extension/ so loading the repo root OR the chrome_extension folder installs the identical v3.2.26 extension.",
+  "version": "3.2.27",
+  "description": "Pro-level 100% local Udyam/MSME PDF extractor and 2-stage Meta Business Suite Auto-Pilot (Stage 1: Business Info -> Stage 2: Security Centre BM Verify) for business.facebook.com. Permanent selections: India, Sole Proprietorship, Not yet registered, Text message (SMS). Pauses for manual OTP/CAPTCHA and requires user approval before final Submit. This root manifest simply points at chrome_extension/ so loading the repo root OR the chrome_extension folder installs the identical v3.2.27 extension.",
   "permissions": [
     "storage",
     "sidePanel",
