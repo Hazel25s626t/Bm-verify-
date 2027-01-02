@@ -17,16 +17,229 @@ EXT_DIR = REPO_ROOT / "chrome_extension"
 ZIP_PATH = REPO_ROOT / "downloads" / "bm-verify-chrome-extension.zip"
 
 
+def test_v3229_country_and_category_list_routines():
+    """v3.2.29: two live list-select failures fixed with dedicated routines.
+    (1) Business Info Country: the trigger box is EMPTY, so text-matching
+    never found it; selectCountryIndia resolves the trigger by LABEL
+    association (excluding the phone 'Country code' combobox), opens the
+    menu once, scrolls the role=listbox container and taps the India row.
+    (2) WhatsApp Category on laptop: same empty-trigger shape plus a
+    'Show more options' decoy; selectCategoryFromList mirrors the pattern
+    for 'Professional Services'. Both verify the trigger value afterwards.
+    The generic selectDropdownByLabel retry loop is also open-aware now
+    (no toggle-close). Pilot uses the dedicated routines first."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    assert "selectCountryIndia" in eng
+    assert "selectCategoryFromList" in eng
+    assert "bmLabelTextFor" in eng
+    assert "menuOpenNow2" in eng
+    assert "ENGINE.selectCountryIndia" in pilot
+    assert "ENGINE.selectCategoryFromList" in pilot
+
+
+def test_v3228_graph_businesses_scan():
+    """v3.2.28: portfolio scan via Graph API — technique taken from the
+    working 'FB Ads Manager Suite' extension the user supplied: an EAA*
+    access token embedded in Ads Manager/Business Suite page HTML is parsed
+    (access_token / __accessToken / accessToken / bare EAAB-family) and used
+    for GET graph.facebook.com/v20.0/me/businesses, returning every BM the
+    user belongs to (id + name + verification_status) with no switcher tap
+    and no temp tab. Token/file scope guards: token is memory-only (never
+    written to storage), CSP stays exact, no cookies permission is added."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    man = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
+    assert "parseBmAccessTokenFromHtml" in eng
+    assert "extractBmAccessTokenFromDoc" in eng
+    assert "normalizeGraphBusinesses" in eng
+    assert "scanBusinessesViaGraph" in bg
+    assert "me/businesses" in bg
+    assert "graph.facebook.com" in bg
+    assert "adsmanager.facebook.com/adsmanager/manage/campaigns" in bg
+    assert "https://graph.facebook.com/*" in man["host_permissions"]
+    assert "cookies" not in man["permissions"]
+
+
+def test_v3227_fiber_scan_country_list_and_carrd_website():
+    """v3.2.27: (1) Portfolio scan React-fiber harvest — live switcher shows
+    only names + '0 business assets' (no IDs in DOM text), so IDs are mined
+    from fiber memoizedProps (business objects / businesses arrays), menu
+    data-* attributes and network resource URLs. (2) Country India is a
+    selection LIST: the dropdown is opened once (never toggle-closed by a
+    retry click) and the virtualized list is scrolled until the India row
+    is rendered and tapped — no typing. (3) Website: blank PDF website is
+    derived from the business name as https://<slug>.carrd.co (user rule);
+    a scheme-less PDF domain gains https://; a real PDF website is kept."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    assert "collectReactFiberHarvest" in eng
+    assert "__reactFiber$" in eng
+    assert "collectMenuAttrHarvest" in eng
+    assert "collectPerformanceHarvest" in eng
+    assert "isDropdownMenuOpen" in eng
+    assert ".carrd.co" in eng
+    assert "derivedSlugHere" in pilot
+
+
+def test_v3226_scan_safety_and_cookie_harvest():
+    """v3.2.26: scan safety after the live 'Remove yourself from <portfolio>'
+    popup incident — danger dialogs are recognised and dismissed with
+    Cancel/Escape (never Remove/Leave), the trigger finder skips
+    remove/delete/manage elements, retry taps are topmost-gated with no
+    overlay open, and the wide scan reuses ONE background tab. Plus the
+    cookie/storage harvest: business IDs from document.cookie and
+    local/session storage without tapping the switcher."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "closeDangerPopupIfAny" in eng
+    assert "remove" in eng and "yourself" in eng
+    assert "isElementTopmostAtCenter" in eng
+    assert "collectCookieStorageHarvest" in eng
+    assert "wideScanViaTempTabMulti" in bg
+
+
+def test_v3225_portfolio_scan_strong_and_create_from_pdf():
+    """v3.2.25: portfolio scan harvests beyond the switcher menu (data
+    attributes, embedded script JSON, React props) with scroll-until-stall
+    polling; background wide scan visits three pages. Create-Portfolio
+    feature fills Meta's wizard from the PDF (name/proprietor/email) from
+    panel Tools and the dashboard; Meta's 2-portfolio limit is handled."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    index = (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    assert "collectScriptHarvest" in eng and "collectAttrHarvest" in eng
+    assert "collectReactPropsHarvest" in eng
+    assert "createBusinessPortfolioFromPdf" in eng
+    assert "requestCreatePortfolio" in pilot
+    assert "START_CREATE_PORTFOLIO" in bg
+    assert 'id="btn-create-portfolio"' in index
+
+
+def test_v3224_registered_default_with_dashboard_option():
+    """v3.2.24: BM-verification registration status defaults to 'Registered'
+    (form matches the Udyam certificate — approval friendly, unlocks the
+    WhatsApp 2,000 messaging-limit path). The dashboard select lets the user
+    switch to 'Not yet registered' themselves; the pilot falls back to
+    'Registered' when no choice is stored."""
+    store = (EXT_DIR / "js" / "store.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    index = (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    assert "PERMANENT_DEFAULTS_VERSION = 3" in store
+    assert 'registration_status_choice: "Registered"' in store
+    assert 'registration_status_choice || "Registered"' in pilot
+    assert 'value="Registered" selected' in index
+    assert 'value="Not yet registered"' in index
+
+
+def test_v3223_whatsapp_prefilled_display_name_kept():
+    """v3.2.23: WhatsApp profile step — a Facebook pre-filled display name is
+    NOT edited (pilot snapshot+restore of prefilledNameFields); only the
+    Category is selected. Empty name still falls back to the business name.
+    Native Category <select> is set via the React value-tracker bypass."""
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    assert "prefilledNameFields" in pilot
+    assert "use edit nahi kiya" in pilot
+    assert "HTMLSelectElement" in eng and "_valueTracker" in eng
+
+
+def test_v3222_always_cut_upload_and_mini_hide():
+    """v3.2.22: BM-verification upload — pre-existing files are ALWAYS cut
+    (per-zone crosses) and the stored original PDF attached fresh, even when
+    the name matches (no allMatchExpected guard); cut runs once per modal
+    entry (no cut/attach loop). Mini panel gains a Hide button that collapses
+    to a ⚡ dot; same dot brings it back."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "allMatchExpected" not in eng
+    assert "uploadCutPhaseDone" in pilot
+    assert "hud-mini-hide" in content and "hud-mini-dot" in content
+    assert "bm_verify_mini_hidden_v1" in content and "setMiniHidden" in content
+
+
+def test_v3221_master_never_stalls_or_loops():
+    """v3.2.21: MASTER anti-stall — sendBg timeouts (SW hang-proof ticks),
+    save success-toast confirms save, page-already-saved skip without flag,
+    fill-cycle cap (no infinite refill), junk portfolio-name cleaning,
+    panel version badge."""
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "stage1FillCycles" in pilot and "stage1_loop_guard" in pilot
+    assert "pageShowsSavedInfo" in pilot and "visibleAlertText" in pilot
+    assert "rawSendBg" in pilot
+    assert "expectedPfJunk" in pilot
+    assert "delete\\s+business" in eng
+    assert "EXT_VERSION" in content
+
+
+def test_v3220_pdf_preview_canvas_and_restore():
+    """v3.2.20: Preview PDF works everywhere — PDF.js canvas render primary
+    (mobile iframe PDF is blank), iframe fallback, reload-restore from the
+    stored blob/base64, panel PDF button deep-links to the preview tab."""
+    app = (EXT_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    idx = (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    css = (EXT_DIR / "css" / "styles.css").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "renderPdfPreview" in app and "ensurePdfPreviewRendered" in app
+    assert "pdf-pages" in idx and "pdf-page-canvas" in css
+    assert "OPEN_PDF_PREVIEW" in bg and "OPEN_PDF_PREVIEW" in content
+    assert "pdf-preview" in app  # dashboard deep-link hash handling
+
+
+def test_v3219_scan_all_portfolios_wide_and_mini_ui():
+    """v3.2.19: scan lists ALL account portfolios — polling harvest with
+    alternate trigger taps, name-only hints, temp-tab wide-scan fallback;
+    mini panel chips comfortably sized (were too compact)."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    bg = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    app = (EXT_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    assert "nameHints" in eng and "tapTrigger" in eng and "hintSet" in eng
+    assert "wideScanViaTempTab" in bg and "wideScan" in bg
+    assert "min-height: 42px" in content and "font-size: 13px" in content
+    assert "portfolio-hints" in app
+
+
+def test_v3218_master_no_loop_no_refill():
+    """v3.2.18: MASTER must never stall/loop at Stage 1 — already-saved skip,
+    countdown re-entry guard, MASTER advances regardless of config gate,
+    save-error tightening, WhatsApp-mode auto-navigate."""
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    assert "stage1AlreadySaved" in pilot and "stage1_skipped_advance" in pilot
+    assert "advancePending" in pilot and '"advancing"' in pilot
+    assert "stage1SaveFailures" in pilot
+    assert "whatsapp_navigate" in pilot
+
+
+def test_v3217_whatsapp_add_scoring_and_mini_portfolio_scan():
+    """v3.2.17: scoring-based WhatsApp +Add finder (duplicated "+ Add + Add"
+    safe, existing-row blacklist), bounded verify re-tap, zone-2 'licence'
+    spelling, always-open scrolling portfolio scan, mini-panel 🏢 button."""
+    eng = (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    pilot = (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    content = (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "searchRect" in eng and "best.score >= 40" in eng
+    assert "data-business-id" in eng
+    assert "waAddVerifyAttempts" in pilot
+    assert "licen[cs]e" in pilot
+    assert "hud-pf-mini" in content and "scanPortfoliosNow" in content and "tl-scan-pf" in content
+
+
 def test_manifest_v3_security_and_files() -> None:
     manifest_path = EXT_DIR / "manifest.json"
     assert manifest_path.exists()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     assert manifest["manifest_version"] == 3
-    assert manifest["version"] == "3.2.1"
+    assert manifest["version"] == "3.2.29"
     assert set(manifest["permissions"]) == {"storage", "sidePanel", "activeTab", "tabs", "scripting", "unlimitedStorage"}
     # Narrowly scoped ONLY to business.facebook.com — NEVER <all_urls> or wildcard facebook.com!
-    assert manifest["host_permissions"] == ["https://business.facebook.com/*"]
+    assert manifest["host_permissions"] == ["https://business.facebook.com/*", "https://adsmanager.facebook.com/*", "https://www.facebook.com/*", "https://graph.facebook.com/*"]
     assert len(manifest["content_scripts"]) == 1
     assert manifest["content_scripts"][0]["matches"] == ["https://business.facebook.com/*"]
     assert "js/meta_autofill_engine.js" in manifest["content_scripts"][0]["js"]
@@ -35,6 +248,16 @@ def test_manifest_v3_security_and_files() -> None:
 
     # Verify every referenced file exists
     assert (EXT_DIR / manifest["action"]["default_popup"]).exists()
+    csp = manifest.get("content_security_policy", {}).get("extension_pages", "")
+    # Chrome MV3 rejects the whole manifest if extension_pages CSP contains
+    # insecure values such as "blob:" (v3.2.16 load failure on Android/Helium).
+    assert "blob:" not in csp, csp
+    # Some Chromium builds (Android Helium) also reject a worker-src directive
+    # in MV3 extension_pages (v3.2.2 still failed to load). Keep the exact
+    # known-good v3.2.0 policy; workers fall back to script-src 'self',
+    # which covers the bundled vendor PDF.js worker.
+    assert "worker-src" not in csp, csp
+    assert csp == "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'", csp
     assert (EXT_DIR / manifest["side_panel"]["default_path"]).exists()
     assert (EXT_DIR / manifest["background"]["service_worker"]).exists()
     assert (EXT_DIR / manifest["icons"]["16"]).exists()
@@ -67,9 +290,45 @@ def test_manifest_v3_security_and_files() -> None:
     assert "cfg-auto-advance" in idx_html
 
     popup_html = (EXT_DIR / "popup.html").read_text(encoding="utf-8")
-    assert "btn-full-auto" in popup_html
-    assert "btn-stage1" in popup_html
-    assert "btn-stage2" in popup_html
+    assert "btn-master-run" in popup_html, "Popup needs the prominent MASTER run-all button"
+    assert "hud-master-run" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs the MASTER button"
+    assert "SET_PENDING_AUTOSTART" in (EXT_DIR / "background.js").read_text(encoding="utf-8"), "Background must persist autostart for MASTER cross-page continuation"
+    assert "SET_PENDING_AUTOSTART" in (EXT_DIR / "js" / "meta_autopilot_engine.js").read_text(encoding="utf-8")
+    assert "btn-fill-business-info" in popup_html, "Popup needs its separate Fill Business Information button"
+    assert "btn-start-bm-verify" in popup_html, "Popup needs its separate Start Business Verification button"
+    assert "btn-stop-all" in popup_html, "Popup needs its separate Stop All Process button"
+    assert "STOP_AUTOPILOT_ALL" in (EXT_DIR / "js" / "popup.js").read_text(encoding="utf-8")
+    assert "STOP_AUTOPILOT_ALL" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "hud-fill-business-info" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Fill button"
+    assert "hud-start-bm-verify" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs separate Start Verification button"
+    assert "hud-mini-task" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Mini (collapsed) panel needs the quick task buttons too"
+    assert "makePanelDraggable" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel must be draggable anywhere (header/pill grip)"
+    assert "quickActionsHtml" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Expanded panel needs the persistent Quick Actions (MASTER + separate + Stop)"
+    assert "hud-show-tab" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs the Show Active Tab option"
+    assert "tl-stage15" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Tools needs the WhatsApp Accounts page navigation"
+    assert "SHOW_ACTIVE_META_TAB" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "btn-show-active-tab" in popup_html, "Popup needs the Show Active Tab button"
+    assert "btn-show-active-tab" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs the Show Active Tab button"
+    # v3.2.16 portfolio scan & select (multi-portfolio)
+    assert "scanBusinessPortfolios" in (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8"), "Engine must scan portfolios/BMs from the Meta session"
+    assert "SCAN_PORTFOLIOS" in (EXT_DIR / "background.js").read_text(encoding="utf-8"), "Background must relay portfolio scans to the Meta tab"
+    assert "bm_active_portfolio_v1" in (EXT_DIR / "background.js").read_text(encoding="utf-8"), "Selected work portfolio must persist in storage"
+    assert "applyActivePortfolio" in (EXT_DIR / "background.js").read_text(encoding="utf-8"), "Launches must target the selected portfolio business_id"
+    assert "btn-scan-portfolios" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs the Scan BMs button"
+    assert "portfolio-grid" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs the portfolio cards grid"
+    assert "SCAN_PORTFOLIOS" in (EXT_DIR / "js" / "app.js").read_text(encoding="utf-8"), "Dashboard scan button must call the background scanner"
+    assert "wrongPortfolio" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel launches must reroute when the page is a different portfolio"
+    assert "hud-mini-stop" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Mini panel needs the Stop button"
+    assert "findWhatsAppAddButton" in (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8"), "Engine needs the correct WhatsApp + Add finder"
+    assert "hud-stop-btn" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8"), "Panel needs Stop All Process buttons"
+    assert "STOP_AUTOPILOT_ON_TAB" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
+    assert "findPrimaryMetaButton" in (EXT_DIR / "js" / "meta_autofill_engine.js").read_text(encoding="utf-8")
+    assert "btn-launch-whatsapp" in (EXT_DIR / "index.html").read_text(encoding="utf-8"), "Dashboard needs separate WhatsApp button"
+    assert "btn-stop-all" in (EXT_DIR / "index.html").read_text(encoding="utf-8")
+    assert "btn-whatsapp" in popup_html, "Popup must expose the Create WhatsApp Account option"
+    assert "running_whatsapp" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "WHATSAPP_URL" in (EXT_DIR / "background.js").read_text(encoding="utf-8")
+    assert "hud-start-whatsapp" in (EXT_DIR / "js" / "content_meta_autofill.js").read_text(encoding="utf-8")
 
 
 def test_extension_js_modules_pass_syntax_and_logic_in_node() -> None:
@@ -152,15 +411,15 @@ assert.equal(ef.date_of_udyam_registration, '12/01/2026');
 const st = buildInitialState();
 assert.equal(defaultPilotConfig().country, 'India');
 assert.equal(defaultPilotConfig().business_type, 'Sole Proprietorship');
-assert.equal(defaultPilotConfig().registration_status_choice, 'Not yet registered');
+assert.equal(defaultPilotConfig().registration_status_choice, 'Registered');
 assert.equal(defaultPilotConfig().verification_method_choice, 'Text message (SMS)');
-// Migration: a v3.1.0-saved profile (no permanent_defaults_version, Registered) -> permanent default
-assert.equal(normalizePilotConfig({ registration_status_choice: 'Registered' }).registration_status_choice, 'Not yet registered');
+// Migration: a pre-v3.2.24 profile (permanent_defaults_version < 3, 'Not yet registered') -> migrated once to 'Registered'
+assert.equal(normalizePilotConfig({ registration_status_choice: 'Not yet registered' }).registration_status_choice, 'Registered');
 assert.equal(normalizePilotConfig({ registration_status_choice: 'Registered' }).country, 'India');
-// Explicit user choice made in the same save is respected and stamped v2
-const explicitCfg = normalizePilotConfig({ registration_status_choice: 'Registered' }, { explicitRegistrationChoice: true });
-assert.equal(explicitCfg.registration_status_choice, 'Registered');
-assert.equal(normalizePilotConfig(explicitCfg).registration_status_choice, 'Registered');
+// Explicit dashboard choice made in the same save is respected and stamped v3 (user can switch back anytime)
+const explicitCfg = normalizePilotConfig({ registration_status_choice: 'Not yet registered' }, { explicitRegistrationChoice: true });
+assert.equal(explicitCfg.registration_status_choice, 'Not yet registered');
+assert.equal(normalizePilotConfig(explicitCfg).registration_status_choice, 'Not yet registered');
 st.mode = 'pdf';
 st.original_pdf = { filename: 'udyam.pdf', sha256: 'a'.repeat(64), readable: true, hash_verified: true };
 st.original_extracted = { ...ef };
@@ -276,15 +535,15 @@ def test_real_meta_15_screen_autopilot_dom_simulation() -> None:
         check=False,
     )
     assert res.returncode == 0, f"DOM simulation failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
-    assert "ALL 15 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
+    assert "ALL 72 REAL-SCREEN AUTO-PILOT DOM TESTS PASSED!" in res.stdout
 
 
 def test_root_manifest_points_at_v32_extension() -> None:
-    """Loading the repo root must install the same v3.2.1 extension (no legacy trap)."""
+    """Loading the repo root must install the same v3.2.29 extension (no legacy trap)."""
     import json as _json
 
     root_manifest = _json.loads((REPO_ROOT / "manifest.json").read_text(encoding="utf-8"))
-    assert root_manifest["version"] == "3.2.1"
+    assert root_manifest["version"] == "3.2.29"
     assert root_manifest["background"]["service_worker"] == "chrome_extension/background.js"
     assert root_manifest["action"]["default_popup"] == "chrome_extension/popup.html"
     referenced = [

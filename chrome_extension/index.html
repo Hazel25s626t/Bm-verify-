@@ -13,7 +13,7 @@
       <div class="brand">
         <div class="brand-logo">⚡</div>
         <div>
-          <div class="brand-title">BM Verify Auto-Pilot <span class="ver-pill">v3.2.1 PRO</span></div>
+          <div class="brand-title">BM Verify Auto-Pilot <span class="ver-pill">v3.2.29 PRO</span></div>
           <div class="brand-sub">Official Udyam PDF → Business Info → Security Centre BM Verify</div>
         </div>
       </div>
@@ -100,21 +100,54 @@
         </div>
 
         <!-- PRIMARY 1-CLICK LAUNCH CTA -->
-        <button class="btn btn-launch" id="btn-launch-full-auto" type="button">
-          ⚡ Launch Full Auto-Verification (Business Info → BM Verify)
+        <button class="btn btn-launch btn-master" id="btn-launch-full-auto" type="button">
+          🚀 MASTER — Run All in Order: Business Information → WhatsApp Account → BM Verification
         </button>
 
         <div class="launch-grid">
-          <button class="btn btn-indigo" id="btn-launch-stage1" type="button">1 · Fill Business Info</button>
-          <button class="btn btn-indigo" id="btn-launch-stage2" type="button">2 · Auto-Run BM Verify</button>
+          <button class="btn btn-indigo" id="btn-launch-stage1" type="button">📋 Fill Business Information</button>
+          <button class="btn btn-indigo" id="btn-launch-whatsapp" type="button">💬 Create WhatsApp Account</button>
+          <button class="btn btn-indigo" id="btn-launch-stage2" type="button">🛡️ Start Business Verification</button>
+          <button class="btn btn-red" id="btn-stop-all" type="button">🛑 Stop All Process</button>
           <button class="btn btn-outline" id="btn-attach-pdf-meta" type="button">📎 Attach Original PDF</button>
           <button class="btn btn-outline" id="btn-show-hud-meta" type="button">🛡️ Open Floating HUD</button>
+          <button class="btn btn-outline" id="btn-show-active-tab" type="button">📺 Show Active Meta Tab</button>
         </div>
 
         <div class="safety-note">
           <strong>Safety Guardrails:</strong> Scoped strictly to <code>business.facebook.com</code> · Auto-overwrites stale entries (<code>INDIA</code>, <code>yopmail.com</code>) · Hard-pauses for manual OTP/CAPTCHA and auto-resumes · Requires your explicit approval before final Submit.
         </div>
       </article>
+    </section>
+
+    <!-- STEP 1.6: PORTFOLIO SCAN & SELECT (multiple Business Portfolios / BMs) -->
+    <section class="card" id="portfolios-section">
+      <div class="section-label">🏢 Business Portfolios (BMs) — Scan Karo, Select Karo, Kaam Usi Par</div>
+      <p class="hint">Multiple portfolios hain to pehle yahan se <strong>Scan</strong> karke list banao, phir jis portfolio par work karna hai use <strong>🎯 Use this Portfolio</strong> se select karo. Uske baad Fill / WhatsApp / BM Verify / MASTER — saare buttons <strong>usi selected portfolio</strong> par chalenge. Scan khule hue Meta Business Suite tab (current session) se hota hai aur portfolio switcher bhi kholkar dekhta hai. Koi portfolio miss ho jaye to neeche naam + BM ID manually add kar sakte ho.</p>
+      <div class="pf-stats">
+        <div class="pf-stat">Total Portfolios: <strong id="pf-count">0</strong></div>
+        <div class="pf-stat">🎯 Selected: <strong id="pf-selected-name">Koi select nahi</strong></div>
+      </div>
+      <div class="launch-grid">
+        <button class="btn btn-indigo" id="btn-scan-portfolios" type="button">🔍 Scan BMs from Meta Session</button>
+        <button class="btn btn-indigo" id="btn-create-portfolio" type="button">➕ Create Portfolio from PDF</button>
+        <button class="btn btn-outline" id="btn-clear-active-pf" type="button">Selected Clear Karo</button>
+      </div>
+      <div id="pf-msg" class="hint" role="status"></div>
+      <div class="pf-grid" id="portfolio-grid"></div>
+      <div class="pf-grid" id="portfolio-hints"></div>
+      <div class="section-label" style="margin-top:14px">Manual Add (scan me miss ho to)</div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="pf-name">Portfolio Name</label>
+          <input id="pf-name" type="text" placeholder="e.g. My Agency" />
+        </div>
+        <div class="field">
+          <label for="pf-id">Business Portfolio ID (BM ID)</label>
+          <input id="pf-id" type="text" inputmode="numeric" placeholder="e.g. 123456789012345" />
+        </div>
+      </div>
+      <button class="btn btn-green" id="btn-pf-add" type="button">＋ Add Portfolio</button>
     </section>
 
     <!-- STEP 2: VERIFY EXTRACTED DETAILS & AUTO-PILOT CONFIG -->
@@ -246,10 +279,10 @@
               </select>
             </div>
             <div class="field">
-              <label for="cfg-reg-status">Registration Status — Permanent for this workflow</label>
+              <label for="cfg-reg-status">Registration Status (BM verification — dashboard se kabhi bhi badlo)</label>
               <select id="cfg-reg-status">
-                <option value="Not yet registered" selected>Not yet registered (permanent — Sole Proprietorship / individual)</option>
-                <option value="Registered">Registered (Official Udyam MSME)</option>
+                <option value="Not yet registered">Not yet registered</option>
+                <option value="Registered" selected>Registered — Udyam/MSME certificate match (recommended)</option>
               </select>
             </div>
             <div class="field">
@@ -284,6 +317,13 @@
               </div>
             </label>
             <label class="toggle-item">
+              <input type="checkbox" id="cfg-whatsapp-before" checked />
+              <div>
+                <strong>Create WhatsApp Business account before BM verification</strong>
+                <span>After Stage 1 fills Business Info: creates the WhatsApp account with your business name, <b>Professional Services</b> category and <b>Display name only</b> — any code/CAPTCHA stays manual — then BM verification as usual.</span>
+              </div>
+            </label>
+            <label class="toggle-item">
               <input type="checkbox" id="cfg-auto-nav" checked />
               <div>
                 <strong>Auto-continue Stage 1 → Stage 2 after Business Info saves</strong>
@@ -308,7 +348,7 @@
         <button class="tab-btn active" data-tab="checklist" role="tab" aria-selected="true" type="button">✅ Readiness Checklist</button>
         <button class="tab-btn" data-tab="audit" role="tab" aria-selected="false" type="button">🔍 Meta Screen Audit &amp; 13-Step Preview</button>
         <button class="tab-btn" data-tab="pdf" role="tab" aria-selected="false" type="button">📄 Original PDF Viewer</button>
-        <button class="tab-btn" data-tab="install" role="tab" aria-selected="false" type="button">⬇ Download &amp; Install v3.2.1</button>
+        <button class="tab-btn" data-tab="install" role="tab" aria-selected="false" type="button">⬇ Download &amp; Install v3.2.29</button>
       </div>
 
       <!-- TAB 1: CHECKLIST -->
@@ -331,7 +371,7 @@
             <div id="audit-results" class="audit-results"></div>
           </div>
           <div>
-            <h3 class="sub-h">Exact 13-Screen Meta Flow Covered by Auto-Pilot</h3>
+            <h3 class="sub-h">Exact Meta Flow Covered by Auto-Pilot (Business Info → WhatsApp → BM Verify)</h3>
             <p class="muted small">Every screen observed in real Meta Business Suite (Business Info + Security Centre BM Verify):</p>
             <ol class="flow-list" id="flow-preview-list"></ol>
           </div>
@@ -348,7 +388,9 @@
             <span id="pdf-viewer-meta" class="mono small"></span>
             <a id="pdf-open-newtab" class="btn btn-xs" target="_blank" rel="noopener">↗ Open in New Tab</a>
           </div>
-          <iframe id="pdf-viewer-frame" title="Original Udyam PDF Preview"></iframe>
+          <div id="pdf-preview-err" class="empty-box" hidden>Is device par canvas preview nahi ban paya — neeche original viewer dikh raha hai, ya upar 'Open in New Tab' dabayein.</div>
+          <div id="pdf-pages" class="pdf-pages"></div>
+          <iframe id="pdf-viewer-frame" title="Original Udyam PDF Preview" hidden></iframe>
         </div>
       </div>
 
@@ -356,18 +398,18 @@
       <div class="tab-pane" id="pane-install">
         <div class="install-grid">
           <div class="install-box">
-            <h3 class="sub-h">Install v3.2.1 Pro Extension in Chrome / Brave (30 seconds)</h3>
+            <h3 class="sub-h">Install v3.2.29 Pro Extension in Chrome / Brave (30 seconds)</h3>
             <ol class="install-steps">
-              <li><strong>Download &amp; Unzip</strong> the v3.2.1 extension package using the button on the right.</li>
+              <li><strong>Download &amp; Unzip</strong> the v3.2.29 extension package using the button on the right.</li>
               <li>Open <code>chrome://extensions</code> (or <code>brave://extensions</code>) and turn ON <strong>Developer mode</strong> (top-right).</li>
               <li>Click <strong>Load unpacked</strong> and select the unzipped <code>bm-verify-chrome-extension</code> folder.</li>
               <li>Pin <strong>BM Verify Pilot</strong> to your toolbar, drop your Udyam PDF, and click <strong>Launch Full Auto-Verification</strong>!</li>
             </ol>
           </div>
           <div class="install-box install-dl">
-            <div class="dl-title">BM Verify Auto-Pilot v3.2.1</div>
+            <div class="dl-title">BM Verify Auto-Pilot v3.2.29</div>
             <div class="muted small">Manifest V3 · Zero external servers · Scoped strictly to business.facebook.com</div>
-            <a class="btn btn-green" id="btn-download-zip" href="/downloads/bm-verify-chrome-extension.zip" download>⬇ Download Chrome Extension ZIP (v3.2.1)</a>
+            <a class="btn btn-green" id="btn-download-zip" href="/downloads/bm-verify-chrome-extension.zip" download>⬇ Download Chrome Extension ZIP (v3.2.29)</a>
             <div class="mono small muted" id="ext-mode-note"></div>
           </div>
         </div>
@@ -376,7 +418,7 @@
   </main>
 
   <footer class="footer">
-    <span>BM Verify Auto-Pilot v3.2.1 · Udyam PDF → Business Info → Security Centre BM Verify</span>
+    <span>BM Verify Auto-Pilot v3.2.29 · Udyam PDF → Business Info → Security Centre BM Verify</span>
     <span>Strict Safety: No OTP/CAPTCHA bypass · No unreviewed final submit · Original PDF unmodified</span>
   </footer>
 

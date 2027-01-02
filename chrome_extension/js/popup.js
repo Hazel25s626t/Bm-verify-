@@ -30,9 +30,10 @@ function showMsg(text, ok = true) {
 }
 
 async function refresh() {
-  const [profRes, tabRes] = await Promise.all([
+  const [profRes, tabRes, pfRes] = await Promise.all([
     sendBg({ type: "GET_PROFILE_STATE" }),
     sendBg({ type: "GET_META_TAB_STATUS" }),
+    sendBg({ type: "GET_PORTFOLIO_STATE" }),
   ]);
 
   const state = profRes && profRes.ok ? profRes.state : null;
@@ -81,6 +82,14 @@ async function refresh() {
 
   $("btn-open-dash").textContent =
     biz && !isDemo ? "📊 Open Pro Dashboard & Edit Details" : "🚀 Open Pro Dashboard & Upload PDF";
+
+  const pfEl = $("popup-active-portfolio");
+  if (pfEl) {
+    const act = pfRes && pfRes.ok ? pfRes.active : null;
+    pfEl.textContent = act
+      ? `🏢 Selected portfolio: ${act.name || ""} (${act.id}) — saara kaam isi par hoga`
+      : "🏢 Portfolio: select nahi hai — Dashboard me Scan & Select karo";
+  }
 }
 
 $("btn-open-dash").addEventListener("click", () => {
@@ -88,22 +97,52 @@ $("btn-open-dash").addEventListener("click", () => {
   window.close();
 });
 
-$("btn-full-auto").addEventListener("click", async () => {
+$("btn-open-portfolios").addEventListener("click", () => {
+  sendBg({ type: "OPEN_FULL_TAB" });
+  window.close();
+});
+
+$("btn-master-run").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
-  if (r && r.ok) showMsg("⚡ Auto-Pilot launched on Meta Business Suite!", true);
-  else showMsg((r && r.error) || "Failed to launch Auto-Pilot.", false);
+  if (r && r.ok)
+    showMsg("🚀 MASTER started: ① Fill Business Information → ② Create WhatsApp Account → ③ Start Business Verification — one by one automatically. OTP/CAPTCHA par rukega, final Submit aapke approval se hoga. 🛑 Stop All Process kabhi bhi dabayein.", true);
+  else showMsg((r && r.error) || "Failed to launch MASTER Auto-Pilot.", false);
 });
 
-$("btn-stage1").addEventListener("click", async () => {
+$("btn-fill-business-info").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage1", openFreshPage: true });
-  if (r && r.ok) showMsg("▶ Stage 1 (Business Info) launched!", true);
-  else showMsg((r && r.error) || "Could not launch Stage 1.", false);
+  if (r && r.ok) showMsg("▶ Fill Business Information launched (opens Business Info in Meta)!", true);
+  else showMsg((r && r.error) || "Could not launch Fill Business Information.", false);
 });
 
-$("btn-stage2").addEventListener("click", async () => {
+$("btn-start-bm-verify").addEventListener("click", async () => {
   const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
-  if (r && r.ok) showMsg("▶ Stage 2 (BM Verify Security Centre) launched!", true);
-  else showMsg((r && r.error) || "Could not launch Stage 2.", false);
+  if (r && r.ok)
+    showMsg("▶ Start Business Verification launched — opens Security Centre and taps Start verification / Continue / the primary blue button.", true);
+  else showMsg((r && r.error) || "Could not launch Business Verification.", false);
+});
+
+$("btn-stop-all").addEventListener("click", async () => {
+  const r = await sendBg({ type: "STOP_AUTOPILOT_ALL" });
+  if (r && r.ok && r.stopped) showMsg("🛑 All Auto-Pilot process stopped on Meta tab.", true);
+  else if (r && r.ok) showMsg(r.message || "Nothing was running — Auto-Pilot is stopped.", true);
+  else showMsg((r && r.error) || "Could not stop Auto-Pilot.", false);
+});
+
+$("btn-whatsapp").addEventListener("click", async () => {
+  const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+  if (r && r.ok)
+    showMsg(
+      "💬 WhatsApp creation launched — opens WhatsApp accounts and creates with your business name (Professional Services · Display name only). Any code/CAPTCHA stays manual.",
+      true
+    );
+  else showMsg((r && r.error) || "Could not launch WhatsApp creation.", false);
+});
+
+$("btn-show-active-tab").addEventListener("click", async () => {
+  const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+  if (r && r.ok) showMsg("📺 Active Meta tab saamne la diya — panel wahin khula hai.", true);
+  else showMsg((r && r.error) || "Could not show the active Meta tab.", false);
 });
 
 $("btn-hud").addEventListener("click", async () => {

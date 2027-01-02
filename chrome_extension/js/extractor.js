@@ -1,5 +1,5 @@
 /**
- * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.1).
+ * 100% Client-Side, Read-Only Udyam / MSME / Business Certificate PDF Extractor (v3.2.29).
  *
  * Uses bundled PDF.js (vendor/pdf.min.mjs + vendor/pdf.worker.min.mjs) with
  * automatic main-thread fallback for strict Brave/Chrome MV3 CSPs, plus optional
@@ -1212,7 +1212,8 @@ export async function extractUdyamFromPdfFile(file) {
       // Strict Brave / MV3 CSP fallbacks (PDF.js v4 removed the fake-worker
       // path — setting workerSrc="" only falls back to a wrong default URL):
       //  Tier 1b: explicit module Worker instance via workerPort.
-      //  Tier 1c: blob-shim module worker (manifest CSP allows worker-src blob:).
+      //  Tier 1c: blob-shim module worker (only where page CSP permits blob: workers,
+      //  e.g. the local web preview; MV3 extension_pages forbids blob: in manifest CSP).
       const workerUrl = new URL("../vendor/pdf.worker.min.mjs", import.meta.url).href;
       let lastErr = _workerErr;
       if (typeof Worker !== "undefined") {

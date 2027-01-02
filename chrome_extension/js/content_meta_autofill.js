@@ -1,5 +1,5 @@
 /**
- * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.1).
+ * Pro-Level Floating Auto-Pilot HUD for https://business.facebook.com/* (v3.2.29).
  *
  * Modern Linear/Stripe-inspired floating Shadow DOM HUD:
  *  - Mounts on document.documentElement (never wiped by Meta React re-renders) with watchdog.
@@ -12,6 +12,16 @@
 (function () {
   "use strict";
 
+  // Panel par version dikhao taaki screenshot se turant pata chale kaunsa
+  // version install hai (purani reports me yahi sabse bada confusion tha).
+  const EXT_VERSION = (() => {
+    try {
+      return (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || "";
+    } catch (_e) {
+      return "";
+    }
+  })();
+
   const ENGINE = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutofillEngine) || null;
   const PILOT_MOD = (typeof globalThis !== "undefined" && globalThis.BmVerifyAutopilotEngine) || null;
   if (!ENGINE) return;
@@ -23,7 +33,19 @@
   }
 
   let currentState = null;
+  let activePortfolio = null; // Dashboard Scan & Select se chuna hua target portfolio {name,id}
   let panelExpanded = true;
+  // Mini panel hide state: 🙈 Hide dabane par sirf chhota ⚡ dot dikhta hai;
+  // wahi dot dabane par mini panel wapas. Choice pages par yaad rehti hai.
+  let miniHidden = false;
+  try { miniHidden = localStorage.getItem("bm_verify_mini_hidden_v1") === "1"; } catch (_e) {}
+  const setMiniHidden = (v) => {
+    miniHidden = Boolean(v);
+    try {
+      if (miniHidden) localStorage.setItem("bm_verify_mini_hidden_v1", "1");
+      else localStorage.removeItem("bm_verify_mini_hidden_v1");
+    } catch (_e) {}
+  };
   let activeDrawer = ""; // "" | "edit" | "copy" | "tools"
   let manualStatusMsg = "";
 
@@ -51,6 +73,10 @@
   async function refreshState() {
     const res = await sendBg({ type: "GET_PROFILE_STATE" });
     if (res && res.ok && res.state) currentState = res.state;
+    try {
+      const pf = await sendBg({ type: "GET_PORTFOLIO_STATE" });
+      if (pf && pf.ok) activePortfolio = pf.active || null;
+    } catch (_e) {}
   }
 
   async function copyText(text, btnEl) {
@@ -73,6 +99,76 @@
         })
       : null;
 
+  const PANEL_POS_KEY = "bm_verify_panel_pos_v1";
+  function loadPanelPos() {
+    try {
+      const raw = localStorage.getItem(PANEL_POS_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed.left === "number" && typeof parsed.top === "number" ? parsed : null;
+    } catch (_e) { return null; }
+  }
+  function savePanelPos(pos) {
+    try { localStorage.setItem(PANEL_POS_KEY, JSON.stringify(pos)); } catch (_e) {}
+  }
+  function applyPanelPos(host, pos) {
+    if (!host || !pos) return;
+    const w = host.offsetWidth || 360;
+    const h = host.offsetHeight || 120;
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 640;
+    const left = Math.min(Math.max(6, pos.left), Math.max(6, vw - w - 6));
+    const top = Math.min(Math.max(6, pos.top), Math.max(6, vh - Math.min(h, vh) - 6));
+    host.style.setProperty("right", "auto", "important");
+    host.style.setProperty("left", `${left}px`, "important");
+    host.style.setProperty("top", `${top}px`, "important");
+  }
+  // Drag the panel anywhere by its header/pill (like moving a tab/window).
+  // Position persists across page reloads; double-click resets to top-right.
+  // A drag suppresses the trailing click so buttons don't fire accidentally.
+  function makePanelDraggable(host, handle) {
+    if (!host || !handle || handle.__bmDragWired) return;
+    handle.__bmDragWired = true;
+    handle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const rect = host.getBoundingClientRect();
+      let moved = false;
+      const onMove = (e) => {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        handle.style.cursor = "grabbing";
+        applyPanelPos(host, { left: rect.left + dx, top: rect.top + dy });
+      };
+      const onUp = () => {
+        document.removeEventListener("pointermove", onMove, true);
+        document.removeEventListener("pointerup", onUp, true);
+        handle.style.cursor = "";
+        if (moved) {
+          const r2 = host.getBoundingClientRect();
+          savePanelPos({ left: r2.left, top: r2.top });
+          const suppress = (ce) => {
+            ce.stopPropagation();
+            ce.preventDefault();
+            document.removeEventListener("click", suppress, true);
+          };
+          document.addEventListener("click", suppress, true);
+          setTimeout(() => document.removeEventListener("click", suppress, true), 400);
+        }
+      };
+      document.addEventListener("pointermove", onMove, true);
+      document.addEventListener("pointerup", onUp, true);
+    });
+    handle.addEventListener("dblclick", () => {
+      try { localStorage.removeItem(PANEL_POS_KEY); } catch (_e) {}
+      host.style.setProperty("left", "auto", "important");
+      host.style.setProperty("right", "16px", "important");
+      host.style.setProperty("top", "72px", "important");
+    });
+  }
+
   function ensureHost() {
     let host = document.getElementById(HOST_ID);
     if (!host) {
@@ -89,6 +185,11 @@
     } else if (!host.__bmShadow) {
       host.__bmShadow = host.attachShadow({ mode: "open" });
     }
+    applyPanelPos(host, loadPanelPos());
+    if (!host.__bmResizeWired) {
+      host.__bmResizeWired = true;
+      window.addEventListener("resize", () => applyPanelPos(host, loadPanelPos()));
+    }
     return host.__bmShadow;
   }
 
@@ -96,7 +197,7 @@
     if (!snap.hasProfile) return { label: "Setup Required", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
     if (snap.mode === "paused_for_manual") return { label: "Your Turn (OTP / CAPTCHA)", dot: "#f59e0b", pillBg: "#fef3c7", pillFg: "#92400e" };
     if (snap.mode === "awaiting_submit_approval") return { label: "Ready for Final Review", dot: "#3b82f6", pillBg: "#dbeafe", pillFg: "#1e40af" };
-    if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+    if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2" || snap.mode === "running_whatsapp") {
       return { label: "Auto-Pilot Active", dot: "#10b981", pulse: true, pillBg: "#d1fae5", pillFg: "#065f46" };
     }
     if (snap.mode === "completed_stage2") return { label: "Submitted to Meta", dot: "#10b981", pillBg: "#d1fae5", pillFg: "#065f46" };
@@ -125,28 +226,255 @@
     const stage1Url = ENGINE.STAGE1_BUSINESS_INFO_URL;
     const stage2Url = ENGINE.STAGE2_SECURITY_CENTER_URL;
 
+    // Shared launcher for mini-panel + setup-state buttons: runs the mode
+    // right here when already on its page, otherwise opens the right Meta
+    // page (background preserves business_id + autostarts). Without a real
+    // Udyam PDF it opens the dashboard instead of failing silently.
+    const launchByMode = async (mode) => {
+      manualStatusMsg = "";
+      if (!profile.business_name || profile.is_demo) {
+        manualStatusMsg = "📄 Pehle apna Udyam PDF upload karein — Pro Dashboard khul raha hai (bina PDF ke koi kaam nahi hoga).";
+        panelExpanded = true;
+        render();
+        sendBg({ type: "OPEN_FULL_TAB" });
+        return;
+      }
+      const hereRe = {
+        running_full: /(business_info|whatsapp_accounts|security_center)/,
+        running_stage1: /business_info/,
+        running_whatsapp: /whatsapp_accounts/,
+        running_stage2: /security_center/,
+      }[mode];
+      let wrongPortfolio = false;
+      try {
+        const curBid = new URL(location.href).searchParams.get("business_id") || "";
+        wrongPortfolio = Boolean(activePortfolio && activePortfolio.id && curBid && curBid !== String(activePortfolio.id));
+      } catch (_e) {}
+      if (pilot && hereRe && hereRe.test(location.href) && !wrongPortfolio) {
+        pilot.startPilot(mode);
+      } else {
+        const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode, openFreshPage: true });
+        manualStatusMsg =
+          r && r.ok ? "🚀 Auto-Pilot started — sahi page khul raha hai, process wahin se automatic chalega." : (r && r.error) || "Could not launch Auto-Pilot.";
+        panelExpanded = true;
+        render();
+      }
+    };
+    const stopAllNow = (expand = true) => {
+      if (pilot) pilot.stopPilot();
+      sendBg({ type: "STOP_AUTOPILOT_ALL" });
+      manualStatusMsg = "🛑 All Auto-Pilot process stopped. Alag‑alag kaam ke liye upar wale buttons kabhi bhi dabayein.";
+      if (expand) panelExpanded = true;
+      render();
+    };
+    // Mini panel / Tools se direct portfolio scan (is Facebook account ke saare BMs)
+    const scanPortfoliosNow = async () => {
+      manualStatusMsg = "🔍 Portfolios scan kar raha hoon — is Facebook account ke saare Business Portfolios dhundh raha hoon…";
+      panelExpanded = true;
+      render();
+      try {
+        const res = await ENGINE.scanBusinessPortfolios(document);
+        const found = (res && res.candidates) || [];
+        const cur = await sendBg({ type: "GET_PORTFOLIO_STATE" }).catch(() => null);
+        const existing = (cur && cur.portfolios) || [];
+        const setRes = await sendBg({ type: "SET_PORTFOLIOS", portfolios: [...found, ...existing] });
+        if (!((cur && cur.active)) && res.current && res.current.id) {
+          await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: res.current.name || "", id: String(res.current.id) } });
+        }
+        const total = (setRes && setRes.portfolios) || [...found, ...existing];
+        const hintsNow = (res && res.nameHints) || [];
+        manualStatusMsg = `🔍 Scan complete: is session se ${found.length} portfolio(s) mile (total saved: ${total.length}).${hintsNow.length ? ` Switcher me ${hintsNow.length} aur naam mile jinka BM ID nahi mila (${hintsNow.slice(0, 3).join(", ")}) — Dashboard → 🏢 Portfolios me hints se unke ID add karo.` : ""} Kaunsa use karna hai Dashboard → 🏢 Portfolios section me select karo — saare cards wahan dikhenge.${res.graphScan ? " 📡 Graph API se bhi saare BMs mile." : ""}${res.dangerPopup ? " ⚠️ Scan ke dauran Meta ka remove-dialog aa gaya tha — use band kar diya gaya, kuch bhi remove/delete NAHI hua." : ""}`;
+      } catch (e) {
+        manualStatusMsg = `Scan fail: ${String((e && e.message) || e)} — Meta tab reload karke dobara try karein.`;
+      }
+      await refreshState().catch(() => {});
+      render();
+    };
+
+    // Panel Tools / dashboard se: PDF details se NAYA Business Portfolio banao
+    const createPortfolioNow = async () => {
+      panelExpanded = true;
+      manualStatusMsg = "🏢 Naya Business Portfolio (PDF se) bana raha hoon — switcher me Create option dhundh raha hoon…";
+      render();
+      try {
+        if (!pilot || typeof pilot.requestCreatePortfolio !== "function") {
+          manualStatusMsg = "Pilot load nahi hua — Meta tab reload karke dobara try karein.";
+        } else {
+          const r = await pilot.requestCreatePortfolio();
+          manualStatusMsg = (r && r.message) || "🏢 Create Portfolio flow chala — panel logs me details dekho.";
+        }
+      } catch (e) {
+        manualStatusMsg = `Create Portfolio fail: ${String((e && e.message) || e)}`;
+      }
+      await refreshState().catch(() => {});
+      render();
+    };
+
+    const tapPencilOnly = async () => {
+      manualStatusMsg = "✏️ Business details wala pencil (Edit) tap kar raha hoon…";
+      panelExpanded = true;
+      render();
+      const ok = await openBusinessEditAndWait(9000);
+      await refreshState().catch(() => {});
+      if (ok) {
+        manualStatusMsg = "✏️ Pencil tap ho gaya — Business details editor khul gaya hai. Ab '📋 Fill Business Information' dabayein (Auto-Pilot chal raha ho to fill khud ho jayega).";
+      } else {
+        let diag = "";
+        try {
+          const d = ENGINE.diagnoseCurrentMetaPage(document);
+          diag = ` (headings=${d.heading_candidates}, editButtons=${d.edit_like_buttons})`;
+        } catch (_e) {}
+        manualStatusMsg = `✏️ Pencil tap nahi hua${diag} — sahi pencil "Business details" section ke saamne wala Edit hai; ek baar khud tap karke dekhein, editor khulte hi Fill dabayein.`;
+      }
+      render();
+    };
+
+    const showActiveTabNow = async () => {
+      manualStatusMsg = "📺 Extension wala tab saamne la raha hoon…";
+      panelExpanded = true;
+      render();
+      const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+      manualStatusMsg =
+        r && r.ok ? "📺 Yehi tab hai jahan extension work kar raha hai — panel yahin dikhega." : (r && r.error) || "Meta tab nahi mila.";
+      render();
+    };
+
+    if (!panelExpanded && miniHidden) {
+      shadow.innerHTML = `
+        <style>
+          .mini-dot {
+            width: 52px; height: 52px; border-radius: 50%;
+            border: 2px solid rgba(129,140,248,0.9); background: #0b1120; color: #fff;
+            font-size: 22px; line-height: 1; cursor: pointer;
+            box-shadow: 0 8px 24px rgba(15,23,42,0.45);
+            display: flex; align-items: center; justify-content: center; touch-action: none;
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          }
+          .mini-dot:active { background: #1e1b4b; }
+        </style>
+        <button class="mini-dot" id="hud-mini-dot" type="button" title="BM Verify Pilot wapas dikhao — tap = mini panel, drag = jagah badlo">⚡</button>
+      `;
+      const dotEl = shadow.getElementById("hud-mini-dot");
+      if (dotEl) {
+        dotEl.addEventListener("click", () => {
+          setMiniHidden(false);
+          render();
+        });
+        try { makePanelDraggable(shadow.host, dotEl); } catch (_e) {}
+      }
+      return;
+    }
+
     if (!panelExpanded) {
       shadow.innerHTML = `
         <style>
           .launcher {
             display: inline-flex; align-items: center; gap: 8px;
             background: #0b1120; color: #f8fafc; border: 1.5px solid rgba(99,102,241,0.6);
-            border-radius: 999px; padding: 9px 15px; cursor: pointer;
-            font-size: 12.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
+            border-radius: 999px; padding: 9px 15px; cursor: grab; touch-action: none; user-select: none;
+            font-size: 13.5px; font-weight: 700; box-shadow: 0 12px 30px rgba(15,23,42,0.35);
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
           }
           .dot { width: 9px; height: 9px; border-radius: 50%; background: ${st.dot}; ${st.pulse ? "box-shadow:0 0 0 4px rgba(16,185,129,0.3);" : ""} }
+          .mini-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+          .mini-chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; max-width: min(94vw, 360px); }
+          .mini-chip {
+            border-radius: 999px; border: 1px solid rgba(99,102,241,0.55);
+            background: #0b1120; color: #f8fafc; font-size: 13px; font-weight: 700;
+            padding: 10px 14px; min-height: 42px; line-height: 1.2; cursor: pointer; box-shadow: 0 6px 16px rgba(15,23,42,0.28);
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          }
+          .mini-chip:hover { background: #1e1b4b; }
+          .chip-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); border-color: rgba(167,139,250,0.8); }
+          .chip-master:hover { background: #6d28d9; }
+          .mini-stop { border-color: rgba(220,38,38,0.75); background: #450a0a; }
+          .mini-grip { opacity: .65; font-size: 13px; }
         </style>
-        <button class="launcher" id="hud-expand" type="button">
-          <span class="dot"></span>
-          <span>⚡ BM Verify Pilot · ${escHtml(st.label)}</span>
-        </button>
+        <div class="mini-card">
+          <button class="launcher" id="hud-expand" type="button" title="Tap = panel kholo · Drag = panel kahin bhi le jao · Double-click = default jagah">
+            <span class="dot"></span>
+            <span>⚡ BM Verify Pilot · ${escHtml(st.label)}${EXT_VERSION ? ` · v${EXT_VERSION}` : ""}</span>
+            <span class="mini-grip">⠿</span>
+          </button>
+          <div class="mini-chips">
+            <button class="mini-chip chip-master hud-mini-task" data-mode="running_full" type="button" title="MASTER — Run All in Order (Business Info → WhatsApp → BM Verification)">🚀 MASTER</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_stage1" type="button" title="Fill Business Information">📋 Fill Info</button>
+            <button class="mini-chip" id="hud-pencil-mini" type="button" title="Business details wala pencil (Edit) tap karo">✏️ Pencil</button>
+            <button class="mini-chip" id="hud-pf-mini" type="button" title="Saare Business Portfolios (BMs) scan karo aur select karo">🏢 Portfolios</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_whatsapp" type="button" title="Create WhatsApp Account">💬 WhatsApp</button>
+            <button class="mini-chip hud-mini-task" data-mode="running_stage2" type="button" title="Start Business Verification">🛡️ BM Verify</button>
+            <button class="mini-chip hud-show-tab" type="button" title="Show Active Tab — extension wala tab saamne lao">📺 Tab</button>
+            <button class="mini-chip" id="hud-mini-hide" type="button" title="Mini panel chhupao — chhota ⚡ button dabakar wapas aayega">🙈 Hide</button>
+            <button class="mini-chip mini-stop" id="hud-mini-stop" type="button" title="Stop All Process">🛑 Stop</button>
+          </div>
+        </div>
       `;
       shadow.getElementById("hud-expand").addEventListener("click", () => {
         panelExpanded = true;
         render();
       });
+      try { makePanelDraggable(shadow.host, shadow.getElementById("hud-expand")); } catch (_e) {}
+      shadow.querySelectorAll(".hud-mini-task").forEach((b) => {
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          launchByMode(b.getAttribute("data-mode"));
+        });
+      });
+      const miniPencil = shadow.getElementById("hud-pencil-mini");
+      if (miniPencil) {
+        miniPencil.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          tapPencilOnly();
+        });
+      }
+      const miniPf = shadow.getElementById("hud-pf-mini");
+      if (miniPf) {
+        miniPf.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          scanPortfoliosNow();
+        });
+      }
+      const miniHide = shadow.getElementById("hud-mini-hide");
+      if (miniHide) {
+        miniHide.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setMiniHidden(true);
+          render();
+        });
+      }
+      const miniStop = shadow.getElementById("hud-mini-stop");
+      if (miniStop) {
+        miniStop.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          stopAllNow(false);
+        });
+      }
+      shadow.querySelectorAll(".hud-show-tab").forEach((b) => {
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          showActiveTabNow();
+        });
+      });
       return;
     }
+
+    // Selected target portfolio (Dashboard Scan & Select) indicator
+    let targetPortfolioHtml = "";
+    try {
+      if (activePortfolio && activePortfolio.id) {
+        const curBid = new URL(location.href).searchParams.get("business_id") || "";
+        const rawTName = String(activePortfolio.name || "");
+        const tName = escHtml(
+          /delete|portfolio\s+info/i.test(rawTName) || rawTName.length > 60
+            ? `BM ID ${activePortfolio.id}`
+            : rawTName || String(activePortfolio.id)
+        );
+        targetPortfolioHtml =
+          curBid && curBid !== String(activePortfolio.id)
+            ? `<div class="target-pf-warn">⚠️ Target portfolio: <strong>${tName}</strong> — ye page dusre portfolio ka hai. Fill/Verify dabane par sahi portfolio ka page khulega.</div>`
+            : `<div class="target-pf-ok">🎯 Target portfolio: <strong>${tName}</strong> ✓ isi par kaam hoga</div>`;
+      }
+    } catch (_e) {}
 
     // Contextual primary action area
     let heroActionHtml = "";
@@ -157,6 +485,13 @@
           <p>Open the Pro Dashboard to drop your official MSME/Udyam certificate PDF (100% local).</p>
         </div>
         <button class="btn btn-indigo" id="hud-open-dash" type="button">🚀 Open Pro Dashboard &amp; Upload PDF</button>
+        <div class="grid-2">
+          <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+          <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+        </div>
       `;
     } else if (profile.is_demo) {
       heroActionHtml = `
@@ -165,6 +500,13 @@
           <p>Upload your real Udyam PDF in the dashboard before running Auto-Pilot.</p>
         </div>
         <button class="btn btn-indigo" id="hud-open-dash" type="button">Open Dashboard &amp; Upload Real PDF</button>
+        <div class="grid-2">
+          <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+          <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+          <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+        </div>
       `;
     } else if (snap.mode === "paused_for_manual" || liveCtx.must_stop_manual) {
       heroActionHtml = `
@@ -173,6 +515,7 @@
           <p>${escHtml(liveCtx.guide)}</p>
           <div class="otp-note">Auto-Pilot will automatically resume the moment you finish this step in Meta.</div>
         </div>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
       `;
     } else if (snap.mode === "awaiting_submit_approval" || liveCtx.must_confirm_manual_submit) {
       heroActionHtml = `
@@ -196,8 +539,14 @@
           <strong>${escHtml(snap.logs[0]?.text || "Opening next stage...")}</strong>
         </div>
         <button class="btn btn-ghost" id="hud-cancel-cd" type="button">⏸ Pause Auto-Navigation</button>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
       `;
-    } else if (snap.mode === "running_full" || snap.mode === "running_stage1" || snap.mode === "running_stage2") {
+    } else if (
+      snap.mode === "running_full" ||
+      snap.mode === "running_stage1" ||
+      snap.mode === "running_stage2" ||
+      snap.mode === "running_whatsapp"
+    ) {
       heroActionHtml = `
         <div class="run-banner">
           <span class="pulse-dot"></span>
@@ -205,8 +554,9 @@
         </div>
         <div class="grid-2">
           <button class="btn btn-amber" id="hud-pause" type="button">⏸ Pause Auto-Pilot</button>
-          <button class="btn btn-slate" id="hud-step-now" type="button">⏭ Run This Step Now</button>
+          <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
         </div>
+        <button class="btn btn-slate" id="hud-step-now" type="button">⏭ Run This Step Now</button>
       `;
     } else if (snap.mode === "completed_stage1") {
       heroActionHtml = `
@@ -214,7 +564,8 @@
           <strong>✓ Stage 1 (Business Info) Saved!</strong>
           <p>Ready to proceed to Stage 2: BM Verify in Security Centre using the exact same Udyam PDF details.</p>
         </div>
-        <button class="btn btn-green" id="hud-start-stage2" type="button">🚀 Start Stage 2: Auto-Run BM Verify</button>
+        <button class="btn btn-green" id="hud-start-stage2" type="button">🛡️ Start Business Verification</button>
+        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account First (Stage 1.5)</button>
       `;
     } else if (snap.mode === "completed_stage2") {
       heroActionHtml = `
@@ -231,9 +582,11 @@
             ? `<div class="callout callout-err"><strong>Portfolio Check:</strong> ${escHtml(snap.portfolioWarning)}</div>`
             : ""
         }
-        <button class="btn btn-green" id="hud-start-auto" type="button">
-          ${isStage2 ? "▶ Auto-Run BM Verify From Here" : isStage1 ? "▶ Auto-Run Full Flow (Business Info → BM Verify)" : "▶ Start Full 2-Stage Auto-Pilot"}
-        </button>
+        <button class="btn btn-master" id="hud-master-run" type="button">🚀 MASTER — Run All in Order<br />1 · Business Info → 2 · WhatsApp → 3 · BM Verification</button>
+        <button class="btn btn-indigo" id="hud-fill-business-info" type="button">📋 Fill Business Information</button>
+        <button class="btn btn-indigo-soft" id="hud-start-whatsapp" type="button">💬 Create WhatsApp Account</button>
+        <button class="btn btn-green" id="hud-start-bm-verify" type="button">🛡️ Start Business Verification</button>
+        <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
         <button class="btn btn-indigo-soft" id="hud-step-now" type="button">⏭ Run Current Meta Screen Only</button>
       `;
     }
@@ -287,24 +640,58 @@
     } else if (activeDrawer === "tools") {
       drawerHtml = `
         <div class="drawer">
-          <div class="drawer-title">Direct Controls &amp; Step Navigation</div>
+          <div class="drawer-title">🧰 Tools</div>
+          <div class="tool-group-title">Run — sab kaam order mein ya alag‑alag</div>
+          <button class="btn btn-master sm hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All in Order</button>
           <div class="grid-2">
-            <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 1 · Edit Business Info Now</button>
-            <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit? (Diagnose Page)</button>
-            <button class="btn btn-slate sm" id="tl-stage1" type="button">1 · Business Info</button>
-            <button class="btn btn-slate sm" id="tl-stage2" type="button">2 · BM Verify</button>
+            <button class="btn btn-indigo-soft sm hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+            <button class="btn btn-indigo-soft sm hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+            <button class="btn btn-green sm hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+            <button class="btn btn-red sm hud-stop-btn" type="button">🛑 Stop All Process</button>
           </div>
+          <div class="tool-group-title">Is page par actions</div>
           <div class="grid-2">
-            <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
+            <button class="btn btn-slate sm" id="tl-edit-biz-now" type="button">🏢 Edit Business Info Now</button>
+            <button class="btn btn-slate sm" id="tl-pencil-tap" type="button">✏️ Tap Business Details Pencil</button>
+            <button class="btn btn-slate sm" id="tl-scan-pf" type="button">🔍 Scan Portfolios (BMs)</button>
+            <button class="btn btn-slate sm" id="tl-create-pf" type="button">➕ Create Portfolio from PDF</button>
             <button class="btn btn-slate sm" id="tl-fill-once" type="button">⚡ Fill Visible Inputs</button>
-          </div>
-          <div class="grid-2">
             <button class="btn btn-slate sm" id="tl-guide-choices" type="button">✅ Select Safe Options</button>
-            <button class="btn btn-slate sm" id="tl-audit" type="button">🔍 Audit Screen vs PDF</button>
+            <button class="btn btn-slate sm" id="tl-attach-pdf" type="button">📎 Attach PDF Now</button>
           </div>
+          <div class="tool-group-title">Pages par jayein</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-stage1" type="button">📋 Business Info Page</button>
+            <button class="btn btn-slate sm" id="tl-stage15" type="button">💬 WhatsApp Accounts Page</button>
+            <button class="btn btn-slate sm" id="tl-stage2" type="button">🛡️ Business Verification Page</button>
+            <button class="btn btn-slate sm hud-show-tab" id="tl-show-tab" type="button">📺 Show Active Tab</button>
+          </div>
+          <div class="tool-group-title">Check / Diagnose</div>
+          <div class="grid-2">
+            <button class="btn btn-slate sm" id="tl-diagnose" type="button">🔍 Why didn't it edit?</button>
+            <button class="btn btn-slate sm" id="tl-audit" type="button">📋 Audit Screen vs PDF</button>
+          </div>
+          <div class="fine-print">💡 Panel ko header (⠿) pakad kar kahin bhi ghaseet sakte hain — jagah yaad rahegi. Header par double‑click = wapas default (upar‑right).</div>
         </div>
       `;
     }
+
+    const isRunningNow = ["running_full", "running_stage1", "running_stage2", "running_whatsapp"].includes(snap.mode);
+    const quickActionsHtml =
+      isRunningNow || snap.mode === "awaiting_submit_approval"
+        ? ""
+        : `
+          <div class="qa-box">
+            <div class="qa-title">Quick Actions — sab kaam, order ya alag‑alag</div>
+            <button class="btn btn-master hud-task-btn" data-mode="running_full" type="button">🚀 MASTER — Run All in Order (Info → WhatsApp → Verify)</button>
+            <div class="grid-2">
+              <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_stage1" type="button">📋 Fill Business Information</button>
+              <button class="btn btn-indigo-soft hud-task-btn" data-mode="running_whatsapp" type="button">💬 Create WhatsApp Account</button>
+              <button class="btn btn-green hud-task-btn" data-mode="running_stage2" type="button">🛡️ Start Business Verification</button>
+              <button class="btn btn-red hud-stop-btn" type="button">🛑 Stop All Process</button>
+            </div>
+            <button class="btn btn-ghost hud-show-tab" type="button">📺 Show Active Tab — extension wala tab saamne lao</button>
+          </div>`;
 
     const recentLogs = (snap.logs || []).slice(0, 4);
     const logsHtml = recentLogs.length
@@ -361,6 +748,8 @@
           background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px;
         }
         .biz-name { font-weight: 700; font-size: 13.5px; color: #0f172a; }
+        .target-pf-ok { margin-top: 6px; font-size: 11.5px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 5px 8px; }
+        .target-pf-warn { margin-top: 6px; font-size: 11.5px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 5px 8px; }
         .biz-meta { font-size: 11.3px; color: #475569; margin-top: 2px; }
         .pipeline { display: flex; align-items: center; gap: 5px; }
         .p-step {
@@ -381,6 +770,15 @@
         .btn-indigo-soft { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; }
         .btn-indigo-soft:hover { background: #e0e7ff; }
         .btn-amber { background: #d97706; color: #fff; }
+        .btn-red { background: linear-gradient(135deg, #dc2626, #ef4444); color: #fff; box-shadow: 0 4px 12px rgba(220,38,38,0.22); }
+        .btn-red:hover { background: #b91c1c; }
+        .btn-master { background: linear-gradient(135deg, #7c3aed, #4f46e5); color: #fff; box-shadow: 0 4px 14px rgba(124,58,237,0.32); font-size: 13px; padding: 11px; line-height: 1.35; }
+        .btn-master:hover { background: #6d28d9; }
+        .hdr { cursor: grab; touch-action: none; user-select: none; }
+        .hdr-grip { color: #94a3b8; font-size: 15px; line-height: 1; cursor: grab; padding-right: 2px; }
+        .qa-box { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
+        .qa-title { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #64748b; }
+        .tool-group-title { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-top: 4px; }
         .btn-slate { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
         .btn-slate:hover { background: #e2e8f0; }
         .btn-ghost { background: #fff; color: #334155; border-color: #cbd5e1; }
@@ -443,12 +841,13 @@
       </style>
 
       <div class="hud">
-        <div class="hdr">
+        <div class="hdr" title="Drag karke panel kahin bhi le jayein · Double-click = default jagah reset">
           <div class="brand">
+            <span class="hdr-grip">⠿</span>
             <span class="brand-ico">⚡</span>
             <div>
               <div class="brand-name">BM Verify Auto-Pilot</div>
-              <div class="brand-sub">Udyam PDF → Business Info → BM Verify</div>
+              <div class="brand-sub">Udyam PDF → Business Info → BM Verify${EXT_VERSION ? ` · v${EXT_VERSION}` : ""}</div>
             </div>
           </div>
           <div class="hdr-actions">
@@ -474,18 +873,20 @@
               ? `<div class="biz-card">
                   <div class="biz-name">${escHtml(snap.businessName || "(Name missing)")}</div>
                   <div class="biz-meta">${escHtml(snap.regNo || "No Reg. No.")} · ${escHtml([profile.city_district, profile.state].filter(Boolean).join(", ") || "Address missing")}</div>
+                  ${targetPortfolioHtml}
                 </div>`
               : ""
           }
 
           ${heroActionHtml}
+          ${quickActionsHtml}
           ${manualStatusMsg ? `<div class="manual-msg">${escHtml(manualStatusMsg)}</div>` : ""}
           ${logsHtml}
 
           <div class="quick-bar">
             <button class="q-btn ${activeDrawer === "edit" ? "on" : ""}" id="q-edit" type="button">✏️ Edit</button>
             <button class="q-btn ${activeDrawer === "copy" ? "on" : ""}" id="q-copy" type="button">📋 Copy</button>
-            <button class="q-btn" id="q-pdf" type="button">📎 PDF</button>
+            <button class="q-btn" id="q-pdf" type="button" title="Original Udyam PDF Preview — Dashboard me khulta hai (Meta par attach karne ke liye Tools → Attach PDF Now)">👁 PDF</button>
             <button class="q-btn ${activeDrawer === "tools" ? "on" : ""}" id="q-tools" type="button">⚙ Tools</button>
           </div>
 
@@ -495,6 +896,8 @@
         </div>
       </div>
     `;
+
+    try { makePanelDraggable(shadow.host, shadow.querySelector(".hdr")); } catch (_e) {}
 
     // Wire header controls
     shadow.getElementById("hud-min").addEventListener("click", () => {
@@ -511,27 +914,94 @@
     const openDashBtn = shadow.getElementById("hud-open-dash");
     if (openDashBtn) openDashBtn.addEventListener("click", () => sendBg({ type: "OPEN_FULL_TAB" }));
 
-    const startAutoBtn = shadow.getElementById("hud-start-auto");
-    if (startAutoBtn) {
-      startAutoBtn.addEventListener("click", async () => {
+    const startS2Btn = shadow.getElementById("hud-start-stage2");
+    if (startS2Btn) {
+      startS2Btn.addEventListener("click", () => launchByMode("running_stage2"));
+    }
+
+    const startWaBtn = shadow.getElementById("hud-start-whatsapp");
+    if (startWaBtn) {
+      startWaBtn.addEventListener("click", async () => {
         manualStatusMsg = "";
-        if (pilot) {
-          pilot.startPilot(isStage2 ? "running_stage2" : "running_full");
+        if (/whatsapp_accounts/.test(location.href) && pilot) {
+          pilot.startPilot("running_whatsapp");
         } else {
-          const r = ENGINE.autofillVisibleFormFields(document, currentState);
-          manualStatusMsg = r.message;
+          // Opens WhatsApp accounts in this portfolio (business_id preserved)
+          // and Auto-Pilot starts there automatically via pending autostart.
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "💬 Opening WhatsApp accounts — creation starts automatically there."
+              : (r && r.error) || "Could not open WhatsApp accounts.";
           render();
         }
       });
     }
 
-    const startS2Btn = shadow.getElementById("hud-start-stage2");
-    if (startS2Btn) {
-      startS2Btn.addEventListener("click", () => {
+    const masterBtn = shadow.getElementById("hud-master-run");
+    if (masterBtn) {
+      masterBtn.addEventListener("click", async () => {
         manualStatusMsg = "";
-        if (pilot) pilot.startPilot("running_stage2");
+        // MASTER: every process one-by-one in order — ① Business Info
+        // ② WhatsApp Account ③ BM Verification. Run it right here when we are
+        // already on one of those pages; otherwise open Business Info fresh
+        // (the pilot then carries running_full across each page navigation).
+        if (pilot && /(business_info|whatsapp_accounts|security_center)/.test(location.href)) {
+          pilot.startPilot("running_full");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "🚀 MASTER started — Business Info → WhatsApp → BM Verification, one by one automatically."
+              : (r && r.error) || "Could not start MASTER Auto-Pilot.";
+          render();
+        }
       });
     }
+
+    const fillBizBtn = shadow.getElementById("hud-fill-business-info");
+    if (fillBizBtn) {
+      fillBizBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (/business_info/.test(location.href) && pilot) {
+          pilot.startPilot("running_stage1");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage1", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok ? "📋 Opening Business Information — filling starts automatically there." : (r && r.error) || "Could not open Business Information.";
+          render();
+        }
+      });
+    }
+
+    const startBmBtn = shadow.getElementById("hud-start-bm-verify");
+    if (startBmBtn) {
+      startBmBtn.addEventListener("click", async () => {
+        manualStatusMsg = "";
+        if (/security_center/.test(location.href) && pilot) {
+          pilot.startPilot("running_stage2");
+        } else {
+          const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
+          manualStatusMsg =
+            r && r.ok
+              ? "🛡️ Opening Security Centre — verification starts automatically there (Start verification / Continue / primary blue button)."
+              : (r && r.error) || "Could not open Security Centre.";
+          render();
+        }
+      });
+    }
+
+    shadow.querySelectorAll(".hud-stop-btn").forEach((b) => {
+      b.addEventListener("click", () => stopAllNow(true));
+    });
+
+    shadow.querySelectorAll(".hud-task-btn").forEach((b) => {
+      b.addEventListener("click", () => launchByMode(b.getAttribute("data-mode")));
+    });
+
+    shadow.querySelectorAll(".hud-show-tab").forEach((b) => {
+      b.addEventListener("click", () => showActiveTabNow());
+    });
 
     const stepNowBtn = shadow.getElementById("hud-step-now");
     if (stepNowBtn) {
@@ -586,8 +1056,8 @@
       if (!pdfRes || !pdfRes.ok) {
         manualStatusMsg = (pdfRes && pdfRes.error) || "Upload your original Udyam PDF first.";
       } else {
-        const r = ENGINE.attachOriginalPdfToVisibleInput(document, pdfRes);
-        manualStatusMsg = r.reason;
+        manualStatusMsg = "👁 Original PDF preview Dashboard me khol rahe hain…";
+        await sendBg({ type: "OPEN_PDF_PREVIEW" }).catch(() => null);
       }
       render();
     });
@@ -624,7 +1094,7 @@
         });
       });
     } else if (activeDrawer === "tools") {
-      shadow.getElementById("tl-stage1").addEventListener("click", () => { window.location.href = stage1Url; });
+      shadow.getElementById("tl-stage1").addEventListener("click", () => launchByMode("running_stage1"));
       shadow.getElementById("tl-edit-biz-now").addEventListener("click", async () => {
         manualStatusMsg = "Opening Business details → Edit…";
         render();
@@ -639,12 +1109,19 @@
         manualStatusMsg = r.message;
         render();
       });
+      const pencilToolBtn = shadow.getElementById("tl-pencil-tap");
+      if (pencilToolBtn) pencilToolBtn.addEventListener("click", () => tapPencilOnly());
+      const scanPfBtn = shadow.getElementById("tl-scan-pf");
+      if (scanPfBtn) scanPfBtn.addEventListener("click", () => scanPortfoliosNow());
+      const createPfBtn = shadow.getElementById("tl-create-pf");
+      if (createPfBtn) createPfBtn.addEventListener("click", () => createPortfolioNow());
       shadow.getElementById("tl-diagnose").addEventListener("click", () => {
         const d = ENGINE.diagnoseCurrentMetaPage(document);
         manualStatusMsg = d.hint;
         render();
       });
-      shadow.getElementById("tl-stage2").addEventListener("click", () => { window.location.href = stage2Url; });
+      shadow.getElementById("tl-stage2").addEventListener("click", () => launchByMode("running_stage2"));
+      shadow.getElementById("tl-stage15").addEventListener("click", () => launchByMode("running_whatsapp"));
       shadow.getElementById("tl-attach-pdf").addEventListener("click", async () => {
         const pdfRes = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
         if (!pdfRes || !pdfRes.ok) {
@@ -680,15 +1157,23 @@
   /** Click Business details → Edit and wait (up to timeoutMs) for the React drawer to render inputs. */
   async function openBusinessEditAndWait(timeoutMs) {
     if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
-    const btn = ENGINE.findBusinessDetailsEditButton(document);
-    if (!btn) return false;
-    try { btn.click(); } catch (_e) { return false; }
     const t0 = Date.now();
-    while (Date.now() - t0 < timeoutMs) {
-      await new Promise((r) => setTimeout(r, 300));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const btn = ENGINE.findBusinessDetailsEditButton(document);
+      if (!btn) return false;
+      try { btn.scrollIntoView?.({ behavior: "smooth", block: "center" }); } catch (_e) {}
+      try {
+        if (typeof ENGINE.tapElementRobust === "function") ENGINE.tapElementRobust(btn, { pointer: attempt > 0 });
+        else btn.click();
+      } catch (_e) { return false; }
+      const waitUntil = Math.min(t0 + timeoutMs, Date.now() + 3500);
+      while (Date.now() < waitUntil) {
+        await new Promise((r) => setTimeout(r, 300));
+        if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
+      }
       if (ENGINE.isBusinessDetailsEditorOpen(document)) return true;
     }
-    return false;
+    return ENGINE.isBusinessDetailsEditorOpen(document);
   }
 
   globalThis.__bmVerifyAssistantLoaded = {
@@ -712,11 +1197,34 @@
         sendResponse({ ok: true, diagnosis: d });
         return true;
       }
+      if (msg.type === "SCAN_PORTFOLIOS") {
+        (async () => {
+          try {
+            const res = await ENGINE.scanBusinessPortfolios(document);
+            sendResponse({ ok: true, current: res.current, candidates: res.candidates, nameHints: res.nameHints || [], bmToken: res.bmToken || "", dangerPopup: Boolean(res.dangerPopup) });
+          } catch (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+          }
+        })();
+        return true;
+      }
+      if (msg.type === "CREATE_PORTFOLIO_FROM_PDF") {
+        (async () => {
+          try {
+            await createPortfolioNow();
+            sendResponse({ ok: true });
+          } catch (e) {
+            sendResponse({ ok: false, error: String((e && e.message) || e) });
+          }
+        })();
+        return true;
+      }
       if (msg.type === "PING_PANEL") {
         sendResponse({ ok: true, mounted: true });
         return true;
       }
       if (msg.type === "SHOW_PANEL_EXPANDED") {
+        setMiniHidden(false);
         panelExpanded = true;
         refreshState().then(() => {
           render();
@@ -731,6 +1239,14 @@
           else render();
           sendResponse({ ok: true });
         });
+        return true;
+      }
+      if (msg.type === "STOP_AUTOPILOT_ON_TAB") {
+        panelExpanded = true;
+        if (pilot) pilot.stopPilot();
+        manualStatusMsg = "🛑 All Auto-Pilot process stopped.";
+        render();
+        sendResponse({ ok: true, stopped: true });
         return true;
       }
       if (msg.type === "RUN_AUTOFILL_NOW") {
@@ -765,6 +1281,10 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area === "local" && changes.bm_verify_extension_state_v1 && changes.bm_verify_extension_state_v1.newValue) {
         currentState = changes.bm_verify_extension_state_v1.newValue;
+        render();
+      }
+      if (area === "local" && changes.bm_active_portfolio_v1) {
+        activePortfolio = changes.bm_active_portfolio_v1.newValue || null;
         render();
       }
     });

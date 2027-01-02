@@ -1,5 +1,5 @@
 /**
- * BM Verify Auto-Pilot v3.2.1 — Pro Command Center Application Controller.
+ * BM Verify Auto-Pilot v3.2.29 — Pro Command Center Application Controller.
  *
  * Connects:
  *  - Local Udyam PDF extraction (100% browser-local, original PDF locked unmodified)
@@ -43,14 +43,15 @@
 
   const FLOW_STEPS = [
     "Stage 1 · Business Info (/latest/settings/business_info) → Click 'Business details → Edit', overwrite Name/Address/City/State/PIN/Phone/Website, Save.",
-    "Stage 2.1 · Security Centre (/latest/settings/security_center) → Click 'Start verification' under Business Verification.",
+    "Stage 1.5 · WhatsApp accounts (/latest/settings/whatsapp_accounts) → Create WhatsApp Business account: account/display name = your business name, category 'Professional Services', 'Display name only' (any code/CAPTCHA stays manual).",
+    "Stage 2 · Security Centre (/latest/settings/security_center) → Recognises Verified / Pending submission (Continue) / Pending review; otherwise 'Start verification' under Business Verification.",
     "Stage 2.2 · Verify <Portfolio> welcome modal → Click 'Get started'.",
     "Stage 2.3 · Select a country → Auto-select 'India' → Click 'Next'.",
     "Stage 2.4 · Select your business type → Auto-select 'Sole Proprietorship' → Click 'Next'.",
-    "Stage 2.5 · Officially registered? → Auto-select 'Not yet registered' (permanent; Sole Proprietorship = represented by an individual, Udyam PDF uploaded in document step) → Click 'Next'.",
+    "Stage 2.5 · Officially registered? → Auto-select dashboard Step 2 choice (default 'Registered' — form matches the Udyam certificate uploaded in the document step) → Click 'Next'.",
     "Stage 2.6 · Add business details (Identity) → Fill Tax ID/Registration Number (UDYAM-...) & Business Name → Click 'Next'.",
     "Stage 2.7 · Add business details (Address) → Fill Street Address, Town/City, Indian State (replaces INDIA), PIN Code → Click 'Next'.",
-    "Stage 2.8 · Add business details (Contact) → Fill +91 Phone Number & genuine HTTPS Website (replaces yopmail.com) → Click 'Next'.",
+    "Stage 2.8 · Add business details (Contact) → Fill +91 Phone Number & genuine HTTPS Website (replaces yopmail.com; blank website — not on Udyam PDF — still taps Next once) → Click 'Next'.",
     "Stage 2.9 · Select your business → If exact match absent, auto-select 'My business isn't listed' → Click 'Next'.",
     "Stage 2.10 · Verify with document & connection check → Select 'Text message (SMS)' → Click 'Next'.",
     "Stage 2.11 · Upload documents → Select 'UDYAM Registration Certificate (MSME)', attach original unmodified PDF (warns if .jpg attached) → Click 'Next'.",
@@ -113,6 +114,7 @@
       $("pdf-viewer-empty").hidden = true;
       $("pdf-viewer-wrap").hidden = false;
       $("pdf-viewer-meta").textContent = `${pdfInfo.filename} · ${sizeKb} · ${sha} (unmodified)`;
+      ensurePdfPreviewRendered();
     } else {
       $("pdf-file-bar").hidden = true;
       $("pdf-viewer-empty").hidden = false;
@@ -195,12 +197,13 @@
     // Auto-Pilot config controls
     $("cfg-country").value = pilot.country || "India";
     $("cfg-business-type").value = pilot.business_type || "Sole Proprietorship";
-    $("cfg-reg-status").value = pilot.registration_status_choice || "Not yet registered";
+    $("cfg-reg-status").value = pilot.registration_status_choice || "Registered";
     $("cfg-verify-method").value = pilot.verification_method_choice || "Text message (SMS)";
     $("cfg-expected-portfolio").value = pilot.expected_portfolio_name || "";
     $("cfg-overwrite").checked = pilot.overwrite_mismatched_values !== false;
     $("cfg-auto-advance").checked = pilot.auto_advance_steps !== false;
     $("cfg-auto-nav").checked = pilot.auto_navigate_stage2 !== false;
+    $("cfg-whatsapp-before").checked = pilot.create_whatsapp_before_verify !== false;
 
     const readyPill = $("pilot-ready-pill");
     if (profile.is_demo) {
@@ -276,6 +279,93 @@
     }
   }
 
+  // PDF Preview: pehle PDF.js canvas render (mobile Chrome/Helium par native
+  // iframe PDF aksar blank aata hai — wahi "preview work nahi kar raha" tha),
+  // fail ho to iframe fallback. Fresh attach, dashboard reload (stored blob
+  // se restore) aur Preview tab khulne — teeno par chalta hai.
+  let pdfPreviewKey = "";
+
+  async function renderPdfPreview(bytes) {
+    const wrap = $("pdf-pages");
+    const frame = $("pdf-viewer-frame");
+    const errBox = $("pdf-preview-err");
+    if (!wrap || !bytes) return false;
+    try {
+      const pdfjs = await import("../vendor/pdf.min.mjs");
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL) {
+          pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL("vendor/pdf.worker.min.mjs");
+        }
+      } catch (_e) {}
+      const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      const pdf = await pdfjs.getDocument({ data }).promise;
+      wrap.innerHTML = "";
+      const maxPages = Math.min(pdf.numPages || 1, 5);
+      const containerW = wrap.clientWidth || Math.min(window.innerWidth || 800, 860);
+      for (let pno = 1; pno <= maxPages; pno++) {
+        const page = await pdf.getPage(pno);
+        const base = page.getViewport({ scale: 1 });
+        const scale = Math.min(2, Math.max(0.5, containerW / base.width));
+        const vp = page.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.className = "pdf-page-canvas";
+        canvas.width = Math.floor(vp.width);
+        canvas.height = Math.floor(vp.height);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("canvas 2d unavailable");
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        wrap.appendChild(canvas);
+      }
+      wrap.hidden = false;
+      if (frame) frame.hidden = true;
+      if (errBox) errBox.hidden = true;
+      return true;
+    } catch (_err) {
+      wrap.hidden = true;
+      if (errBox) errBox.hidden = false;
+      if (frame) frame.hidden = false;
+      return false;
+    }
+  }
+
+  async function ensurePdfPreviewRendered() {
+    try {
+      const info = (appState && appState.original_pdf) || {};
+      if (!info.filename) return;
+      const key = info.sha256 || info.filename;
+      const frame = $("pdf-viewer-frame");
+      const newTabLink = $("pdf-open-newtab");
+      let blob = null;
+      if (S.getOriginalPdfBlob) blob = await S.getOriginalPdfBlob().catch(() => null);
+      if (blob && !localPdfObjectUrl) {
+        try {
+          localPdfObjectUrl = URL.createObjectURL(blob);
+          if (frame && !frame.getAttribute("src")) frame.src = localPdfObjectUrl;
+          if (newTabLink) newTabLink.href = localPdfObjectUrl;
+        } catch (_e) {}
+      }
+      if (pdfPreviewKey === key) return;
+      pdfPreviewKey = key;
+      let bytes = null;
+      if (blob) bytes = await blob.arrayBuffer().catch(() => null);
+      if (!bytes && localPdfObjectUrl) {
+        try { bytes = await (await fetch(localPdfObjectUrl)).arrayBuffer(); } catch (_e) {}
+      }
+      if (!bytes) {
+        try {
+          const r = await sendBg({ type: "GET_ORIGINAL_PDF_BASE64" });
+          if (r && r.ok && r.base64) {
+            const bin = atob(r.base64);
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            bytes = arr.buffer;
+          }
+        } catch (_e) {}
+      }
+      if (bytes) await renderPdfPreview(bytes);
+    } catch (_e) {}
+  }
+
   async function handlePdfFile(file) {
     if (!file) return;
     if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") {
@@ -297,6 +387,8 @@
       localPdfObjectUrl = URL.createObjectURL(file);
       $("pdf-viewer-frame").src = localPdfObjectUrl;
       $("pdf-open-newtab").href = localPdfObjectUrl;
+      pdfPreviewKey = extracted.metadata.sha256 || file.name;
+      renderPdfPreview(buf).catch(() => {});
 
       appState = await S.ingestPdfFile(appState, extracted, {
         filename: file.name,
@@ -343,6 +435,7 @@
       overwrite_mismatched_values: $("cfg-overwrite").checked,
       auto_advance_steps: $("cfg-auto-advance").checked,
       auto_navigate_stage2: $("cfg-auto-nav").checked,
+      create_whatsapp_before_verify: $("cfg-whatsapp-before").checked,
     });
     setBanner("✓ Auto-Pilot configuration saved.", "ok");
   }
@@ -379,7 +472,10 @@
     });
 
     $("btn-replace-pdf").addEventListener("click", () => fi.click());
-    $("btn-view-pdf").addEventListener("click", () => activateTab("pdf"));
+    $("btn-view-pdf").addEventListener("click", () => {
+      activateTab("pdf");
+      ensurePdfPreviewRendered();
+    });
 
     $("btn-load-demo").addEventListener("click", async () => {
       appState = await S.loadDemoState(appState);
@@ -441,6 +537,162 @@
       $(id).addEventListener("change", savePilotConfigFromUI);
     });
 
+    /* ===== Portfolio Scan & Select (multiple portfolios / BMs) ===== */
+    let portfolioState = { portfolios: [], active: null, hints: [] };
+    function pfMsg(text, ok = true) {
+      const el = $("pf-msg");
+      if (el) {
+        el.textContent = text;
+        el.style.color = ok ? "#047857" : "#b91c1c";
+      }
+    }
+    async function loadPortfolioState() {
+      try {
+        const r = await sendBg({ type: "GET_PORTFOLIO_STATE" });
+        if (r && r.ok) portfolioState = { portfolios: r.portfolios || [], active: r.active || null, hints: portfolioState.hints || [] };
+      } catch (_e) {}
+      renderPortfolios();
+    }
+    function renderPortfolios() {
+      const grid = $("portfolio-grid");
+      if (!grid) return;
+      const countEl = $("pf-count");
+      if (countEl) countEl.textContent = String(portfolioState.portfolios.length);
+      const selEl = $("pf-selected-name");
+      if (selEl) {
+        selEl.textContent = portfolioState.active
+          ? `${portfolioState.active.name || "(no name)"} · ID ${portfolioState.active.id}`
+          : "Koi portfolio select nahi hai";
+      }
+      grid.innerHTML = "";
+      if (!portfolioState.portfolios.length) {
+        const d = document.createElement("div");
+        d.className = "pf-empty";
+        d.textContent = "Abhi koi portfolio scan/add nahi hai. Upar '🔍 Scan BMs from Meta Session' dabayein (Meta tab khula ho), ya neeche naam + BM ID manually add karein.";
+        grid.appendChild(d);
+        return;
+      }
+      for (const pf of portfolioState.portfolios) {
+        const isActive = Boolean(portfolioState.active && String(portfolioState.active.id) === String(pf.id));
+        const card = document.createElement("div");
+        card.className = "pf-card" + (isActive ? " pf-selected" : "");
+        const title = document.createElement("div");
+        title.className = "pf-name";
+        title.textContent = pf.name || "(Untitled portfolio)";
+        card.appendChild(title);
+        const idEl = document.createElement("div");
+        idEl.className = "pf-id";
+        idEl.textContent = `BM ID: ${pf.id}`;
+        card.appendChild(idEl);
+        const chips = document.createElement("div");
+        chips.className = "pf-chips";
+        const c1 = document.createElement("span");
+        c1.className = "pf-chip" + (isActive ? " pf-chip-active" : "");
+        c1.textContent = isActive ? "✓ SELECTED — isi par kaam hoga" : "Business Manager";
+        chips.appendChild(c1);
+        if (pf.source) {
+          const c2 = document.createElement("span");
+          c2.className = "pf-chip";
+          c2.textContent = pf.source === "manual" ? "Manual" : pf.source === "graph" ? "Graph Scan" : "Scanned";
+          chips.appendChild(c2);
+        }
+        if (pf.verification_status) {
+          const vsLower = String(pf.verification_status).toLowerCase();
+          const c3 = document.createElement("span");
+          c3.className = "pf-chip" + (vsLower === "verified" ? " pf-chip-active" : "");
+          c3.textContent = vsLower === "verified" ? "✓ BM Verified" : vsLower.includes("pending") ? "⏳ Verification Pending" : String(pf.verification_status);
+          chips.appendChild(c3);
+        }
+        card.appendChild(chips);
+        const btns = document.createElement("div");
+        btns.className = "pf-actions";
+        const mkBtn = (label, cls, fn) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn " + cls;
+          b.textContent = label;
+          b.addEventListener("click", fn);
+          btns.appendChild(b);
+          return b;
+        };
+        if (!isActive) mkBtn("🎯 Use this Portfolio", "btn-indigo", () => selectPortfolio(pf));
+        mkBtn("📋 Business Info Kholo", "btn-outline", () => openPortfolioPage(pf, "business_info"));
+        mkBtn("🛡️ BM Verify Kholo", "btn-outline", () => openPortfolioPage(pf, "security_center"));
+        mkBtn("✕ Remove", "btn-red", () => removePortfolio(pf));
+        card.appendChild(btns);
+        grid.appendChild(card);
+      }
+      const hintsEl = $("portfolio-hints");
+      if (hintsEl) {
+        hintsEl.innerHTML = "";
+        for (const hintName of portfolioState.hints || []) {
+          const card = document.createElement("div");
+          card.className = "pf-card";
+          const ht = document.createElement("div");
+          ht.className = "pf-name";
+          ht.textContent = hintName;
+          card.appendChild(ht);
+          const hn = document.createElement("div");
+          hn.className = "pf-id";
+          hn.textContent = "Switcher me naam mila · BM ID nahi mila";
+          card.appendChild(hn);
+          const hb = document.createElement("button");
+          hb.type = "button";
+          hb.className = "btn btn-green";
+          hb.textContent = "＋ Is naam se ID Add Karo";
+          hb.addEventListener("click", () => {
+            const nameInp = $("pf-name");
+            const idInp = $("pf-id");
+            if (nameInp) nameInp.value = hintName;
+            if (idInp) {
+              idInp.focus();
+              idInp.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          });
+          card.appendChild(hb);
+          hintsEl.appendChild(card);
+        }
+      }
+    }
+    async function selectPortfolio(pf) {
+      const r = await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: { name: pf.name || "", id: String(pf.id) } });
+      if (r && r.ok) {
+        portfolioState.active = r.active || { name: pf.name || "", id: String(pf.id) };
+        const cfg = $("cfg-expected-portfolio");
+        if (cfg && pf.name) cfg.value = pf.name;
+        try {
+          await savePilotConfigFromUI();
+        } catch (_e) {}
+        renderPortfolios();
+        pfMsg(`🎯 Selected portfolio: ${pf.name || pf.id} — ab saare buttons (Fill / WhatsApp / Verify / MASTER) isi par chalenge.`);
+      } else {
+        pfMsg("Select nahi ho paya — dashboard ko extension ke andar kholo (chrome-extension:// page).", false);
+      }
+    }
+    async function removePortfolio(pf) {
+      const list = portfolioState.portfolios.filter((x) => String(x.id) !== String(pf.id));
+      const r = await sendBg({ type: "SET_PORTFOLIOS", portfolios: list });
+      if (r && r.ok) {
+        portfolioState.portfolios = list;
+        if (portfolioState.active && String(portfolioState.active.id) === String(pf.id)) {
+          portfolioState.active = null;
+          await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: null });
+        }
+        renderPortfolios();
+        pfMsg("Portfolio remove kar diya.");
+      }
+    }
+    async function openPortfolioPage(pf, stage) {
+      if (!portfolioState.active || String(portfolioState.active.id) !== String(pf.id)) await selectPortfolio(pf);
+      const r = await sendBg({ type: "OPEN_PORTFOLIO_PAGE", stage, businessId: String(pf.id) });
+      pfMsg(
+        r && r.ok
+          ? `🌐 ${pf.name || pf.id} ka page khul raha hai (${stage === "security_center" ? "BM Verify" : "Business Info"})...`
+          : "Page nahi khula — Meta tab/session check karein.",
+        Boolean(r && r.ok)
+      );
+    }
+
     // 1-CLICK LAUNCH BUTTONS -> META BUSINESS SUITE!
     $("btn-launch-full-auto").addEventListener("click", async () => {
       await savePilotConfigFromUI();
@@ -453,7 +705,7 @@
         setBanner("Please upload your official Udyam PDF first.", "warn");
         return;
       }
-      setBanner("⚡ Launching Full 2-Stage Auto-Pilot on Meta Business Suite (Stage 1 Business Info → Stage 2 BM Verify)…", "ok");
+      setBanner("🚀 MASTER Auto-Pilot launching: ① Business Information → ② WhatsApp Account → ③ BM Verification — one by one automatically…", "ok");
       const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_full", openFreshPage: true });
       if (!r.ok) setBanner(r.error || "Open this page inside the installed Chrome Extension to launch Meta Auto-Pilot.", "warn");
       setTimeout(refreshMetaTabIndicator, 1500);
@@ -471,6 +723,112 @@
       const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_stage2", openFreshPage: true });
       setBanner(r.ok ? "▶ Opened Stage 2: Security Centre BM Verify Auto-Pilot on Meta." : r.error || "Install extension to launch.", r.ok ? "ok" : "warn");
       setTimeout(refreshMetaTabIndicator, 1500);
+    });
+
+    $("btn-launch-whatsapp").addEventListener("click", async () => {
+      await savePilotConfigFromUI();
+      const prof = S.toProfileDict(appState);
+      if (prof.is_demo || !prof.business_name) {
+        setBanner("Upload your real Udyam PDF first — WhatsApp account name comes from the PDF business name.", "warn");
+        return;
+      }
+      const r = await sendBg({ type: "LAUNCH_AUTOPILOT_FLOW", mode: "running_whatsapp", openFreshPage: true });
+      setBanner(
+        r.ok ? "💬 Creating WhatsApp Account on Meta (business name · Professional Services · Display name only)…" : r.error || "Install extension to launch.",
+        r.ok ? "ok" : "warn"
+      );
+      setTimeout(refreshMetaTabIndicator, 1500);
+    });
+
+    // Portfolio Scan & Select bindings
+    if ($("btn-scan-portfolios")) {
+      $("btn-scan-portfolios").addEventListener("click", async () => {
+        const scanBtn = $("btn-scan-portfolios");
+        scanBtn.disabled = true;
+        const oldTxt = scanBtn.textContent;
+        scanBtn.textContent = "🔍 Scanning… Meta session se portfolios dhundh rahe hain…";
+        pfMsg("Scanning… khule hue Meta Business Suite tab se portfolios collect ho rahe hain (portfolio switcher bhi kholkar dekhenge).");
+        const r = await sendBg({ type: "SCAN_PORTFOLIOS" });
+        scanBtn.disabled = false;
+        scanBtn.textContent = oldTxt;
+        if (r && r.ok) {
+          portfolioState = { portfolios: r.portfolios || [], active: r.active || null, hints: r.nameHints || [] };
+          renderPortfolios();
+          pfMsg(`✓ Scan complete: is session se ${r.scanned || 0} portfolio(s) mile${r.wideScan ? " (wide scan: naya tab kholkar switcher dobara check kiya)" : ""}${r.graphScan ? " 📡 Graph API (/me/businesses) se bhi saare BMs mile — naam + verification status ke saath." : ""}. Total saved: ${portfolioState.portfolios.length}.${(r.nameHints || []).length ? ` Switcher me ${(r.nameHints || []).length} aur naam mile jinka BM ID nahi mila — neeche hints se unke ID add kar do.` : ""} Ab jis card par kaam karna hai us par '🎯 Use this Portfolio' dabayein.${r.dangerPopup ? " ⚠️ Scan ke dauran remove-dialog band kiya gaya — kuch bhi delete/remove NAHI hua." : ""}`);
+        } else {
+          pfMsg((r && r.error) || "Scan nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara Scan dabao.", false);
+        }
+      });
+    }
+    if ($("btn-create-portfolio")) {
+      $("btn-create-portfolio").addEventListener("click", async () => {
+        pfMsg("🏢 Naya Business Portfolio (PDF naam/email se) bana raha hoon — Meta tab par wizard khulega. Email-confirm aaye to inbox se confirm karke wapas aao; naya portfolio auto-detect hokar select ho jayega.");
+        const r = await sendBg({ type: "START_CREATE_PORTFOLIO" });
+        if (r && r.ok) {
+          pfMsg(`✓ ${r.message || "Create Portfolio flow Meta tab par chala diya hai — wahaan panel ke logs follow karo."}`);
+        } else {
+          pfMsg((r && r.error) || "Create Portfolio shuru nahi ho paya — pehle Meta Business Suite tab kholo, phir dobara try karo.", false);
+        }
+        const st = await sendBg({ type: "GET_PORTFOLIO_STATE" }).catch(() => null);
+        if (st && st.ok) {
+          portfolioState = { portfolios: st.portfolios || [], active: st.active || null, hints: portfolioState.hints || [] };
+          renderPortfolios();
+        }
+      });
+    }
+    if ($("btn-clear-active-pf")) {
+      $("btn-clear-active-pf").addEventListener("click", async () => {
+        const r = await sendBg({ type: "SET_ACTIVE_PORTFOLIO", portfolio: null });
+        if (r && r.ok) {
+          portfolioState.active = null;
+          renderPortfolios();
+          pfMsg("Selected portfolio clear kar diya — ab kaam current Meta tab wale portfolio par hoga.");
+        }
+      });
+    }
+    if ($("btn-pf-add")) {
+      $("btn-pf-add").addEventListener("click", async () => {
+        const nameEl = $("pf-name");
+        const idEl = $("pf-id");
+        const name = nameEl ? nameEl.value.trim() : "";
+        const id = idEl ? idEl.value.replace(/\D/g, "") : "";
+        if (!name || !/^\d{5,25}$/.test(id)) {
+          pfMsg("Sahi Portfolio Name aur BM ID (Business portfolio ID — sirf digits) dono daalein.", false);
+          return;
+        }
+        const list = [...portfolioState.portfolios.filter((x) => String(x.id) !== id), { name, id, source: "manual" }];
+        const r = await sendBg({ type: "SET_PORTFOLIOS", portfolios: list });
+        if (r && r.ok) {
+          portfolioState.portfolios = r.portfolios || list;
+          if (nameEl) nameEl.value = "";
+          if (idEl) idEl.value = "";
+          renderPortfolios();
+          pfMsg(`✓ Add ho gaya: ${name} (${id}). Ab card par '🎯 Use this Portfolio' dabayein.`);
+        } else {
+          pfMsg("Add nahi ho paya — dashboard ko extension ke andar kholo.", false);
+        }
+      });
+    }
+    loadPortfolioState();
+
+    $("btn-show-active-tab").addEventListener("click", async () => {
+      const r = await sendBg({ type: "SHOW_ACTIVE_META_TAB" });
+      setBanner(
+        r && r.ok ? "📺 Active Meta tab saamne la diya — extension wahin work kar raha hai." : (r && r.error) || "Install extension to show the active tab.",
+        r && r.ok ? "ok" : "warn"
+      );
+      setTimeout(refreshMetaTabIndicator, 800);
+    });
+
+    $("btn-stop-all").addEventListener("click", async () => {
+      const r = await sendBg({ type: "STOP_AUTOPILOT_ALL" });
+      setBanner(
+        r && r.ok && r.stopped
+          ? "🛑 All Auto-Pilot process stopped on the Meta tab."
+          : (r && r.message) || "Nothing was running — Auto-Pilot is stopped.",
+        "ok"
+      );
+      setTimeout(refreshMetaTabIndicator, 800);
     });
 
     $("btn-attach-pdf-meta").addEventListener("click", async () => {
@@ -537,6 +895,8 @@
 
     appState = await S.loadState();
     renderAll();
+    if (window.location.hash && window.location.hash.includes("pdf-preview")) activateTab("pdf");
+    ensurePdfPreviewRendered();
     refreshMetaTabIndicator();
 
     const isExt = typeof chrome !== "undefined" && chrome.runtime && Boolean(chrome.runtime.id);

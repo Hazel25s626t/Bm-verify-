@@ -53,7 +53,7 @@ export function buildMetaMappingGuide(state) {
       fields: [
         { label: "Country", value: val(state, "country"), source: src(state, "country"), expected: "India (fixed)" },
         { label: "Business type", value: val(state, "business_type"), source: src(state, "business_type"), expected: "Sole Proprietorship (fixed)" },
-        { label: "Registration status (Meta UI)", value: val(state, "meta_registration_status"), source: src(state, "meta_registration_status"), expected: "'Not yet registered' (permanent workflow selection)" },
+        { label: "Registration status (Meta UI)", value: val(state, "meta_registration_status"), source: src(state, "meta_registration_status"), expected: "'Registered' (dashboard Step 2 default; changeable in config)" },
         { label: "Business name", value: val(state, "business_name"), source: src(state, "business_name"), expected: "Exact Udyam certificate name" },
         { label: "Registration number (Udyam)", value: val(state, "udyam_registration_number"), source: src(state, "udyam_registration_number"), expected: "Udyam Registration Number" },
         { label: "Business address", value: val(state, "business_address"), source: src(state, "business_address"), expected: "Same address as Portfolio & certificate" },
@@ -198,7 +198,7 @@ export function buildJsonExport(state, audit) {
   return {
     exported_at: exportedAt,
     is_demo: Boolean(state.is_demo),
-    safety_notice: "Local-first Chrome extension v3.2.1. Scoped strictly to https://business.facebook.com/*. Visible Auto-Pilot pauses for manual OTP/CAPTCHA and requires explicit user review/approval before final Submit.",
+    safety_notice: "Local-first Chrome extension v3.2.29. Scoped strictly to https://business.facebook.com/*. Visible Auto-Pilot pauses for manual OTP/CAPTCHA and requires explicit user review/approval before final Submit.",
     original_pdf: state.original_pdf,
     original_extracted: state.original_extracted,
     current_profile: Object.fromEntries(Object.entries(state.fields || {}).map(([k, v]) => [k, v.value || ""])),
